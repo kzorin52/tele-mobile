@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/chat_filters_tabs_slider.h"
 
+#include "tele/tele_compact_folders.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/widgets/side_bar_button.h"
 
@@ -49,6 +50,13 @@ ChatsFiltersTabs::ChatsFiltersTabs(
 		for (auto &[index, unread] : _unreadCounts) {
 			unread.cache = cacheUnreadCount(unread.count, unread.muted);
 		}
+		update();
+	}, lifetime());
+	Tele::CompactFolderTabsValue(
+	) | rpl::skip(1) | rpl::on_next([=] {
+		Tele::SyncFolderTabsStyles();
+		updateSectionsContentWidths();
+		fitWidthToSections();
 		update();
 	}, lifetime());
 	Ui::DiscreteSlider::setSelectOnPress(false);
@@ -113,7 +121,7 @@ int ChatsFiltersTabs::iconExtraWidth(
 		? 0
 		: (_tabsMode == ChatsFiltersTabsMode::TextAndIcons)
 		? (icon->width() + _iconSkip)
-		: icon->width();
+		: Tele::FolderTabIconWidth(*icon);
 }
 
 int ChatsFiltersTabs::badgeExtraWidth(int index) const {
@@ -310,9 +318,26 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 					active);
 				const auto &entry = _sectionIcons[index];
 				const auto &paintEmoji = entry.paintEmoji;
-				const auto rect = myrtlrect(QRect(pos, size));
-				if (!paintEmoji
-					|| !paintEmoji(p, rect, color)) {
+				const auto compact = (_tabsMode
+						== ChatsFiltersTabsMode::IconsOnly)
+					? Tele::FolderTabIconRect(
+						*icon,
+						QPoint(labelLeft, _st.labelTop),
+						fontHeight,
+						width())
+					: std::nullopt;
+				const auto rect = compact
+					? *compact
+					: myrtlrect(QRect(pos, size));
+				if ((!paintEmoji || !paintEmoji(p, rect, color))
+					&& ((_tabsMode != ChatsFiltersTabsMode::IconsOnly)
+						|| !Tele::PaintFolderTabIcon(
+							p,
+							*icon,
+							QPoint(labelLeft, _st.labelTop),
+							fontHeight,
+							width(),
+							color))) {
 					icon->paint(p, pos, width(), color);
 				}
 			}

@@ -198,7 +198,8 @@ else()
     if (DESKTOP_APP_USE_PACKAGED)
         include(GNUInstallDirs)
         set(widget_helper_destination "${CMAKE_INSTALL_BINDIR}/TelegramHelpers")
-        if (NOT DESKTOP_APP_SPECIAL_TARGET)
+        # tele release zips are portable: they keep upstream's TelegramHelpers layout and pin.
+        if (NOT DESKTOP_APP_SPECIAL_TARGET AND NOT TELE_BUILD)
             file(RELATIVE_PATH widget_helper_folder
                 "${CMAKE_INSTALL_FULL_BINDIR}"
                 "${CMAKE_INSTALL_FULL_LIBEXECDIR}/TelegramDesktop")

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/object_ptr.h"
 #include "base/random.h"
 #include "styles/palette.h"
+#include "tele/tele_options.h"
 #include "ui/effects/skeleton_glare.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
@@ -210,6 +211,9 @@ object_ptr<Ui::RpWidget> CreateRowsWidget(
 	raw->resize(raw->width(), element->height() * lines);
 
 	const auto draw = [=](QPainter &p, QRect clip) {
+		if (!Tele::LoadingPlaceholders()) {
+			return;
+		}
 		const auto paint = [&](int i) {
 			const auto w = (i == lines - 1)
 				? state->lastLineWidth
@@ -280,6 +284,9 @@ object_ptr<Ui::RpWidget> CreateStaticPeerRows(
 	const auto raw = widget.data();
 	raw->resize(raw->width(), count * st.height);
 	raw->paintRequest() | rpl::on_next([=, &st](QRect clip) {
+		if (!Tele::PeopleListPlaceholders()) {
+			return;
+		}
 		auto p = QPainter(raw);
 		auto hq = PainterHighQualityEnabler(p);
 		p.setPen(Qt::NoPen);

@@ -34,6 +34,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_unsorted_folder.h"
 
 #include "styles/style_media_player.h" // mediaPlayerMenuCheck
 #include "styles/style_menu_icons.h"
@@ -212,6 +214,9 @@ void ChangeFilterById(
 		const auto was = *i;
 		const auto filter = ChangedFilter(was, history, add);
 		history->owner().chatsFilters().set(filter);
+		if (Tele::IsLocalFolder(filter.id())) {
+			return;
+		}
 		history->session().api().request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 			MTP_int(filter.id()),
@@ -266,7 +271,9 @@ bool ChooseFilterValidator::canAdd() const {
 		return false;
 	}
 	for (const auto &filter : _history->owner().chatsFilters().list()) {
-		if (filter.id() && !filter.contains(_history)) {
+		if (filter.id()
+			&& !Tele::IsUnsortedFolder(filter.id())
+			&& !filter.contains(_history)) {
 			return true;
 		}
 	}
@@ -282,7 +289,7 @@ bool ChooseFilterValidator::canAdd(FilterId filterId) const {
 	const auto list = _history->owner().chatsFilters().list();
 	const auto i = ranges::find(list, filterId, &Data::ChatFilter::id);
 	if (i != end(list)) {
-		return !i->contains(_history);
+		return !Tele::IsUnsortedFolder(filterId) && !i->contains(_history);
 	}
 	return false;
 }
@@ -334,7 +341,7 @@ void FillChooseFilterMenu(
 	const auto suppressClose = menu->lifetime().make_state<bool>(false);
 	for (const auto &filter : list) {
 		const auto id = filter.id();
-		if (!id) {
+		if (!id || Tele::IsUnsortedFolder(id)) {
 			continue;
 		}
 
@@ -394,7 +401,9 @@ void FillChooseFilterMenu(
 	}
 
 	const auto limit = [session = &controller->session()] {
-		return Data::PremiumLimits(session).dialogFiltersCurrent();
+		return Tele::FolderCountLimit(
+			Data::PremiumLimits(session).dialogFiltersCurrent())
+			+ Tele::LocalFolderTabs(session);
 	};
 	if ((list.size() - 1) < limit()) {
 		menu->addAction(tr::lng_filters_create(tr::now), [=] {
@@ -414,11 +423,15 @@ void FillChooseFilterMenu(
 				}
 				return id;
 			};
-			auto filter =
-				Data::ChatFilter({}, {}, {}, {}, {}, { history }, {}, {});
+			auto filter = Data::ChatFilter(
+				Tele::NewFolderId(session),
+				{}, {}, {}, {}, { history }, {}, {});
 			const auto saveAnd = [=](
 					const Data::ChatFilter &filter,
 					Fn<void(Data::ChatFilter)> next) {
+				if (Tele::SaveLocalFolder(session, filter)) {
+					return;
+				}
 				const auto updated = filter.withId(
 					filter.id() ? filter.id() : chooseNextId());
 				session->api().request(MTPmessages_UpdateDialogFilter(

@@ -54,6 +54,8 @@ private:
 	void syncPlayerStateToControls();
 	void syncLoopAndShuffleToControls();
 	void clearAudioTrack(bool clearDisplay);
+	[[nodiscard]] float64 currentVolume() const;
+	void publishVolume(float64 volume);
 
 	const std::unique_ptr<base::Platform::SystemMediaControls> _controls;
 
@@ -63,6 +65,7 @@ private:
 	AudioMsgId _lastAudioMsgId;
 	OrderMode _lastOrderMode = OrderMode::Default;
 	bool _inited = false;
+	bool _publishingVolume = false;
 	SystemMediaControlsVideoDelegate *_videoDelegate = nullptr;
 	VideoState _videoState;
 

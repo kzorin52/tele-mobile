@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/mime_type.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_photo_padding.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/format_song_name.h"
 #include "ui/text/format_values.h"
@@ -53,7 +54,7 @@ void SingleFilePreview::preparePreview(const PreparedFile &file) {
 	auto preview = QImage();
 	if (const auto image = std::get_if<PreparedFileInformation::Image>(
 		&file.information->media)) {
-		preview = file.preview.isNull() ? image->data : file.preview;
+		preview = Tele::PhotoFilePreview(file);
 	} else if (const auto video = std::get_if<PreparedFileInformation::Video>(
 		&file.information->media)) {
 		preview = video->thumbnail;

@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/serialize_peer.h"
 #include "storage/storage_account.h"
 #include "storage/storage_domain.h" // Storage::StartResult.
+#include "tele/secret/secret_chats.h"
 #include "tgw/tgw_storage.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
@@ -554,6 +555,9 @@ void Account::forcedLogOut() {
 void Account::loggedOut() {
 	_loggingOut = false;
 	Media::Player::mixer()->stopAndClear();
+	if (const auto session = maybeSession()) {
+		Tele::Secret::LoggedOut(session);
+	}
 	destroySession(DestroyReason::LoggedOut);
 	Tgw::EraseStorage(this);
 	local().reset();

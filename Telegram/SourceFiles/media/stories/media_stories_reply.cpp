@@ -51,6 +51,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "storage/storage_account.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_invisible_stories.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/format_values.h"
 #include "ui/round_rect.h"
@@ -326,6 +327,14 @@ bool ReplyArea::checkSendPayment(
 		int messagesCount,
 		Api::SendOptions options,
 		Fn<void(int)> withPaymentApproved) {
+	if (!Tele::StoryRevealAllowed(
+			_controller->uiShow(),
+			_data.peer,
+			crl::guard(this, [=] {
+				withPaymentApproved(options.starsApproved);
+			}))) {
+		return false;
+	}
 	const auto st1 = ::Settings::DarkCreditsEntryBoxStyle();
 	const auto st2 = st1.shareBox.get();
 	const auto st3 = st2 ? st2->scheduleBox.get() : nullptr;
@@ -486,7 +495,7 @@ void ReplyArea::sendInlineResult(
 
 	session().api().sendInlineResult(
 		bot,
-		result.get(),
+		result,
 		action,
 		localMessageId);
 

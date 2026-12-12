@@ -207,6 +207,8 @@ infoTopBarDelete: IconButton(infoTopBarForward) {
 	icon: icon {{ "info/info_media_delete", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_media_delete", boxTitleCloseFgOver }};
 }
+infoTopBarTeleSave: icon {{ "menu/download", boxTitleCloseFg }};
+infoTopBarTeleSaveOver: icon {{ "menu/download", boxTitleCloseFgOver }};
 infoTopBarSaveStories: IconButton(infoTopBarForward) {
 	icon: icon {{ "info/info_stories_to_profile", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_stories_to_profile", boxTitleCloseFgOver }};

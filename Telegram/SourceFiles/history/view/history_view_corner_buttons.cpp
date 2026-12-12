@@ -28,6 +28,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/shadow.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_corner_buttons.h"
+#include "tele/tele_ignored.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_widgets.h"
@@ -276,6 +279,17 @@ CornerButtons::CornerButtons(
 	SendMenu::SetupUnreadPollVotesMenu(_pollVotes.widget.data(), [=] {
 		return _delegate->cornerButtonsThread();
 	});
+
+	Tele::CornerButtonsHiddenChanges() | rpl::on_next([=] {
+		updateUnreadThingsVisibility();
+	}, _column.lifetime());
+	Tele::SetupCornerBookmarks(
+		&_column,
+		_parent,
+		_scrollViewportEvent,
+		st,
+		_delegate,
+		[=] { updatePositions(); });
 }
 
 void CornerButtons::updateAccessibleDescription(CornerButton &button) {
@@ -312,7 +326,9 @@ void CornerButtons::mentionsClick() {
 		return;
 	}
 	const auto thread = _delegate->cornerButtonsThread();
-	const auto msgId = thread->unreadMentions().minLoaded();
+	const auto msgId = Tele::FirstShownUnread(
+		thread,
+		thread->unreadMentionsIds());
 	const auto already = (_delegate->cornerButtonsCurrentId().msg == msgId);
 
 	// Mark mention voice/video message as read.
@@ -339,7 +355,7 @@ void CornerButtons::reactionsClick() {
 		return;
 	}
 	const auto thread = _delegate->cornerButtonsThread();
-	showAt(thread->unreadReactions().minLoaded());
+	showAt(Tele::FirstShownUnread(thread, thread->unreadReactionsIds()));
 }
 
 void CornerButtons::pollVotesClick() {
@@ -461,6 +477,7 @@ void CornerButtons::updateUnreadThingsVisibility() {
 	if (_delegate->cornerButtonsIgnoreVisibility()) {
 		return;
 	}
+	Tele::UpdateCornerBookmarks(&_column);
 	const auto thread = _delegate->cornerButtonsThread();
 	if (!thread) {
 		updateVisibility(Type::Mentions, false);
@@ -474,7 +491,9 @@ void CornerButtons::updateUnreadThingsVisibility() {
 	const auto updateWithCount = [&](Type type, int count) {
 		updateVisibility(
 			type,
-			(count > 0) && _delegate->cornerButtonsUnreadMayBeShown());
+			(count > 0)
+				&& _delegate->cornerButtonsUnreadMayBeShown()
+				&& !Tele::CornerButtonHidden(type));
 	};
 	if (_delegate->cornerButtonsHas(Type::Mentions)
 		&& unreadThings.trackMentions(thread)) {
@@ -668,6 +687,10 @@ void CornerButtons::updatePositions() {
 	addToMask(_reactions);
 	addToMask(_pollVotes);
 	addToMask(_stash);
+	mask += Tele::PlaceCornerBookmarks(
+		&_column,
+		_stash.widget->geometry(),
+		shown(_stash));
 	_column.setAttribute(Qt::WA_TransparentForMouseEvents, mask.isEmpty());
 	if (_columnMask != mask) {
 		_columnMask = mask;

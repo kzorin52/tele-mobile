@@ -21,6 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "menu/menu_mark_as_read.h"
 #include "menu/menu_mute.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
 #include "ui/toast/toast.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
@@ -127,6 +129,11 @@ void PerformQuickDialogAction(
 		not_null<PeerData*> peer,
 		Ui::QuickDialogAction action,
 		FilterId filterId) {
+	if (Tele::PerformChangelogQuickAction(controller, peer, action)) {
+		return;
+	} else if (Tele::Secret::PerformQuickAction(controller, peer, action)) {
+		return;
+	}
 	const auto history = peer->owner().history(peer);
 	if (const auto community = QuickActionUngroupCommunity(history, action)) {
 		Window::PeerMenuUngroupCommunity(controller, community);

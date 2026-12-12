@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "storage/storage_domain.h"
+#include "tele/tele_lowercase.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/button_busy.h"
 #include "ui/layers/generic_box.h"
@@ -943,7 +944,9 @@ void KeyProtectionBox(
 		(removal
 			? tr::lng_wallet_protection_passcode_keep
 			: tr::lng_wallet_protection_passcode)(),
-		tr::lng_wallet_protection_passcode_about(),
+		rpl::single(::Tele::Lower(u"The same passcode as tele's local "
+			"passcode. It locks tele at startup only if Lock Telegram with "
+			"passcode is on in its settings."_q)),
 		st::defaultBoxCheckbox);
 	makeClickable(passcodeRow, VaultKind::Passcode);
 	// The passcode exists independently of whether this box already holds

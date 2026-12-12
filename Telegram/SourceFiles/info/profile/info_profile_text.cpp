@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <rpl/before_next.h>
 #include <rpl/filter.h>
 #include <rpl/after_next.h>
+#include "tele/tele_invisible.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
@@ -49,9 +50,10 @@ TextWithLabel CreateTextWithLabel(
 	});
 	const auto labeled = layout->add(object_ptr<Ui::FlatLabel>(
 		layout,
-		std::move(nonEmptyText),
+		Tele::WithHiddenCharsValue(std::move(nonEmptyText)),
 		textSt,
-		stMenu));
+		stMenu,
+		Tele::HiddenCharsContext()));
 	std::move(text) | rpl::on_next([=] {
 		labeled->resizeToWidth(layout->widthNoMargins());
 	}, labeled->lifetime());

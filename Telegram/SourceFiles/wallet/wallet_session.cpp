@@ -30,6 +30,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_response.h"
 #include "storage/storage_domain.h"
 #include "tde2e/tde2e_api.h"
+#include "tele/tele_options.h"
+#include "tele/tele_wallet_keys.h"
 #include "ui/widgets/separate_panel.h"
 #include "wallet/wallet_address.h"
 #include "wallet/wallet_engine.h"
@@ -568,6 +570,18 @@ struct MergedHead {
 		const QByteArray &servedKey) {
 	return (CanonicalAddress(record.address) != canonicalAddress)
 		|| record.unresolved(servedKey);
+}
+
+[[nodiscard]] bool OnlyOtherWalletsBesidesCurrent(
+		const CustodyStore &store,
+		const QString &canonicalAddress,
+		const QByteArray &servedKey) {
+	const auto current = store.current(canonicalAddress, servedKey);
+	return current && ranges::none_of(store.records, [&](
+			const CustodyRecord &record) {
+		return (&record != current)
+			&& (CanonicalAddress(record.address) == canonicalAddress);
+	});
 }
 
 // WHY: a parked record at the served address is an older key of this
@@ -2064,6 +2078,9 @@ std::vector<QString> WordlistSuggestions(
 }
 
 PhraseMatch DetectPhraseMatch(const std::vector<QString> &words) {
+	if (Tele::WalletPrivateKeys() && Tele::IsWalletKeySecret(words)) {
+		return PhraseMatch::Rotation;
+	}
 	auto engineWords = std::vector<std::string>();
 	engineWords.reserve(words.size());
 	for (const auto &word : words) {
@@ -2271,6 +2288,9 @@ Session::Session(not_null<Main::Session*> session)
 		refreshGaslessInfo();
 	}, _lifetime);
 	resetGaslessInfo();
+	if (Tele::NoMoney()) {
+		_tonConnect->stop();
+	}
 }
 
 Session::~Session() {
@@ -2341,6 +2361,9 @@ void Session::setPanel(std::unique_ptr<Ui::SeparatePanel> panel) {
 }
 
 void Session::ensureLoaded() {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	if (_loaded) {
 		return;
 	}
@@ -2434,6 +2457,9 @@ rpl::producer<> Session::transferWalletIdentityChanges() const {
 }
 
 void Session::refreshState() {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	if ((_presence.current() == Presence::Unavailable) || _stateRequestId) {
 		return;
 	}
@@ -3003,10 +3029,16 @@ void Session::applyState(const MTPWalletState &state, bool pushed) {
 }
 
 void Session::applyUpdate(const MTPDupdateWalletState &data) {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	applyState(data.vstate(), true);
 }
 
 void Session::applyUpdate(const MTPDupdateSentWalletTransaction &data) {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	const auto &hash = data.vmsg_hash().v;
 	if (hash.isEmpty()) {
 		return;
@@ -3042,6 +3074,9 @@ void Session::applyUpdate(const MTPDupdateSentWalletTransaction &data) {
 }
 
 void Session::applyUpdate(const MTPDupdateWalletGaslessInfo &data) {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	const auto weak = base::make_weak(_engine.get());
 	applyGaslessInfo(GaslessInfoFromServer(data), true);
 	if (weak) {
@@ -3050,11 +3085,17 @@ void Session::applyUpdate(const MTPDupdateWalletGaslessInfo &data) {
 }
 
 void Session::applyUpdate(const MTPDupdateWalletTonConnectSession &data) {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	_tonConnect->apply(data.vsession());
 }
 
 void Session::applyUpdate(
 		const MTPDupdateWalletTonConnectPendingDisconnect &data) {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	_tonConnect->applyPendingDisconnect(data.vsession_ids().v);
 }
 
@@ -3259,20 +3300,31 @@ bool Session::commentAccessReady() const {
 
 bool Session::commentAccessAvailable() const {
 	const auto identity = transferWalletIdentity();
+	const auto onlyCurrent = [&] {
+		return (_custody->records.size() <= 1)
+			&& !ranges::any_of(_custody->records, [&](
+					const CustodyRecord &record) {
+				return &record != _custody->current(
+					identity->address,
+					identity->publicKey);
+			});
+	};
+	const auto keptOld = [&] {
+		return Tele::WalletKeepOld()
+			&& OnlyOtherWalletsBesidesCurrent(
+				*_custody,
+				identity->address,
+				identity->publicKey);
+	};
 	return identity.has_value()
 		&& _custody.has_value()
 		&& !_custodyReadFailed
-		&& _custody->records.size() <= 1
 		&& !_custody->pendingRotation
 		&& !(_clientStopping && !_clientRecordId.isEmpty())
 		&& !_pending
 		&& !_sendUnresolved
 		&& _sendState.current() == SendState::Idle
-		&& !ranges::any_of(_custody->records, [&](const CustodyRecord &record) {
-			return &record != _custody->current(
-				identity->address,
-				identity->publicKey);
-		});
+		&& (onlyCurrent() || keptOld());
 }
 
 bool Session::commentScopeCurrent(
@@ -3615,14 +3667,19 @@ void Session::revealLocally(
 	const auto descriptor = DescriptorFromRecord(record);
 	_engine->runLocal([lifecycle, descriptor] {
 		return lifecycle->reveal_recovery_phrase(descriptor);
-	}, [=, grant = auth.grant](engine::RecoveryPhrase phrase) {
+	}, [=, this, grant = auth.grant](engine::RecoveryPhrase phrase) {
 		auto words = SplitWords(QString::fromStdString(phrase.phrase));
-		if (words.size() < 2) {
+		if (words.size() < 2 && !Tele::IsWalletKeySecret(words)) {
 			LOG(("Wallet Error: local phrase reveal too short word_count=%1."
 				).arg(words.size()));
 			fail(u"PHRASE_EMPTY"_q);
 			return;
 		}
+		Tele::NoteWalletSecret(
+			_session,
+			record.address,
+			record.publicKey,
+			words);
 		done(std::move(words));
 	}, [=, this, grant = auth.grant](EngineError error) {
 		noteSecretReadFailure(
@@ -3903,6 +3960,14 @@ void Session::fetchShareParts(
 void Session::validatePhraseIdentity(
 		const std::vector<QString> &words,
 		Fn<void(std::optional<PhraseIdentity>)> done) {
+	if (Tele::IsWalletKeySecret(words)) {
+		_engine->runLocal([words] {
+			return Tele::WalletKeyIdentity(words);
+		}, done, [done](EngineError) {
+			done(std::nullopt);
+		});
+		return;
+	}
 	auto normalized = QStringList();
 	for (const auto &word : words) {
 		normalized.push_back(NormalizeWord(word));
@@ -3926,7 +3991,7 @@ void Session::restoreFromWords(
 	if (scope && !commentScopeCurrent(scope)) {
 		fail(u"PHRASE_ORIGIN_EXPIRED"_q);
 		return;
-	} else if (words.size() < 2) {
+	} else if (words.size() < 2 && !Tele::IsWalletKeySecret(words)) {
 		LOG(("Wallet Error: reconstructed phrase too short "
 			"word_count=%1 export_request=%2."
 			).arg(words.size()).arg(exportRequestId));
@@ -4144,6 +4209,11 @@ void Session::restoreFromWords(
 				rollback([=] { fail(u"PHRASE_ORIGIN_EXPIRED"_q); });
 				return;
 			}
+			Tele::NoteWalletSecret(
+				_session,
+				record.address,
+				record.publicKey,
+				restored.words);
 			done(std::move(restored.words), CustodyOutcome::Installed);
 		}, [=, this](EngineError error) {
 			// Only stores recorded by this import are removed. The shared
@@ -4276,6 +4346,98 @@ void Session::restoreFromWords(
 			fail(u"PHRASE_IMPORT_FAILED"_q);
 		});
 	});
+}
+
+void Session::recoverRotatedSecret(
+		const QString &address,
+		std::vector<QString> words,
+		Fn<void(const QString &phrase)> done,
+		Fn<void(const QString &error)> fail) {
+	if (_recoveringSecret) {
+		fail(u"RECOVER_BUSY"_q);
+		return;
+	}
+	auto normalized = QStringList();
+	auto list = std::vector<std::string>();
+	for (const auto &word : words) {
+		normalized.push_back(NormalizeWord(word));
+		list.push_back(normalized.back().toStdString());
+	}
+	const auto key = RotationMnemonicKey(normalized);
+	const auto parsed = ParseAddress(address);
+	if (!key || !parsed) {
+		fail(u"RECOVER_INVALID_WORDS"_q);
+		return;
+	}
+	_engine->cancelRecovery();
+	auto client = std::shared_ptr<engine::WalletClient>();
+	try {
+		client = _engine->recoveryClient(engine::WalletClientConfig{
+			.record_id = "tele-recovery",
+			.address = FormatFriendly(parsed->raw, false).toStdString(),
+			.public_key = std::vector<uint8_t>(
+				key->constData(),
+				key->constData() + key->size()),
+			.local_secret_ref = std::nullopt,
+			.network = engine::Network::kMainnet,
+			.send_validity_seconds = kClientSendValiditySeconds,
+			.resolution_margin_seconds = kClientResolutionMarginSeconds,
+			.providers = engine::ProviderConfig{
+				.toncenter_base_url = "https://toncenter.com",
+				.dns_root_address = std::nullopt,
+				.request_timeout_ms = kClientRequestTimeoutMs,
+			},
+		});
+	} catch (...) {
+		fail(u"RECOVER_FAILED"_q);
+		return;
+	}
+	_recoveringSecret = true;
+	_engine->run([client, list] {
+		auto phrase = std::string();
+		auto error = std::exception_ptr();
+		try {
+			phrase = client->recover_wallet_secret(list).phrase;
+		} catch (...) {
+			error = std::current_exception();
+		}
+		try {
+			client->shutdown();
+		} catch (...) {
+		}
+		if (error) {
+			std::rethrow_exception(error);
+		}
+		return QString::fromStdString(phrase);
+	}, [=, this](const QString &phrase) {
+		_recoveringSecret = false;
+		done(phrase);
+	}, [=, this](EngineError error) {
+		_recoveringSecret = false;
+		LOG(("Wallet Error: rotated secret recovery failed: %1"
+			).arg(error.message));
+		auto code = u"RECOVER_FAILED"_q;
+		try {
+			if (error.underlying) {
+				std::rethrow_exception(error.underlying);
+			}
+		} catch (const engine::wallet_client_error::InvalidProtectedSecret &) {
+			code = u"RECOVER_INVALID_WORDS"_q;
+		} catch (const engine::wallet_client_error
+				::EncryptedCommentLookupFailed &) {
+			code = u"RECOVER_NOT_FOUND"_q;
+		} catch (const engine::wallet_client_error::WalletIdentityMismatch &) {
+			code = u"RECOVER_MISMATCH"_q;
+		} catch (...) {
+		}
+		fail(code);
+	});
+}
+
+void Session::cancelRotatedSecretRecovery() {
+	if (_recoveringSecret) {
+		_engine->cancelRecovery();
+	}
 }
 
 void Session::restoreFromPhrase(
@@ -4630,6 +4792,12 @@ void Session::enableBackup(
 		Fn<void(const QString &error)> fail) {
 	ensureLoaded();
 	fail = LoggedFail(u"backup enable"_q, std::move(fail));
+	if (Tele::IsKeyWallet(_session)) {
+		if (fail) {
+			fail(u"BACKUP_PRIVATE_KEY"_q);
+		}
+		return;
+	}
 	if (custodyBusy() || custody().pendingRotation) {
 		LOG(("Wallet Error: backup requested while another is in flight."));
 		if (fail) {
@@ -4757,6 +4925,11 @@ void Session::enableBackup(
 			return;
 		}
 		revealLocally(auth, record, [=, this](std::vector<QString> words) {
+			if (Tele::IsWalletKeySecret(words)) {
+				LOG(("Wallet Error: backup refused for a private key."));
+				fail(u"BACKUP_PRIVATE_KEY"_q);
+				return;
+			}
 			const auto parts = SealBackupParts(*keys, words);
 			if (!parts) {
 				LOG(("Wallet Error: backup parts could not be sealed."));
@@ -5059,6 +5232,7 @@ bool Session::rotationOffered() {
 	return (matching != nullptr)
 		&& !matching->rotatedSinceBackup
 		&& !custody().pendingRotation
+		&& !(Tele::WalletRotate() && custody().anyAwaitingServerKey())
 		&& (signingClient() != nullptr)
 		&& !_clientStopping;
 }
@@ -5353,6 +5527,11 @@ void Session::submitRotation(
 			requestEngineRefresh();
 		};
 		const auto &pending = *custody().pendingRotation;
+		LOG(("Wallet Info: key rotation submitted, operation %1, "
+			"new key %2, served key %3."
+			).arg(pending.operationId
+			).arg(LogKey(pending.newPublicKey)
+			).arg(LogKey(_publicKey)));
 		auto request = engine::SendBocRequest{
 			.operation_id = pending.operationId.toStdString(),
 			.force = false,
@@ -5363,6 +5542,8 @@ void Session::submitRotation(
 		_engine->run([client, request = std::move(request)] {
 			return client->send_boc(request);
 		}, [=, this](engine::SendResult result) {
+			LOG(("Wallet Info: key rotation send_boc phase %1."
+				).arg(int(result.phase)));
 			if (TerminalSendPhase(result.phase)) {
 				applyRotationSnapshot(engine::SendSnapshot{
 					.operation_id = std::move(result.operation_id),
@@ -5403,6 +5584,31 @@ bool Session::parked(const CustodyRecord &record) const {
 
 DeviceCustodyState Session::deviceCustodyState() const {
 	return _deviceCustody.current();
+}
+
+bool Session::oldWalletKept() const {
+	if (!Tele::WalletKeepOld()
+		|| !_custody
+		|| _custodyReadFailed
+		|| _clientStopping
+		|| _presence.current() != Presence::Ready
+		|| _deviceCustody.current().mode != DeviceMode::Full) {
+		return false;
+	}
+	const auto identity = transferWalletIdentity();
+	if (!identity) {
+		return false;
+	}
+	const auto current = _custody->current(
+		identity->address,
+		identity->publicKey);
+	return current
+		&& !current->recordId.isEmpty()
+		&& (current->recordId == _clientRecordId)
+		&& OnlyOtherWalletsBesidesCurrent(
+			*_custody,
+			identity->address,
+			identity->publicKey);
 }
 
 auto Session::deviceCustodyStateValue() const
@@ -5921,6 +6127,11 @@ void Session::replaceWithImported(
 					abandon(refusal);
 					return;
 				}
+				Tele::NoteWalletSecret(
+					_session,
+					record.address,
+					record.publicKey,
+					phrase);
 				finishConfirmedReplace(
 					oldAddress,
 					record,
@@ -6783,11 +6994,31 @@ void Session::reconcileCustody() {
 			record.signingKey = record.publicKey;
 			changed = true;
 		}
+		if (sameWallet && record.awaitingServerKey) {
+			LOG(("Wallet Info: rotated key %1, served key %2: %3."
+				).arg(LogKey(record.signingKey)
+				).arg(LogKey(_publicKey)
+				).arg((record.signingKey == _publicKey)
+					? u"served key is now the new key"_q
+					: (_publicKey != previousServed)
+					? u"served key moved elsewhere"_q
+					: u"served key is still the old one"_q));
+		}
 		if (record.awaitingServerKey
 			&& (!sameWallet
 				|| record.signingKey == _publicKey
 				|| _publicKey != previousServed)) {
 			record.awaitingServerKey = false;
+			changed = true;
+		}
+		if (sameWallet
+			&& record.rotatedSinceBackup
+			&& !record.awaitingServerKey
+			&& !_capabilities.current().backupEnabled
+			&& Tele::WalletRotate()) {
+			LOG(("Wallet Info: key rotation guard cleared, "
+				"the wallet has no backup."));
+			record.rotatedSinceBackup = false;
 			changed = true;
 		}
 		const auto active = sameWallet && record.signsWith(_publicKey);
@@ -8032,6 +8263,9 @@ void Session::stopPolling() {
 }
 
 void Session::updatePollingState() {
+	if (Tele::NoMoney()) {
+		return;
+	}
 	const auto wanted = (_pollingCount > 0)
 		|| _pending
 		|| _sendUnresolved
@@ -11527,6 +11761,9 @@ void Session::promotePendingRotation() {
 		return;
 	}
 	_custody = std::move(store);
+	LOG(("Wallet Info: key rotation promoted, new key %1, served key %2."
+		).arg(LogKey(pending->newPublicKey)
+		).arg(LogKey(_publicKey)));
 	_engine->run([lifecycle, superseded] {
 		lifecycle->delete_wallet(superseded);
 	}, [] {}, [](EngineError error) {
@@ -11538,6 +11775,8 @@ void Session::promotePendingRotation() {
 }
 
 void Session::finishRotation(const QString &error) {
+	LOG(("Wallet Info: key rotation finished: %1."
+		).arg(error.isEmpty() ? u"confirmed"_q : error));
 	_rotating = false;
 	_preparedRotation = nullptr;
 	const auto confirmed = base::take(_rotationConfirmed);

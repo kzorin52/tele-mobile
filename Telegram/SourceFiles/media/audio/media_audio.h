@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/file_location.h"
 #include "data/data_audio_msg_id.h"
 #include "ui/effects/animation_value.h"
+#include "tele/tele_volumes.h"
 
 #include <QtCore/QTimer>
 
@@ -69,7 +70,7 @@ class Loaders;
 
 [[nodiscard]] rpl::producer<AudioMsgId> Updated();
 
-float64 ComputeVolume(AudioMsgId::Type type);
+float64 ComputeVolume(AudioMsgId::Type type, Tele::PlaybackCategory category);
 
 enum class State {
 	Stopped = 0x01,
@@ -176,12 +177,6 @@ public:
 	// Thread: Any. Must be locked: AudioMutex.
 	void reattachTracks();
 
-	// Thread: Any.
-	void setSongVolume(float64 volume);
-	float64 getSongVolume() const;
-	void setVideoVolume(float64 volume);
-	float64 getVideoVolume() const;
-
 	void scheduleFaderCallback();
 
 	~Mixer();
@@ -237,6 +232,7 @@ private:
 		~Track();
 
 		TrackState state;
+		Tele::PlaybackCategory category = Tele::PlaybackCategory::Video;
 
 		Core::FileLocation file;
 		QByteArray data;
@@ -305,9 +301,6 @@ private:
 
 	Track _videoTrack;
 
-	QAtomicInt _volumeVideo;
-	QAtomicInt _volumeSong;
-
 	friend class Fader;
 	friend class Loaders;
 
@@ -327,8 +320,7 @@ class Fader : public QObject {
 public:
 	Fader(QThread *thread);
 
-	void songVolumeChanged();
-	void videoVolumeChanged();
+	void volumesChanged();
 
 Q_SIGNALS:
 	void error(const AudioMsgId &audio);

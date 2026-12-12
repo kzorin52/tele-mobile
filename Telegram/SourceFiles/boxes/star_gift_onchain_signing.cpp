@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer_rpl.h"
 #include "main/session/session_show.h"
 #include "main/main_session.h"
+#include "tele/scripting/tele_script_widgets.h"
 #include "ui/layers/generic_box.h"
 #include "wallet/wallet_content.h"
 #include "wallet/wallet_panel.h"
@@ -54,6 +55,7 @@ OnchainSigning::OnchainSigning(OnchainSigningDescriptor &&descriptor)
 , _timedOut(std::move(descriptor.timedOut))
 , _closing(std::move(descriptor.closing))
 , _waitTimer([=] { waited(); }) {
+	Tele::Scripting::FenceFromScripts(_box);
 }
 
 OnchainSigning::~OnchainSigning() {

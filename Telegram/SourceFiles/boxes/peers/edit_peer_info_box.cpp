@@ -89,6 +89,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
+#include "tele/tele_options.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
 #include "styles/style_info.h"
@@ -1509,7 +1510,8 @@ void Controller::fillManageSection() {
 				tr::rich),
 		});
 		fillBotVerifyAccounts();
-		if (_peer->asUser()->botInfo->canEditInformation) {
+		if (_peer->asUser()->botInfo->canEditInformation
+			&& !Tele::HideCommunities()) {
 			fillCommunitySection();
 		}
 		return;
@@ -1577,7 +1579,8 @@ void Controller::fillManageSection() {
 	const auto communityEligible = isChannel
 		&& (channel->isMegagroup() || channel->isBroadcast())
 		&& !channel->isMonoforum()
-		&& channel->amCreator();
+		&& channel->amCreator()
+		&& !Tele::HideCommunities();
 
 	startButtonsBlock();
 	if (canEditType) {

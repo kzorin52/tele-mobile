@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image_prepare.h"
 #include "window/themes/window_theme_preview.h"
+#include "tele/tele_download_folders.h"
+#include "tele/secret/secret_chats.h"
 
 #include <QtCore/QBuffer>
 #include <QtGui/QImageReader>
@@ -359,6 +361,7 @@ void DocumentMedia::automaticLoad(
 		return;
 	}
 	const auto indata = _owner->filename();
+	const auto nameItem = Tele::FileNameItem(origin);
 	const auto filename = toCache
 		? QString()
 		: DocumentFileNameForSave(_owner);
@@ -384,7 +387,11 @@ void DocumentMedia::automaticLoad(
 	}
 	_owner->save(
 		origin,
-		filename,
+		Tele::AutoDownloadFileName(
+			_owner,
+			origin,
+			filename,
+			(loadFromCloud == LoadFromCloudOrLocal)),
 		loadFromCloud,
 		true);
 }
@@ -535,7 +542,8 @@ void DocumentMedia::GenerateGoodThumbnail(
 			if (const auto active = document->activeMediaView()) {
 				active->setGoodThumbnail(result);
 			}
-			if (document->forbidsFileSave()) {
+			if (document->forbidsFileSave()
+				|| Tele::Secret::IsSecretDocument(document)) {
 				return;
 			}
 			document->owner().cache().put(

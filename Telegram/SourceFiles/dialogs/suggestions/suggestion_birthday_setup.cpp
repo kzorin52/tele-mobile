@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "window/window_session_controller.h"
 
 namespace Dialogs::TopBarSuggestions {
@@ -24,7 +25,8 @@ constexpr auto kSugSetBirthday = "BIRTHDAY_SETUP"_cs;
 
 bool Available(const Context &context) {
 	const auto session = context.session.get();
-	return session->promoSuggestions().current(kSugSetBirthday.utf8())
+	return !Tele::HideBirthdays()
+		&& session->promoSuggestions().current(kSugSetBirthday.utf8())
 		&& !Data::IsBirthdayToday(session->user()->birthday());
 }
 

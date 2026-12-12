@@ -45,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h" // showPeerHistory()
+#include "tele/tele_options.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -110,7 +111,9 @@ Data::CommunityInfo *JoinedCommunityChats(not_null<PeerData*> peer) {
 	const auto info = (channel && channel->isCommunity())
 		? channel->communityInfo()
 		: nullptr;
-	return (info && !info->histories().empty()) ? info : nullptr;
+	return (info && !info->histories().empty() && !Tele::HideCommunities())
+		? info
+		: nullptr;
 }
 
 QBrush PeerListStoriesGradient(const style::PeerList &st) {

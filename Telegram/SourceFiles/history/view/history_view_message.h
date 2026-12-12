@@ -111,6 +111,9 @@ struct HistoryMessageRichPage
 	mutable int textualWidth = 0;
 	mutable uint16 demandedTextWidth = 0;
 	bool hasUnsupportedBlocks = false;
+	bool skipLeadingQuote = false;
+	bool teleCut = false;
+	bool teleNeedsFull = false;
 	mutable ClickHandlerPtr handler;
 	mutable std::optional<Iv::Markdown::MarkdownArticleHorizontalScrollHit> handlerHorizontalScrollHit;
 	mutable QPoint handlerHorizontalScrollPoint;
@@ -322,6 +325,7 @@ private:
 	struct LinkRipple;
 	struct FromNameStatus;
 	struct RightAction;
+	struct ScriptQuick;
 
 	void refreshDataIdHook() override;
 	bool hasHeavyPart() const override;
@@ -508,6 +512,18 @@ private:
 		const PaintContext &context,
 		QRect g) const;
 
+	void ensureScriptQuick() const;
+	[[nodiscard]] std::vector<QRect> scriptQuickRects(
+		QRect g,
+		int count) const;
+	[[nodiscard]] ClickHandlerPtr scriptQuickLink(
+		QPoint point,
+		QRect g) const;
+	void paintScriptQuick(
+		QPainter &p,
+		const PaintContext &context,
+		QRect g) const;
+
 	void updateViewButtonExistence();
 	[[nodiscard]] int viewButtonHeight() const;
 	[[nodiscard]] bool prepareRichPageTextRect(QRect &trect) const;
@@ -557,10 +573,13 @@ private:
 	mutable QPoint _linkRippleLastPoint;
 	mutable std::unique_ptr<CommentsButton> _comments;
 	mutable std::unique_ptr<TranscribeButton> _summarize;
+	mutable std::unique_ptr<ScriptQuick> _scriptQuick;
 
 	mutable Ui::Text::String _fromName;
 	mutable std::unique_ptr<Ui::Text::CustomEmoji> _fromNameVerification;
 	mutable std::unique_ptr<FromNameStatus> _fromNameStatus;
+	mutable uint64 _fromNameBadges = 0;
+	mutable uint64 _forwardedBadges = 0;
 	mutable std::unique_ptr<Ui::RoundCheckbox> _selectionRoundCheckbox;
 	mutable uint32 _fromNameVersion : 16 = 0;
 	uint32 _nonTextMaxWidth : 16 = 0;

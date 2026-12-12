@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/win/windows_toast_activator.h"
 #include "base/platform/win/base_windows_winrt.h"
 #include "core/launcher.h"
+#include "tele/tele_start_menu.h"
 
 #include <propvarutil.h>
 #include <propkey.h>
@@ -28,7 +29,7 @@ const PROPERTYKEY pkey_AppUserModel_ToastActivator = { { 0x9F4C2855, 0x9F79, 0x4
 #ifdef OS_WIN_STORE
 const WCHAR AppUserModelIdBase[] = L"Telegram.TelegramDesktop.Store";
 #else // OS_WIN_STORE
-const WCHAR AppUserModelIdBase[] = L"Telegram.TelegramDesktop";
+const WCHAR AppUserModelIdBase[] = L"nitreojs.tele";
 #endif // OS_WIN_STORE
 
 [[nodiscard]] QString PinnedIconsPath() {
@@ -207,13 +208,12 @@ QString systemShortcutPath() {
 	return QString();
 }
 
-void CleanupShortcut() {
+void CleanupShortcutAt(const QString &path) {
 	const auto myid = MyExecutablePathId();
 	if (!myid) {
 		return;
 	}
 
-	QString path = systemShortcutPath() + u"Telegram.lnk"_q;
 	std::wstring p = QDir::toNativeSeparators(path).toStdWString();
 
 	DWORD attributes = GetFileAttributes(p.c_str());
@@ -240,6 +240,12 @@ void CleanupShortcut() {
 	if (GetUniqueFileId(szGotPath) == myid) {
 		QFile().remove(path);
 	}
+}
+
+void CleanupShortcut() {
+	const auto path = systemShortcutPath();
+	CleanupShortcutAt(path + Tele::LegacyStartMenuShortcutName());
+	CleanupShortcutAt(path + Tele::StartMenuShortcutName());
 }
 
 bool validateShortcutAt(const QString &path) {
@@ -367,7 +373,8 @@ bool ValidateShortcut() {
 			return true;
 		}
 
-		path += u"Telegram.lnk"_q;
+		CleanupShortcutAt(path + Tele::LegacyStartMenuShortcutName());
+		path += Tele::StartMenuShortcutName();
 		if (validateShortcutAt(path)) {
 			return true;
 		}

@@ -25,6 +25,7 @@ constexpr auto kSizeForDownscale = 96;
 constexpr auto kEmojiCacheIndex = 0;
 constexpr auto kHoverScaleDuration = crl::time(200);
 constexpr auto kHoverScale = 1.24;
+constexpr auto kSlideDuration = crl::time(200);
 
 [[nodiscard]] int MainReactionSize() {
 	return style::ConvertScale(kSizeForDownscale);
@@ -108,6 +109,87 @@ void Strip::applyList(
 	resolveMainReactionIcon();
 }
 
+void Strip::applyListKeepingState(
+		const std::vector<not_null<const Data::Reaction*>> &list,
+		AddedButton button) {
+	auto was = base::take(_icons);
+	auto used = std::vector<bool>(was.size());
+	const auto selected = std::exchange(_selectedIcon, -1);
+	const auto hidden = std::exchange(_hiddenIcon, -1);
+	const auto find = [&](const ReactionId &id, AddedButton added) {
+		for (auto i = 0, count = int(was.size()); i != count; ++i) {
+			if (!used[i] && was[i].added == added && was[i].id == id) {
+				used[i] = true;
+				return i;
+			}
+		}
+		return -1;
+	};
+	const auto push = [&](int from, ReactionIcons &&fresh) {
+		const auto index = int(_icons.size());
+		if (from < 0) {
+			_icons.push_back(std::move(fresh));
+			return;
+		}
+		_icons.push_back(std::move(was[from]));
+		auto &icon = _icons.back();
+		const auto shift = from + icon.slide.value(0.) - index;
+		if (shift != 0.) {
+			icon.slide.start(
+				_update,
+				shift,
+				0.,
+				kSlideDuration,
+				anim::easeOutCubic);
+		}
+		if (from == selected) {
+			_selectedIcon = index;
+		}
+		if (from == hidden) {
+			_hiddenIcon = index;
+		}
+	};
+	_icons.reserve(list.size() + 1);
+	for (const auto &reaction : list) {
+		push(find(reaction->id, AddedButton::None), {
+			.id = reaction->id,
+			.appearAnimation = reaction->appearAnimation,
+			.selectAnimation = reaction->selectAnimation,
+		});
+	}
+	_button = button;
+	if (_button != AddedButton::None) {
+		push(find(ReactionId(), _button), { .added = _button });
+	}
+	const auto frontAppeared = !_icons.empty()
+		&& _icons.front().appearAnimated;
+	resolveMainReactionIcon();
+	if (!_icons.empty()) {
+		_icons.front().appearAnimated = frontAppeared;
+	}
+	if (_update) {
+		_update();
+	}
+}
+
+void Strip::setHiddenIndex(int index) {
+	if (_hiddenIcon != index) {
+		_hiddenIcon = index;
+		if (_update) {
+			_update();
+		}
+	}
+}
+
+void Strip::setMarked(base::flat_set<ReactionId> marked) {
+	if (_marked != marked) {
+		_marked = std::move(marked);
+		if (_update) {
+			_update();
+		}
+	}
+}
+
 void Strip::paint(
 		QPainter &p,
 		QPoint position,
@@ -120,16 +202,33 @@ void Strip::paint(
 
 	auto hq = PainterHighQualityEnabler(p);
 	const auto countTarget = resolveCountTargetMethod(scale);
-	for (auto &icon : _icons) {
-		const auto target = countTarget(icon).translated(position);
+	for (auto i = 0, count = int(_icons.size()); i != count; ++i) {
+		auto &icon = _icons[i];
+		const auto slide = icon.slide.value(0.);
+		const auto at = position + QPoint(
+			int(base::SafeRound(shift.x() * slide)),
+			int(base::SafeRound(shift.y() * slide)));
+		const auto target = countTarget(icon).translated(at);
 		position += shift;
-		if (target.intersects(clip)) {
+		if (i != _hiddenIcon && target.intersects(clip)) {
 			paintOne(
 				p,
 				icon,
-				position - shift,
+				at,
 				target,
 				!hiding && target.intersects(animationRect));
+			if (icon.added == AddedButton::None
+				&& _marked.contains(icon.id)) {
+				const auto radius = st::lineWidth * 1.5;
+				p.setPen(Qt::NoPen);
+				p.setBrush(st::windowBgActive);
+				p.drawEllipse(
+					QPointF(
+						at.x() + _inner.x() + _inner.width() / 2.,
+						at.y() + _inner.y() + _inner.height() + radius),
+					radius,
+					radius);
+			}
 		} else if (!hiding) {
 			clearStateForHidden(icon);
 		}
@@ -227,6 +326,10 @@ bool Strip::empty() const {
 
 int Strip::count() const {
 	return _icons.size();
+}
+
+bool Strip::hasButton() const {
+	return (_button != AddedButton::None);
 }
 
 bool Strip::onlyAddedButton() const {

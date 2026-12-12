@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_folders.h"
 
 #include "styles/style_layers.h"
 
@@ -32,7 +33,9 @@ void RemoveChatFilter(
 		MTP_flags(MTPDupdateDialogFilter::Flag(0)),
 		MTP_int(filterId),
 		MTPDialogFilter()));
-	if (leave.empty()) {
+	if (Tele::IsLocalFolder(filterId)) {
+		return;
+	} else if (leave.empty()) {
 		api->request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag(0)),
 			MTP_int(filterId),

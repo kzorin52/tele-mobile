@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/chat/chat_style.h"
 #include "ui/image/image.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -100,6 +101,14 @@ void LargeEmoji::draw(
 	const auto selected = context.selected();
 	if (!selected) {
 		_selectedFrame = QImage();
+		if (Tele::PaintShotLargeEmoji(
+				p,
+				_parent->isolatedEmoji(),
+				QPoint(x, y),
+				size,
+				skip)) {
+			return;
+		}
 	}
 	for (const auto &media : _images) {
 		if (const auto image = std::get_if<ImagePtr>(&media)) {

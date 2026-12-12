@@ -41,6 +41,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio_track.h"
 #include "mtproto/mtproto_config.h"
 #include "platform/platform_notifications_manager.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_gift_offers.h"
+#include "tele/tele_ignored.h"
+#include "tele/tele_mute.h"
+#include "tele/tele_options.h"
 #include "window/notifications_manager_default.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -349,7 +354,10 @@ System::SkipState System::skipNotification(
 	const auto thread = item->maybeNotificationThread();
 	if (!thread
 		|| !thread->currentNotification()
+		|| Tele::SilencedCompletely(thread)
 		|| (messageType && item->skipNotification())
+		|| (messageType && Tele::MutedIgnored(item))
+		|| Tele::GiftOfferHidden(item)
 		|| (type == Data::ItemNotificationType::Reaction
 			&& skipSentNotification(item, _sentReactionNotifications))
 		|| (type == Data::ItemNotificationType::PollVote
@@ -463,6 +471,9 @@ void System::registerThread(not_null<Data::Thread*> thread) {
 void System::schedule(Data::ItemNotification notification) {
 	Expects(_manager != nullptr);
 
+	if (Tele::Scripting::InterceptNotification(notification)) {
+		return;
+	}
 	const auto item = notification.item;
 	const auto type = notification.type;
 	const auto thread = item->notificationThread();
@@ -1279,7 +1290,8 @@ Manager::DisplayOptions Manager::getNotificationOptions(
 		HistoryItem *item,
 		Data::ItemNotificationType type) const {
 	const auto hideEverything = Core::App().passcodeLocked()
-		|| forceHideDetails();
+		|| forceHideDetails()
+		|| Tele::StreamerMode();
 	const auto view = Core::App().settings().notifyView();
 	const auto peer = item ? item->history()->peer.get() : nullptr;
 	const auto topic = item ? item->topic() : nullptr;

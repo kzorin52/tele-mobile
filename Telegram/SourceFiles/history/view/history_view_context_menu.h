@@ -53,6 +53,7 @@ struct ContextMenuRequest {
 	SelectedQuote quote;
 	bool overSelection = false;
 	PointState pointState = PointState();
+	QPoint point;
 };
 
 base::unique_qptr<Ui::PopupMenu> FillContextMenu(

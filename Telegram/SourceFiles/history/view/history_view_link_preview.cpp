@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_thread.h"
 #include "history/view/history_view_preview_tooltip.h"
 #include "settings/settings_common_session.h"
+#include "tele/tele_options.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "window/window_session_controller.h"
 
@@ -63,7 +64,7 @@ Core::DeepLinks::PreviewHandlers LinkPreview::handlers(
 		Window::SessionController *controller,
 		PreviewDestination destination,
 		QPoint globalPoint) {
-	if (!scroll || !controller) {
+	if (!scroll || !controller || !Tele::SettingsLinkPreviews()) {
 		return {};
 	}
 	const auto weak = base::make_weak(controller);

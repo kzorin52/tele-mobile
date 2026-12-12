@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/channel_statistics/earn/earn_icons.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/controls/ton_common.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
@@ -54,6 +55,9 @@ BalancePill::BalancePill(
 , _arrowTop(PillArrowTop()) {
 	setAttribute(Qt::WA_TransparentForMouseEvents);
 	hide();
+	if (Tele::NoMoney()) {
+		return;
+	}
 
 	std::move(
 		edgeColor

@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "payments/ui/payments_reaction_box.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_local_password.h"
 #include "ui/effects/reaction_fly_animation.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/show.h"
@@ -49,6 +50,26 @@ void TryAddingPaidReaction(
 		int count,
 		std::optional<PeerId> shownPeer,
 		Fn<void(bool)> finished) {
+	if (count > 0
+			&& ::Tele::InterceptLocalPassword(
+				show,
+				::Tele::LocalPasswordAction::PaidReactions,
+				[=] {
+					TryAddingPaidReaction(
+						show,
+						itemId,
+						weakView,
+						count,
+						shownPeer,
+						finished);
+				},
+				[=] {
+					if (const auto onstack = finished) {
+						onstack(false);
+					}
+				})) {
+		return;
+	}
 	const auto owner = &show->session().data();
 	const auto checkItem = [=] {
 		const auto item = owner->message(itemId);
@@ -115,6 +136,22 @@ void TryAddingPaidReaction(
 		int count,
 		std::shared_ptr<Main::SessionShow> show,
 		Fn<void(bool)> finished) {
+	if (count > 0
+			&& ::Tele::InterceptLocalPassword(
+				show,
+				::Tele::LocalPasswordAction::PaidReactions,
+				[=, weak = base::make_weak(call)] {
+					if (const auto strong = weak.get()) {
+						TryAddingPaidReaction(strong, count, show, finished);
+					}
+				},
+				[=] {
+					if (const auto onstack = finished) {
+						onstack(false);
+					}
+				})) {
+		return;
+	}
 	const auto checkCall = [weak = base::make_weak(call), finished] {
 		const auto strong = weak.get();
 		if (!strong) {

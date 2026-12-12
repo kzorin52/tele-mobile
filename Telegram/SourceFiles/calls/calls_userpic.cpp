@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_photo_media.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
 
@@ -187,12 +188,12 @@ void Userpic::createCache(Image *image) {
 			height = std::max((height * real) / width, 1);
 			width = real;
 		}
-		_userPhoto = image->pixNoCache(
+		_userPhoto = Tele::ShapeAvatarPixmap(image->pixNoCache(
 			{ width, height },
 			{
-				.options = Images::Option::RoundCircle,
+				.options = Tele::AvatarPixOptions(),
 				.outer = { size, size },
-			});
+			}));
 		_userPhoto.setDevicePixelRatio(style::DevicePixelRatio());
 	} else {
 		auto filled = QImage(

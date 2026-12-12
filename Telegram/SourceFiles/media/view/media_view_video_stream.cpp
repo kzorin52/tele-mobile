@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/view/media_view_video_stream.h"
+#include "tele/tele_volumes.h"
 
 #include "calls/group/calls_group_call.h"
 #include "calls/group/calls_group_common.h"
@@ -374,7 +375,10 @@ void VideoStream::setupVideo() {
 		}
 	}, _loading->lifetime());
 
-	setVolume(Core::App().settings().videoVolume());
+	Tele::PlaybackVolumeValue(Tele::PlaybackCategory::Video
+	) | rpl::on_next([=](double volume) {
+		setVolume(volume);
+	}, _viewport->lifetime());
 }
 
 void VideoStream::setupMessages() {

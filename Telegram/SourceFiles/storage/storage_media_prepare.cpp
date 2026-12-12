@@ -21,6 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image_prepare.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_photo_padding.h"
 
 #include <QtCore/QSemaphore>
 #include <QtCore/QMimeData>
@@ -43,9 +45,8 @@ bool ValidPhotoForAlbum(
 		|| (!mime.isEmpty() && !mime.startsWith(u"image/"))) {
 		return false;
 	}
-	const auto width = image.data.width();
-	const auto height = image.data.height();
-	return Ui::ValidateThumbDimensions(width, height);
+	const auto size = Tele::PhotoPaddingSize(image.data.size());
+	return Ui::ValidateThumbDimensions(size.width(), size.height());
 }
 
 bool ValidVideoForAlbum(const PreparedFileInformation::Video &video) {
@@ -507,7 +508,7 @@ void PrepareDetails(PreparedFile &file, int previewWidth, int sideLimit) {
 	} else if (const auto video = std::get_if<Video>(
 			&file.information->media)) {
 		if (ValidVideoForAlbum(*video)) {
-			video->modifications.gif = !video->hasAudio;
+			Tele::ApplySilentVideoDefault(file);
 			UpdateVideoDetails(file, previewWidth, sideLimit);
 			file.type = PreparedFile::Type::Video;
 		}
@@ -591,6 +592,9 @@ void UpdateImageDetails(
 		: image->data;
 	Assert(!preview.isNull());
 	file.originalDimensions = preview.size();
+	if (!image->animated) {
+		(void)Tele::PadPhoto(preview, sideLimit);
+	}
 	file.shownDimensions = PrepareShownDimensions(preview, sideLimit);
 	const auto toWidth = std::min(
 		previewWidth,

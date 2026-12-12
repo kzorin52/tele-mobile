@@ -29,6 +29,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
+#include "tele/tele_options.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -369,7 +371,7 @@ QSize InlineList::countOptimalSize() {
 		x += width + between;
 	}
 	return QSize(
-		x - between + _skipBlock.width(),
+		std::max(x - between - left, x - between + _skipBlock.width()),
 		std::max(height, _skipBlock.height()));
 }
 
@@ -468,6 +470,7 @@ void InlineList::paint(
 	const auto inbubble = (_data.flags & Data::Flag::InBubble);
 	const auto flipped = (_data.flags & Data::Flag::Flipped);
 	p.setFont(tags ? st::reactionInlineTagFont : st::semiboldFont);
+	const auto o = p.opacity();
 	for (const auto &button : _buttons) {
 		if (context.reactionInfo
 			&& button.animation
@@ -525,14 +528,14 @@ void InlineList::paint(
 				flipped ? 0 : bubbleSkip,
 				0,
 			});
-			p.setOpacity(opacity);
+			p.setOpacity(o * opacity);
 			if (tags) {
 				paintTagBg(p, fill, color);
 			} else {
 				st->paintReactionBackground(p, fill, color);
 			}
 			if (inbubble && !chosen) {
-				p.setOpacity(bubbleProgress);
+				p.setOpacity(o * bubbleProgress);
 			}
 		}
 		if (!button.custom && button.image.isNull()) {
@@ -557,7 +560,7 @@ void InlineList::paint(
 				_ripple.reset();
 			} else {
 				const auto savedOpacity = p.opacity();
-				p.setOpacity(1.);
+				p.setOpacity(o);
 				auto rippleColor = textFg.color();
 				rippleColor.setAlpha(25);
 				_ripple->paint(
@@ -583,7 +586,8 @@ void InlineList::paint(
 					inner.topLeft(),
 					context,
 					textFg.color());
-			} else if (!button.image.isNull()) {
+			} else if (!button.image.isNull()
+				&& !Tele::PaintShotReaction(p, _owner, button.id, image)) {
 				p.drawImage(image.topLeft(), button.image);
 			}
 		}
@@ -595,7 +599,7 @@ void InlineList::paint(
 			});
 		}
 		if ((tags && !button.textWidth) || bubbleProgress == 0.) {
-			p.setOpacity(1.);
+			p.setOpacity(o);
 			continue;
 		}
 		resolveUserpicsImage(button);
@@ -622,7 +626,7 @@ void InlineList::paint(
 			p.drawText(textLeft, textTop + font->ascent, button.text);
 		}
 		if (!bubbleReady) {
-			p.setOpacity(1.);
+			p.setOpacity(o);
 		}
 	}
 	if (!animations.empty() && context.reactionInfo) {
@@ -659,7 +663,7 @@ QImage InlineList::PrepareTagBg(QColor tagBg, QColor dotBg) {
 		+ st::reactionInlineTagSkip
 		+ padding.right();
 	const auto height = padding.top() + size + padding.bottom();
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 
 	auto result = QImage(
 		QSize(width, height) * ratio,
@@ -695,7 +699,9 @@ QImage InlineList::PrepareTagBg(QColor tagBg, QColor dotBg) {
 }
 
 void InlineList::validateTagBg(const QColor &color) const {
-	if (!_tagBg.isNull() && _tagBgColor == color) {
+	if (!_tagBg.isNull()
+		&& _tagBgColor == color
+		&& int(_tagBg.devicePixelRatio()) == Tele::ShotPixelRatio()) {
 		return;
 	}
 	_tagBgColor = color;
@@ -709,7 +715,7 @@ void InlineList::paintTagBg(
 		const QRect &fill,
 		const QColor &color) const {
 	validateTagBg(color);
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = int(_tagBg.devicePixelRatio());
 	const auto left = st::reactionInlineTagLeftRadius;
 	const auto right = (_tagBg.width() / ratio) - left;
 	Assert(right > 0);
@@ -816,6 +822,9 @@ void InlineList::clickHandlerPressedChanged(
 void InlineList::animate(
 		Ui::ReactionFlyAnimationArgs &&args,
 		Fn<void()> repaint) {
+	if (Tele::ReduceMotion()) {
+		return;
+	}
 	const auto i = ranges::find(_buttons, args.id, &Button::id);
 	if (i == end(_buttons)) {
 		return;
@@ -846,10 +855,12 @@ void InlineList::paintCustomFrame(
 		QPoint innerTopLeft,
 		const PaintContext &context,
 		const QColor &textColor) const {
-	if (_customCache.isNull()) {
+	if (_customCache.isNull()
+		|| (int(_customCache.devicePixelRatio())
+			!= Tele::ShotPixelRatio())) {
 		using namespace Ui::Text;
 		const auto size = st::emojiSize;
-		const auto factor = style::DevicePixelRatio();
+		const auto factor = Tele::ShotPixelRatio();
 		const auto adjusted = AdjustCustomEmojiSize(size);
 		_customCache = QImage(
 			QSize(adjusted, adjusted) * factor,
@@ -865,7 +876,7 @@ void InlineList::paintCustomFrame(
 		.paused = context.paused || On(PowerSaving::kEmojiChat),
 	});
 	q.end();
-	_customCache = Images::Round(
+	_customCache = Tele::ShotRound(
 		std::move(_customCache),
 		(Images::Option::RoundLarge
 			| Images::Option::RoundSkipTopRight

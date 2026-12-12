@@ -128,6 +128,7 @@ public:
 	void readDraftsWithCursors(not_null<History*> history);
 	void writeDraftCursors(not_null<History*> history);
 	[[nodiscard]] bool hasDraftCursors(PeerId peerId);
+	[[nodiscard]] bool hasDraft(PeerId peerId);
 
 	void writeFileLocation(
 		MediaKey location,
@@ -417,6 +418,8 @@ private:
 	bool _searchSuggestionsRead = false;
 	bool _inlineBotsDownloadsRead = false;
 	bool _mediaLastPlaybackPositionsRead = false;
+	bool _archivedStickersRead = false;
+	bool _archivedMasksRead = false;
 
 	std::vector<std::pair<DocumentId, crl::time>> _mediaLastPlaybackPosition;
 

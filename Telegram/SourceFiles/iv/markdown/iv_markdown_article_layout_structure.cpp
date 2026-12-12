@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/markdown/iv_markdown_article_text.h"
 #include "lang/lang_keys.h"
 #include "ui/text/text_renderer.h" // Ui::Text::kQuoteCollapsedLines
+#include "tele/tele_code_lines.h"
 
 #include "styles/style_iv.h"
 
@@ -1052,7 +1053,8 @@ void FinalizeDetailsWidths(
 		analysis.ownerEligible = !IsAnchorOnlyBlock(prepared);
 		break;
 	case PreparedBlockKind::CodeBlock: {
-		const auto padding = BlockquotePadding(st.code.pre);
+		const auto padding = BlockquotePadding(st.code.pre)
+			+ Tele::RichCodeLinesPadding(prepared, st.code);
 		visibleScrollViewportWidth = availableWidth
 			- HorizontalMarginsWidth(padding);
 		analysis.contentMinimumWidth = CodeBlockMinimumWidth(st);
@@ -1430,7 +1432,8 @@ void FinalizeDetailsWidths(
 		analysis.ownerEligible = !IsAnchorOnlyBlock(prepared);
 	} break;
 	case PreparedBlockKind::CodeBlock: {
-		const auto padding = BlockquotePadding(st.code.pre);
+		const auto padding = BlockquotePadding(st.code.pre)
+			+ Tele::RichCodeLinesPadding(block, st.code);
 		visibleScrollViewportWidth = availableWidth
 			- HorizontalMarginsWidth(padding);
 		analysis.contentMinimumWidth = CodeBlockMinimumWidth(st);

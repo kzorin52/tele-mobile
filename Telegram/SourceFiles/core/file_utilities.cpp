@@ -22,10 +22,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "test/test_agent.h"
+#include "base/platform/base_platform_info.h"
 #include "ui/chat/attach/attach_extensions.h"
 #include "ui/toast/toast.h"
 #include "ui/delayed_activation.h"
 #include "mainwindow.h"
+#include "tele/tele_download_cleanup.h"
+#include "tele/tele_download_paths.h"
+#include "tele/tele_file_dialog.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QStandardPaths>
@@ -53,6 +57,7 @@ bool filedialogGetSaveFile(
 		FileDialog::internal::Type::WriteFile,
 		initialPath);
 	file = files.isEmpty() ? QString() : files.at(0);
+	Tele::SkipDownloadRecording(file);
 	return result;
 }
 
@@ -105,7 +110,7 @@ QString filedialogDefaultName(
 		const auto nameBase = (dir.endsWith('/') ? dir : (dir + '/'))
 			+ base;
 		name = nameBase + extension;
-		for (int i = 0; QFileInfo::exists(name); ++i) {
+		for (int i = 0; Tele::DownloadPathTaken(name); ++i) {
 			name = nameBase + u" (%1)"_q.arg(i + 2) + extension;
 		}
 	}
@@ -293,6 +298,9 @@ void GetOpenPath(
 		Fn<void(OpenResult &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+		if (Tele::GetOpenPathSheet(parent, caption, filter, callback, failed)) {
+			return;
+		}
 		auto files = QStringList();
 		auto remoteContent = QByteArray();
 		Ui::PreventDelayedActivation();
@@ -327,6 +335,9 @@ void GetOpenPaths(
 		Fn<void(OpenResult &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+		if (Tele::GetOpenPathsSheet(parent, caption, filter, callback, failed)) {
+			return;
+		}
 		auto files = QStringList();
 		auto remoteContent = QByteArray();
 		Ui::PreventDelayedActivation();
@@ -358,6 +369,15 @@ void GetWritePath(
 		Fn<void(QString &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+		if (Tele::GetWritePathSheet(
+				parent,
+				caption,
+				filter,
+				initialPath,
+				callback,
+				failed)) {
+			return;
+		}
 		auto file = QString();
 		if (filedialogGetSaveFile(parent, file, caption, filter, initialPath)) {
 			if (callback) {
@@ -376,6 +396,14 @@ void GetFolder(
 		Fn<void(QString &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+		if (Tele::GetFolderSheet(
+				parent,
+				caption,
+				initialPath,
+				callback,
+				failed)) {
+			return;
+		}
 		auto files = QStringList();
 		auto remoteContent = QByteArray();
 		Ui::PreventDelayedActivation();
@@ -470,7 +498,11 @@ bool GetDefault(
 	}
 	QString file;
 
-	const auto resolvedParent = (parent && parent->window()->isVisible())
+	// macOS panels run app-modal either way, and Qt crashes after runModal
+	// when the parent was destroyed while the panel was open.
+	const auto resolvedParent = Platform::IsMac()
+		? nullptr
+		: (parent && parent->window()->isVisible())
 		? parent->window()
 		: Core::App().getFileDialogParent();
 	Core::App().notifyFileDialogShown(true);

@@ -21,9 +21,11 @@ MessagesSearchMerged::MessagesSearchMerged(not_null<History*> history)
 			if (_concatedFound.total >= 0 && _migratedFirstFound.total >= 0) {
 				_waitingForTotal = false;
 				_concatedFound.total += _migratedFirstFound.total;
+				refreshPartial();
 				_newFounds.fire({});
 			}
 		} else {
+			refreshPartial();
 			_newFounds.fire({});
 		}
 	};
@@ -37,9 +39,11 @@ MessagesSearchMerged::MessagesSearchMerged(not_null<History*> history)
 
 	_apiSearch.messagesFounds(
 	) | rpl::on_next([=](const FoundMessages &data) {
+		_partial = data.partial;
 		if (data.nextToken == _concatedFound.nextToken) {
 			addFound(data);
 			checkFull(data);
+			refreshPartial();
 			_nextFounds.fire({});
 		} else {
 			_concatedFound = data;
@@ -51,10 +55,12 @@ MessagesSearchMerged::MessagesSearchMerged(not_null<History*> history)
 	if (_migratedSearch) {
 		_migratedSearch->messagesFounds(
 		) | rpl::on_next([=](const FoundMessages &data) {
+			_migratedPartial = data.partial;
 			if (_isFull) {
 				addFound(data);
 			}
 			if (data.nextToken == _migratedFirstFound.nextToken) {
+				refreshPartial();
 				_nextFounds.fire({});
 			} else {
 				_migratedFirstFound = data;
@@ -76,6 +82,16 @@ void MessagesSearchMerged::addFound(const FoundMessages &data) {
 	}
 }
 
+void MessagesSearchMerged::refreshPartial() {
+	if (!_apiSearch.filtersLocally()) {
+		return;
+	}
+	const auto partial = _partial || (_migratedSearch && _migratedPartial);
+	_concatedFound.partial = partial;
+	_concatedFound.total = int(_concatedFound.messages.size())
+		+ (partial ? 1 : 0);
+}
+
 const FoundMessages &MessagesSearchMerged::messages() const {
 	return _concatedFound;
 }
@@ -89,11 +105,15 @@ void MessagesSearchMerged::clear() {
 	_migratedFirstFound = {};
 	_waitingForTotal = false;
 	_isFull = false;
+	_partial = false;
+	_migratedPartial = false;
 }
 
 void MessagesSearchMerged::search(const Request &search) {
 	_request = search;
 	_isFull = false;
+	_partial = false;
+	_migratedPartial = false;
 	_waitingForTotal = (_migratedSearch != std::nullopt);
 	if (_migratedSearch) {
 		_migratedSearch->searchMessages(search);
@@ -106,6 +126,13 @@ void MessagesSearchMerged::searchMore() {
 		_migratedSearch->searchMore();
 	} else {
 		_apiSearch.searchMore();
+	}
+}
+
+void MessagesSearchMerged::resume() {
+	_apiSearch.resume();
+	if (_migratedSearch) {
+		_migratedSearch->resume();
 	}
 }
 

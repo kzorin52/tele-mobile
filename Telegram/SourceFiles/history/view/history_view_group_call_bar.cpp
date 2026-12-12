@@ -18,6 +18,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/group_call_bar.h"
 #include "ui/chat/group_call_userpics.h"
 #include "ui/painter.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_calls.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -37,7 +40,7 @@ void GenerateUserpicsInRow(
 	const auto single = st.size;
 	const auto shift = st.shift;
 	const auto width = single + (limit - 1) * (single - shift);
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (result.width() != width * ratio) {
 		result = QImage(
 			QSize(width, single) * ratio,
@@ -59,7 +62,7 @@ void GenerateUserpicsInRow(
 		q.setCompositionMode(QPainter::CompositionMode_Source);
 		q.setBrush(Qt::NoBrush);
 		q.setPen(pen);
-		q.drawEllipse(x, 0, single, single);
+		Tele::DrawAvatarShape(q, QRectF(x, 0, single, single));
 		x -= single - shift;
 	}
 }
@@ -67,7 +70,8 @@ void GenerateUserpicsInRow(
 bool NeedRegenerateUserpics(
 		const QImage &image,
 		const std::vector<UserpicInRow> &list) {
-	if (image.isNull()) {
+	if (image.isNull()
+		|| int(image.devicePixelRatio()) != Tele::ShotPixelRatio()) {
 		return true;
 	}
 	for (auto &entry : list) {
@@ -422,7 +426,7 @@ rpl::producer<Ui::GroupCallBarContent> GroupCallBarContentByPeer(
 		int userpicSize,
 		bool showInForum) {
 	const auto channel = peer->asChannel();
-	return rpl::combine(
+	return Tele::GroupCallBarFilter(rpl::combine(
 		peer->session().changes().peerFlagsValue(
 			peer,
 			Data::PeerUpdate::Flag::GroupCall),
@@ -445,7 +449,7 @@ rpl::producer<Ui::GroupCallBarContent> GroupCallBarContentByPeer(
 		}
 		call->reloadIfStale();
 		return GroupCallBarContentByCall(call, userpicSize);
-	}) | rpl::flatten_latest();
+	}) | rpl::flatten_latest());
 }
 
 } // namespace HistoryView

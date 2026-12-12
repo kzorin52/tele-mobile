@@ -38,6 +38,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -481,7 +483,9 @@ std::unique_ptr<Ui::Text::CustomEmoji> CustomEmojiManager::create(
 		SizeTag tag,
 		int sizeOverride,
 		LoaderFactory factory) {
-	auto &instances = _instances[SizeIndex(tag)];
+	auto &instances = (tag == SizeTag::SetIcon && sizeOverride)
+		? _teleSizedSetIcons[sizeOverride]
+		: _instances[SizeIndex(tag)];
 	auto i = instances.find(documentId);
 	if (i == end(instances)) {
 		using Loading = Ui::CustomEmoji::Loading;
@@ -512,10 +516,14 @@ std::unique_ptr<Ui::Text::CustomEmoji> CustomEmojiManager::create(
 			defaultWidth,
 			Ui::Emoji::GetCustomSizeNormal())
 		: defaultWidth;
-	return std::make_unique<Ui::CustomEmoji::Object>(
-		i->second.get(),
-		std::move(update),
-		width);
+	return Tele::WrapShotEmoji(
+		std::make_unique<Ui::CustomEmoji::Object>(
+			i->second.get(),
+			std::move(update),
+			width),
+		_owner,
+		documentId,
+		FrameSizeFromTag(tag, sizeOverride));
 }
 
 Ui::Text::CustomEmojiFactory CustomEmojiManager::factory(
@@ -558,6 +566,9 @@ std::unique_ptr<Ui::Text::CustomEmoji> CustomEmojiManager::create(
 		Fn<void()> update,
 		SizeTag tag,
 		int sizeOverride) {
+	if (auto tele = Tele::MakeHiddenCharObject(data)) {
+		return tele;
+	}
 	if (data.startsWith(ScaledSimplePrefix())) {
 		const auto text = data.mid(ScaledSimplePrefix().size());
 		const auto emoji = Ui::Emoji::Find(text);
@@ -806,6 +817,12 @@ void CustomEmojiManager::fillColoredFlags(not_null<DocumentData*> document) {
 	if (document->emojiUsesTextColor()) {
 		const auto id = document->id;
 		for (auto &instances : _instances) {
+			const auto i = instances.find(id);
+			if (i != end(instances)) {
+				i->second->setColored();
+			}
+		}
+		for (auto &[size, instances] : _teleSizedSetIcons) {
 			const auto i = instances.find(id);
 			if (i != end(instances)) {
 				i->second->setColored();

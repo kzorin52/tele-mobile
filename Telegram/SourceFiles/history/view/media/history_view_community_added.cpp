@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/userpic_view.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -85,7 +86,7 @@ QImage CommunityServiceUserpic::image(int size) {
 	Expects(_subscribed != nullptr);
 
 	const auto hasUserpic = _community->hasUserpic();
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	const auto key = _community->userpicUniqueKey(_subscribed->view);
 	const auto paletteVersion = style::PaletteVersion();
 	if (!good
@@ -98,7 +99,7 @@ QImage CommunityServiceUserpic::image(int size) {
 		_subscribed->paletteVersion = paletteVersion;
 		_subscribed->hadUserpic = hasUserpic;
 
-		const auto ratio = style::DevicePixelRatio();
+		const auto ratio = Tele::ShotPixelRatio();
 		if (!good) {
 			_frame = QImage(
 				QSize(size, size) * ratio,

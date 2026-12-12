@@ -20,6 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/file_download_mtproto.h"
 #include "storage/file_download_web.h"
 #include "storage/storage_account.h"
+#include "tele/tele_download_cleanup.h"
+#include "tele/tele_download_paths.h"
 
 namespace {
 
@@ -133,10 +135,12 @@ FileLoader::FileLoader(
 , _locationType(locationType) {
 	Expects(_loadSize <= _fullSize);
 	Expects(!_filename.isEmpty() || (_fullSize <= Storage::kMaxFileInMemory));
+	Tele::SetDownloadPath(this, _filename);
 }
 
 FileLoader::~FileLoader() {
 	Expects(_finished);
+	Tele::SetDownloadPath(this, QString());
 }
 
 Main::Session &FileLoader::session() const {
@@ -165,6 +169,7 @@ void FileLoader::finishWithBytes(const QByteArray &data) {
 		_fileIsOpen = false;
 		Platform::File::PostprocessDownloaded(
 			QFileInfo(_file).absoluteFilePath());
+		Tele::NoteDownloaded(_session, _filename);
 	}
 	const auto session = _session;
 	_updates.fire_done();
@@ -209,6 +214,7 @@ bool FileLoader::setFileName(const QString &fileName) {
 	}
 	_filename = fileName;
 	_file.setFileName(_filename);
+	Tele::SetDownloadPath(this, _filename);
 	return true;
 }
 
@@ -387,6 +393,9 @@ void FileLoader::cancel() {
 }
 
 void FileLoader::cancel(FailureReason fail) {
+	if (fail == FailureReason::FileWriteFailure) {
+		Tele::SetDownloadError(this, _file.errorString());
+	}
 	const auto started = (currentOffset() > 0);
 
 	cancelHook();
@@ -509,6 +518,7 @@ bool FileLoader::finalizeResult() {
 		_file.close();
 		Platform::File::PostprocessDownloaded(
 			QFileInfo(_file).absoluteFilePath());
+		Tele::NoteDownloaded(_session, _filename);
 	}
 	if (_localStatus == LocalStatus::NotFound) {
 		if (const auto key = fileLocationKey()) {

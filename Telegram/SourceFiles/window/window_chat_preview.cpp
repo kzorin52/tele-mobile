@@ -17,6 +17,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "mainwidget.h"
 #include "menu/menu_mark_as_read.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_full_preview.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
@@ -29,7 +32,9 @@ constexpr auto kChatPreviewDelay = crl::time(1000);
 [[nodiscard]] bool SkipChatPreviewFor(Dialogs::Key key) {
 	const auto peer = key.peer();
 	const auto channel = peer ? peer->asChannel() : nullptr;
-	return channel && channel->isCommunity();
+	return (channel && channel->isCommunity())
+		|| Tele::IsChangelogPeer(peer)
+		|| Tele::Secret::IsSecretPeer(peer);
 }
 
 } // namespace
@@ -61,6 +66,11 @@ bool ChatPreviewManager::show(
 	}
 	if (SkipChatPreviewFor(row.key)) {
 		return false;
+	} else if (Tele::ShowFullChatPreview(
+			_controller,
+			row.key.thread(),
+			callback)) {
+		return true;
 	}
 
 	const auto parent = parentOverride

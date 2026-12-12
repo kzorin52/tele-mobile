@@ -1042,7 +1042,8 @@ int InnerWidget::jumpTarget(
 	const auto top = itemTop(view);
 	const auto height = view->height();
 	const auto viewport = _visibleBottom - _visibleTop;
-	const auto range = (highlight.richQuote && (height > viewport))
+	const auto range = ((highlight.richQuote || highlight.richBlockQuote)
+		&& height > viewport)
 		? HistoryView::FindHighlightYRange(
 			view,
 			_highlighter.state(view->data()))

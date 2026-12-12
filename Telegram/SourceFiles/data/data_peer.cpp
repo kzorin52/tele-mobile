@@ -50,6 +50,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/main_window.h" // Window::LogoNoMargin.
 #include "window/notifications_manager.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_local_names.h"
+#include "tele/tele_search_translit.h"
+#include "tele/tele_shot_sharp.h"
 
 #include <QtGui/QPainter>
 
@@ -424,8 +432,10 @@ QImage *PeerData::userpicCloudImage(Ui::PeerUserpicView &view) const {
 	if (const auto image = view.cloud.get(); image && !image->isNull()) {
 		_userpicEmpty = nullptr;
 		return image;
+	} else if (const auto tele = Tele::ChangelogUserpic(this)) {
+		return tele;
 	} else if (isNotificationsUser()) {
-		static auto result = Window::LogoNoMargin().scaledToWidth(
+		static auto result = QImage(u":/gui/art/tele_telegram_logo.png"_q).scaledToWidth(
 			kUserpicSize,
 			Qt::SmoothTransformation);
 		return &result;
@@ -443,10 +453,13 @@ void PeerData::paintUserpic(
 		}
 		broadcast->paintUserpic(p, view, context);
 		return;
+	} else if (const auto real = Tele::Secret::RealUser(this)) {
+		real->paintUserpic(p, view, context);
+		return;
 	}
 	const auto size = context.size;
 	const auto cloud = userpicCloudImage(view);
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (context.shape == Ui::PeerUserpicShape::Auto) {
 		context.shape = userpicShape();
 	}
@@ -487,6 +500,8 @@ bool PeerData::useEmptyUserpic(Ui::PeerUserpicView &view) const {
 InMemoryKey PeerData::userpicUniqueKey(Ui::PeerUserpicView &view) const {
 	if (const auto broadcast = monoforumBroadcast()) {
 		return broadcast->userpicUniqueKey(view);
+	} else if (const auto real = Tele::Secret::RealUser(this)) {
+		return real->userpicUniqueKey(view);
 	}
 	return useEmptyUserpic(view)
 		? ensureEmptyUserpic()->uniqueKey()
@@ -504,9 +519,9 @@ QImage PeerData::GenerateUserpicImage(
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
 		const auto round = [&](int radius) {
-			return Images::Round(
+			return Tele::RoundAvatar(
 				std::move(image),
-				Images::CornersMask(radius / style::DevicePixelRatio()));
+				radius / style::DevicePixelRatio());
 		};
 		if (radius == 0) {
 			return image;
@@ -515,7 +530,7 @@ QImage PeerData::GenerateUserpicImage(
 		} else if (peer->isForum()) {
 			return round(size * Ui::ForumUserpicRadiusMultiplier());
 		} else {
-			return Images::Circle(std::move(image));
+			return Tele::ShapeAvatar(std::move(image));
 		}
 	}
 	auto result = QImage(
@@ -1128,22 +1143,20 @@ void PeerData::fillNames() {
 	_nameWords.clear();
 	_nameFirstLetters.clear();
 	auto toIndexList = QStringList();
+	auto translitEntries = QStringList();
 	auto appendToIndex = [&](const QString &value) {
 		if (!value.isEmpty()) {
+			translitEntries.push_back(value);
 			toIndexList.push_back(TextUtilities::RemoveAccents(value));
 		}
 	};
 
 	appendToIndex(name());
-	const auto appendTranslit = !toIndexList.isEmpty()
-		&& cRussianLetters().match(toIndexList.front()).hasMatch();
-	if (appendTranslit) {
-		appendToIndex(translitRusEng(toIndexList.front()));
-	}
 	if (const auto user = asUser()) {
 		if (user->nameOrPhone != name()) {
 			appendToIndex(user->nameOrPhone);
 		}
+		appendToIndex(Tele::LocalRealName(user));
 		appendToIndex(user->username());
 		if (isSelf()) {
 			const auto english = u"Saved messages"_q;
@@ -1170,8 +1183,14 @@ void PeerData::fillNames() {
 	} else if (const auto channel = asChannel()) {
 		appendToIndex(channel->username());
 	}
+	for (const auto &entry : translitEntries) {
+		for (const auto &form : Tele::SearchTranslitForms(entry)) {
+			toIndexList.push_back(form);
+		}
+	}
 	auto toIndex = toIndexList.join(' ');
 	toIndex += ' ' + rusKeyboardLayoutSwitch(toIndex);
+	toIndex += ' ' + Tele::SearchLooseKeys(toIndexList);
 
 	const auto namesList = TextUtilities::PrepareSearchWords(toIndex);
 	for (const auto &name : namesList) {
@@ -1332,6 +1351,8 @@ not_null<const PeerData*> PeerData::migrateToOrMe() const {
 not_null<PeerData*> PeerData::userpicPaintingPeer() {
 	if (const auto broadcast = monoforumBroadcast()) {
 		return broadcast;
+	} else if (const auto real = Tele::Secret::RealUser(this)) {
+		return real;
 	}
 	return this;
 }
@@ -1365,7 +1386,7 @@ const QString &PeerData::topBarNameText() const {
 	if (const auto to = migrateTo()) {
 		return to->topBarNameText();
 	} else if (const auto user = asUser()) {
-		if (!user->nameOrPhone.isEmpty()) {
+		if (!user->nameOrPhone.isEmpty() && !Tele::HasLocalName(user)) {
 			return user->nameOrPhone;
 		}
 	}
@@ -1387,6 +1408,9 @@ const QString &PeerData::name() const {
 
 const QString &PeerData::shortName() const {
 	if (const auto user = asUser()) {
+		if (Tele::HasLocalName(user) || Tele::InvisibleShortName(user)) {
+			return _name;
+		}
 		return user->firstName.isEmpty() ? user->lastName : user->firstName;
 	} else if (const auto to = migrateTo()) {
 		return to->shortName();
@@ -1453,7 +1477,8 @@ bool PeerData::clearColorCollectible() {
 }
 
 bool PeerData::changeColorIndex(uint8 index) {
-	index %= Ui::kColorIndexCount;
+	index = Tele::Scripting::OverrideColor(this, index % Ui::kColorIndexCount)
+		% Ui::kColorIndexCount;
 	if (_colorIndexCloud && _colorIndex == index) {
 		return false;
 	}
@@ -1549,6 +1574,9 @@ void PeerData::setEmojiStatus(const MTPEmojiStatus &status) {
 }
 
 void PeerData::setEmojiStatus(EmojiStatusId emojiStatusId, TimeId until) {
+	emojiStatusId = Tele::Scripting::OverrideEmojiStatus(
+		this,
+		std::move(emojiStatusId));
 	if (_emojiStatusId != emojiStatusId) {
 		_emojiStatusId = emojiStatusId;
 		session().changes().peerUpdated(this, UpdateFlag::EmojiStatus);

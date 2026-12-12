@@ -15,6 +15,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_link_previews.h"
 
 namespace HistoryView::Controls {
 
@@ -206,6 +208,8 @@ WebpageProcessor::WebpageProcessor(
 		_repaintRequests.fire({});
 	}, _lifetime);
 
+	Tele::SetupLinkPreviews(field, this);
+
 	_history->owner().webPageUpdates(
 	) | rpl::filter([=](not_null<WebPageData*> page) {
 		return (_data == page.get());
@@ -244,7 +248,7 @@ rpl::producer<> WebpageProcessor::repaintRequests() const {
 }
 
 Data::WebPageDraft WebpageProcessor::draft() const {
-	return _draft;
+	return Tele::LinkPreviewDraft(this, _draft);
 }
 
 bool WebpageProcessor::disabled() const {
@@ -264,6 +268,7 @@ QString WebpageProcessor::link() const {
 }
 
 void WebpageProcessor::apply(Data::WebPageDraft draft, bool reparse) {
+	Tele::ApplyLinkPreviewDraft(this, draft, _draft);
 	const auto was = _link;
 	if (draft.removed) {
 		_draft = draft;
@@ -297,6 +302,21 @@ void WebpageProcessor::apply(Data::WebPageDraft draft, bool reparse) {
 	} else if (!draft.manual && !_draft.manual) {
 		_draft = draft;
 		checkNow(reparse);
+		const auto page = (!reparse && draft.id && !draft.removed)
+			? _history->owner().webpage(draft.id).get()
+			: nullptr;
+		if (page
+			&& !page->failed
+			&& page->url == draft.url
+			&& !_parsedLinks.isEmpty()
+			&& _data != page) {
+			_resolver->cancel(_link);
+			const auto link = _resolver->find(page);
+			_link = link.isEmpty() ? draft.url : link;
+			_data = page;
+			_draft = draft;
+			updateFromData();
+		}
 	}
 	if (_link != was) {
 		_resolver->cancel(was);
@@ -356,8 +376,9 @@ void WebpageProcessor::checkNow(bool force) {
 }
 
 void WebpageProcessor::checkPreview() {
-	const auto previewRestricted = _history->peer
-		&& _history->peer->amRestricted(ChatRestriction::EmbedLinks);
+	const auto previewRestricted = (_history->peer
+		&& _history->peer->amRestricted(ChatRestriction::EmbedLinks))
+		|| Tele::Secret::IsSecretPeer(_history->peer);
 	if (_parsedLinks.empty()) {
 		_draft.removed = false;
 	}
@@ -367,7 +388,7 @@ void WebpageProcessor::checkPreview() {
 		apply({ .removed = true });
 		_draft.removed = false;
 		return;
-	} else if (_draft.manual) {
+	} else if (_draft.manual || Tele::SkipAutoLinkPreview(this)) {
 		return;
 	} else if (_links == _parsedLinks) {
 		return;

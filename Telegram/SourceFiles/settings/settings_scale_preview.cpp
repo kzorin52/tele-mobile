@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer_values.h"
 #include "data/data_user.h"
 #include "main/main_session.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_options.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/image/image_prepare.h"
@@ -746,7 +748,7 @@ void Preview::validateUserpicCache() {
 		|| _userpic.isEmpty()) {
 		return;
 	}
-	_userpicImage = Images::Circle(_userpicOriginal.scaled(
+	_userpicImage = Tele::ShapeAvatar(_userpicOriginal.scaled(
 		_userpic.size() * _ratio,
 		Qt::IgnoreAspectRatio,
 		Qt::SmoothTransformation));
@@ -759,8 +761,10 @@ void Preview::validateBubbleCache() {
 	}
 	const auto radius = scaled(16); // st::bubbleRadiusLarge
 	_bubbleCorners = Ui::PrepareCornerPixmaps(radius, st::msgInBg);
-	_bubbleCorners.p[2] = {};
-	_bubbleTail = scaled(st::historyBubbleTailInLeft, st::msgInBg->c);
+	if (!Tele::HideBubbleTails()) {
+		_bubbleCorners.p[2] = {};
+		_bubbleTail = scaled(st::historyBubbleTailInLeft, st::msgInBg->c);
+	}
 	_bubbleShadowBottomRight
 		= Ui::PrepareCornerPixmaps(radius, st::msgInShadow).p[3];
 }

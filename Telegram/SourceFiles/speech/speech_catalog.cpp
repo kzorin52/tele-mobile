@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "speech/speech_native.h"
 #include "speech/speech_store.h"
 #include "spellcheck/spellcheck_types.h"
+#include "tele/tele_options.h"
 #include "ui/boxes/choose_language_box.h"
 
 #include <QtCore/QDataStream>
@@ -221,7 +222,7 @@ Store &Catalog::store() const {
 }
 
 bool Catalog::supported(not_null<Main::Session*> session) const {
-	if (!_source || _empty) {
+	if (!_source || _empty || Tele::NoAi()) {
 		return false;
 	}
 	const auto gate = session->appConfig().speechToText();
@@ -254,7 +255,8 @@ rpl::producer<bool> Catalog::supportedValue(
 		rpl::merge(
 			strong->appConfig().refreshed(),
 			Data::AmPremiumValue(strong) | rpl::to_empty,
-			_updates.events()
+			_updates.events(),
+			Tele::NoAiChanges()
 		) | rpl::on_next([=] {
 			if (state->started) {
 				consumer.put_next(supported(strong));

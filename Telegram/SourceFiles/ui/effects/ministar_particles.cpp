@@ -212,7 +212,7 @@ void StarParticles::paint(
 			/ cache.devicePixelRatio() * particle.size;
 
 		p.save();
-		p.setOpacity(particle.alpha);
+		p.setOpacity(p.opacity() * particle.alpha);
 		p.translate(x, y);
 		p.rotate(particle.rotation);
 		p.drawImage(

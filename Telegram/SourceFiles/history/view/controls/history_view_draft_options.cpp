@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
+#include "tele/tele_link_previews.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/path_shift_gradient.h"
@@ -1219,6 +1220,20 @@ void DraftOptionsBox(
 				state->shown.force_assign(Section::Link);
 			});
 		}
+
+		Tele::AddCustomLinkPreviewButtons(bottom, {
+			.show = show,
+			.resolver = args.resolver,
+			.text = draft.textWithTags.text,
+			.links = &args.links,
+			.link = state->link,
+			.webpage = state->webpage,
+			.performSwitch = state->performSwitch,
+			.requestAndSwitch = state->requestAndSwitch,
+			.finish = [=](Data::WebPageDraft webpage) {
+				finish(resolveReply(), webpage, state->forward.options);
+			},
+		});
 
 		Settings::AddButtonWithIcon(
 			bottom,

@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_folders.h"
 
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
@@ -874,6 +875,9 @@ void SaveNewFilterPinned(
 	const auto &order = session->data().pinnedChatsOrder(filterId);
 	auto &filters = session->data().chatsFilters();
 	const auto &filter = filters.applyUpdatedPinned(filterId, order);
+	if (Tele::IsLocalFolder(filterId)) {
+		return;
+	}
 	session->api().request(MTPmessages_UpdateDialogFilter(
 		MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 		MTP_int(filterId),

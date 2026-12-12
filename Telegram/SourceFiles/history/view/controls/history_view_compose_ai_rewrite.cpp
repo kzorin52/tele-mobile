@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_session.h"
 #include "mtproto/mtproto_response.h"
+#include "tele/tele_options.h"
 #include "ui/controls/compose_ai_button_factory.h"
 #include "ui/controls/send_button.h"
 #include "ui/effects/field_rewrite_animation.h"
@@ -85,7 +86,7 @@ void ComposeAiRewrite::setPeer(PeerData *peer) {
 	) | rpl::on_next([=](
 			const std::optional<Data::AiComposeStyle> &style,
 			bool premium) {
-		_styled = premium && style.has_value();
+		_styled = premium && style.has_value() && !Tele::NoAi();
 		refresh();
 	}, _styleLifetime);
 }
@@ -111,6 +112,7 @@ bool ComposeAiRewrite::intercept(ComposeAiRewriteRequest &&request) {
 	} else if (cancelActive()) {
 		return true;
 	} else if (!_peer
+		|| Tele::NoAi()
 		|| !_session->premium()
 		|| !_eligible()
 		|| !RewritableText(request.text.text)) {

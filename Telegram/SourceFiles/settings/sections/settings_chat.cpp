@@ -71,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_adaptive.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_sticker_formats.h"
 
 #include "styles/style_chat_helpers.h" // stickersRemove
 #include "styles/style_dialogs.h"

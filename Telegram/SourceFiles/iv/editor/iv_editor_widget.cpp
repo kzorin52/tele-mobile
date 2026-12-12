@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/click_handler.h"
 #include "ui/delayed_activation.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_link_rewrites.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -869,6 +870,7 @@ struct InputRule {
 }
 
 [[nodiscard]] QString ValidateInstantViewEditorLink(QString link) {
+	link = Tele::UsernameToLink(link);
 	const auto normal = qthelp::validate_url(link);
 	if (!normal.isEmpty()) {
 		return normal;

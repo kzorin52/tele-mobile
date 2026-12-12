@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
 #include "window/window_session_controller.h"
@@ -37,6 +38,7 @@ std::optional<RichPasteDecision> MimeDataRichPasteOffer(
 		not_null<Main::Session*> session,
 		not_null<const QMimeData*> data) {
 	if (PasteAsPlainTextRequested()
+		|| ::Tele::NoRichPastePrompt()
 		|| !Iv::Editor::CanAuthorRichMessages(session)) {
 		return std::nullopt;
 	}

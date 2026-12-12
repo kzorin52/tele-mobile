@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/chat/chat_theme.h"
+#include "tele/tele_chat_backgrounds.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/toast/toast.h"
 #include "ui/painter.h"
@@ -603,7 +604,7 @@ auto ChatThemeValueFromPeer(
 	) | rpl::distinct_until_changed();
 
 	return rpl::combine(
-		std::move(cloud),
+		Tele::ChatBackgroundThemeValue(controller, peer, std::move(cloud)),
 		controller->peerThemeOverrideValue()
 	) | rpl::map([=](
 			std::shared_ptr<Ui::ChatTheme> &&cloud,

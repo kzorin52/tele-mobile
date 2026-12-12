@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/version.h"
 #include "history/history_location_manager.h"
 #include "core/crash_reports.h"
+#include "tele/tele_screen_capture.h"
 #include "core/version.h"
 
 #include <QtCore/QOperatingSystemVersion>
@@ -461,8 +462,8 @@ void AutostartToggle(bool enabled, Fn<void(bool)> done) {
 		silent,
 		FOLDERID_Startup,
 		L"-autostart",
-		L"Telegram autorun link.\n"
-		"You can disable autorun in Telegram settings.");
+		L"tele autorun link.\n"
+		"You can disable autorun in tele settings.");
 	if (done) {
 		done(enabled && success);
 	}
@@ -512,6 +513,7 @@ bool AmbientScreenshotProtectionSupported() {
 }
 
 void SetWindowScreenshotProtection(not_null<QWidget*> window, bool enabled) {
+	enabled = Tele::ScreenCaptureExcluded(window, enabled);
 	const auto handle = window->internalWinId();
 	if (!handle) {
 		return;
@@ -837,8 +839,8 @@ void psSendToMenu(bool send, bool silent) {
 		silent,
 		FOLDERID_SendTo,
 		L"--",
-		L"Telegram send to link.\n"
-		"You can disable send to menu item in Telegram settings.");
+		L"tele send to link.\n"
+		"You can disable send to menu item in tele settings.");
 }
 
 // Stubs while we still support Windows 7.

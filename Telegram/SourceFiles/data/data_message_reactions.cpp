@@ -37,6 +37,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "ui/image/image_location_factory.h"
 #include "ui/animated_icon.h"
+#include "tele/tele_demo.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_observed_activity.h"
+#include "tele/tele_who_reacted.h"
 
 #include "styles/style_chat.h"
 
@@ -744,6 +748,13 @@ void Reactions::preloadImageFor(const ReactionId &id) {
 		if (set.effect) {
 			preloadEffect(*i);
 		}
+	} else if (!set.effect
+		&& Tele::Demo::Active()
+		&& !id.emoji().isEmpty()) {
+		set.image = Tele::Demo::ReactionImage(
+			id.emoji(),
+			st::reactionInlineImage,
+			st::reactionInlineSize);
 	} else if (set.effect && !_waitingForEffects) {
 		_waitingForEffects = true;
 		refreshEffects();
@@ -1502,8 +1513,10 @@ void Reactions::send(not_null<HistoryItem*> item, bool addToRecent) {
 	)).done([=](const MTPUpdates &result) {
 		_sentRequests.remove(id);
 		_owner->session().api().applyUpdates(result);
+		Tele::ReactionSendFinished(_owner, id, true);
 	}).fail([=](const MTP::Error &error) {
 		_sentRequests.remove(id);
+		Tele::ReactionSendFinished(_owner, id, false);
 	}).send();
 }
 
@@ -2230,6 +2243,10 @@ bool MessageReactions::change(
 	auto parsed = base::flat_map<ReactionId, std::vector<RecentReaction>>();
 	for (const auto &reaction : recent) {
 		reaction.match([&](const MTPDmessagePeerReaction &data) {
+			Tele::NoteReactionActivity(
+				&owner,
+				peerFromMTP(data.vpeer_id()),
+				data.vdate().v);
 			const auto id = ReactionFromMTP(data.vreaction());
 			const auto i = ranges::find(_list, id, &MessageReaction::id);
 			if (i == end(_list)) {
@@ -2249,6 +2266,7 @@ bool MessageReactions::change(
 			});
 		});
 	}
+	Tele::ApplyLocalReactionsRead(_item, parsed, min);
 	if (_recent != parsed) {
 		_recent = std::move(parsed);
 		changed = true;

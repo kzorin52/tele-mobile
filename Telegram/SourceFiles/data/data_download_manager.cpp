@@ -629,6 +629,40 @@ void DownloadManager::deleteAll() {
 	finishFilesDelete(std::move(descriptor));
 }
 
+void DownloadManager::forgetDeletedFiles(
+		Fn<bool(const QString &path)> deleted) {
+	for (auto &[session, data] : _sessions) {
+		auto changed = false;
+		for (auto k = 0; k < int(data.downloaded.size());) {
+			auto &entry = data.downloaded[k];
+			if (entry.path.isEmpty() || !deleted(entry.path)) {
+				++k;
+				continue;
+			}
+			const auto item = ByItem(entry);
+			if (k < data.resolveNeeded || !item) {
+				entry.path = QString();
+				changed = true;
+				++k;
+				continue;
+			}
+			if (const auto document = entry.object->document) {
+				_generatedDocuments.remove(document);
+			}
+			data.downloaded.erase(begin(data.downloaded) + k);
+			changed = true;
+			if (!ranges::contains(data.downloaded, item, ByItem)) {
+				_generated.remove(item);
+				_loaded.remove(item);
+				_loadedRemoved.fire_copy(item);
+			}
+		}
+		if (changed) {
+			writePostponed(session);
+		}
+	}
+}
+
 void DownloadManager::finishFilesDelete(DeleteFilesDescriptor &&descriptor) {
 	for (const auto &session : descriptor.sessions) {
 		writePostponed(session);

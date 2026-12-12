@@ -175,7 +175,8 @@ void TransferComment::activateAttempt(
 		// A different wallet parked on this device blocks the scope, not
 		// the comment: the conflict box resolves it, and the same click
 		// then continues into the restore or import the comment needs.
-		if (_session->wallet().deviceCustodyState().conflict) {
+		if (_session->wallet().deviceCustodyState().conflict
+			&& !_session->wallet().oldWalletKept()) {
 			ShowWalletConflict(show, [=] {
 				if (weak) {
 					weak->activateAttempt(show);
@@ -295,7 +296,8 @@ void TransferComment::resolveWallet(std::shared_ptr<Main::SessionShow> show) {
 			if (show->valid()) {
 				show->showToast(tr::lng_wallet_comment_key_mismatch(tr::now));
 			}
-		} else if (wallet.deviceCustodyState().conflict) {
+		} else if (wallet.deviceCustodyState().conflict
+			&& !wallet.oldWalletKept()) {
 			// A wallet parked here is what activate() opens the conflict box
 			// for, and no wait can clear it. The press goes back there once,
 			// and ends if the box is dismissed without switching: nothing

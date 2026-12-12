@@ -56,6 +56,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "window/window_media_preview.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_sticker_zip.h"
+#include "tele/tele_message_menu.h"
+#include "tele/tele_pin_sets.h"
+#include "tele/tele_sticker_formats.h"
+#include "tele/tele_view_tl.h"
+#include "tele/scripting/tele_script_panels.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
@@ -632,6 +638,12 @@ EmojiListWidget::EmojiListWidget(
 		}
 	}, lifetime());
 
+	Tele::Scripting::PanelSetsChanged(
+	) | rpl::on_next([=] {
+		refreshCustom();
+		resizeToWidth(width());
+	}, lifetime());
+
 	rpl::single(
 		rpl::empty
 	) | rpl::then(
@@ -665,12 +677,66 @@ void EmojiListWidget::setupSearch() {
 		});
 		_searchQueries.fire_copy(_nextSearchQuery);
 	}, session, type);
+	if (_mode == Mode::Full) {
+		_teleFormats = Tele::AddSearchFormatButton(
+			this,
+			_search.get(),
+			st(),
+			[=] {
+				_searchSelectedSetId = 0;
+				showSearchResults();
+			});
+	}
+}
+
+void EmojiListWidget::teleFilterSearch() {
+	const auto format = Tele::SearchFormat(_teleFormats);
+	if (format == Tele::StickerFormat::All) {
+		return;
+	}
+	const auto owner = &session().data();
+	_searchResults.erase(
+		ranges::remove_if(_searchResults, [&](const RecentOne &one) {
+			const auto id = std::get_if<RecentEmojiDocument>(&one.id.data);
+			return !id
+				|| !Tele::FormatMatches(
+					format,
+					Tele::DocumentFormat(owner->document(id->id)));
+		}),
+		end(_searchResults));
+	const auto shortcuts = _searchShortcutSets.size();
+	_searchShortcutSets.erase(
+		ranges::remove_if(_searchShortcutSets, [&](const CustomSet &set) {
+			return (set.id != _searchSelectedSetId)
+				&& !Tele::FormatMatches(
+					format,
+					Tele::SearchSetFormat(set.set));
+		}),
+		end(_searchShortcutSets));
+	if (_searchShortcutSets.size() != shortcuts) {
+		refreshSearchShortcutsScroll(width());
+	}
+	for (auto &set : _searchSets) {
+		set.list.erase(
+			ranges::remove_if(set.list, [&](const CustomOne &one) {
+				return !Tele::FormatMatches(
+					format,
+					Tele::DocumentFormat(one.document));
+			}),
+			end(set.list));
+	}
+	_searchSets.erase(
+		ranges::remove_if(_searchSets, [](const CustomSet &set) {
+			return set.list.empty();
+		}),
+		end(_searchSets));
 }
 
 void EmojiListWidget::setSearchRightReserved(int value) {
 	if (_search) {
 		_search->setRightReserved(value);
 	}
+	Tele::SetSearchFormatReserved(_teleFormats, value);
 }
 
 void EmojiListWidget::refreshSearchColors() {
@@ -719,6 +785,8 @@ void EmojiListWidget::applyNextSearchQuery() {
 			_searchShortcutsScroll = 0;
 			_searchShortcutsScrollMax = 0;
 			_searchShortcutsDragging = false;
+		} else {
+			teleFilterSearch();
 		}
 		resizeToWidth(width());
 		_recentShownCount = searching
@@ -1164,6 +1232,7 @@ void EmojiListWidget::showSearchResults() {
 		}
 		fillCloudSearchResults();
 	}
+	teleFilterSearch();
 
 	resizeToWidth(width());
 	_recentShownCount = _searchResults.size();
@@ -2068,6 +2137,15 @@ base::unique_qptr<Ui::PopupMenu> EmojiListWidget::fillContextMenu(
 	} else if (_mode == Mode::EmojiStatus || _mode == Mode::ChannelStatus) {
 		fillEmojiStatusMenu(menu, section, index);
 	}
+	Tele::AddViewTlAction(menu.get(), _show, lookupCustomEmoji(over).document);
+	Tele::AddCopyEmojiIdAction(
+		menu.get(),
+		_show,
+		lookupCustomEmoji(over).document);
+	Tele::AddStickerSaveActions(
+		menu.get(),
+		_show,
+		lookupCustomEmoji(over).document);
 	if (menu->empty()) {
 		return nullptr;
 	}
@@ -3348,7 +3426,9 @@ bool EmojiListWidget::hasButton(int index) const {
 		const auto &custom = _custom[index - _staticCount];
 		return (custom.id != Data::Stickers::CollectibleSetId)
 			&& ((custom.id != Data::Stickers::MegagroupSetId)
-				|| custom.canRemove);
+				|| custom.canRemove)
+			&& (!Tele::Scripting::IsPanelSet(custom.id)
+				|| custom.premiumRequired);
 	}
 	return false;
 }
@@ -3730,8 +3810,41 @@ void EmojiListWidget::refreshCustom() {
 	};
 	refreshEmojiStatusCollectibles();
 	refreshMegagroupStickers(push, GroupStickersPlace::Visible);
-	for (const auto setId : owner->stickers().emojiSetsOrder()) {
+	for (const auto setId : Tele::PinnedSetsFirst(
+			session,
+			owner->stickers().emojiSetsOrder())) {
 		push(setId, true);
+	}
+	if (_mode == Mode::Full) {
+		for (const auto set : Tele::Scripting::PanelEmojiSets(session)) {
+			auto list = std::vector<CustomOne>();
+			auto premium = false;
+			for (const auto document : set->stickers) {
+				if (const auto sticker = document->sticker()) {
+					list.push_back({
+						.custom = resolveCustomEmoji(
+							EmojiStatusId{ document->id },
+							document,
+							set->id),
+						.document = document,
+						.emoji = Ui::Emoji::Find(sticker->alt),
+					});
+					premium = premium || document->isPremiumEmoji();
+				}
+			}
+			if (list.empty() || (premium && onlyUnicodeEmoji)) {
+				continue;
+			}
+			_custom.push_back({
+				.id = set->id,
+				.set = set,
+				.thumbnailDocument = set->lookupThumbnailDocument(),
+				.title = set->title,
+				.list = std::move(list),
+				.expanded = true,
+				.premiumRequired = premium && premiumMayBeBought,
+			});
+		}
 	}
 	for (const auto setId : owner->stickers().featuredEmojiSetsOrder()) {
 		push(setId, false);

@@ -51,6 +51,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "overview/overview_layout.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_composer_editing.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/fields/input_field.h"
@@ -1549,6 +1550,7 @@ void MusicAttachBox(
 		st::shareComment,
 		Ui::InputField::Mode::MultiLine,
 		tr::lng_photo_caption());
+	Tele::SetupComposerEditing(caption);
 	if (show && show->valid()) {
 		InitMessageFieldHandlers({
 			.session = &controller->session(),

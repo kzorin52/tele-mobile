@@ -48,6 +48,7 @@ public:
 	SearchCalendarController(
 		not_null<Main::Session*> session,
 		PeerId peerId,
+		PeerId savedPeerId,
 		Storage::SharedMediaType type);
 
 	void monthThumbnails(
@@ -118,6 +119,7 @@ private:
 
 	const not_null<Main::Session*> _session;
 	const PeerId _peerId;
+	const PeerId _savedPeerId;
 	const Storage::SharedMediaType _type;
 
 	MTP::Sender _api;

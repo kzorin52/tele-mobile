@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_folder.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
+#include "tele/tele_counters.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -44,13 +45,14 @@ rpl::producer<Dialogs::UnreadState> UnreadStateValue(
 		FilterId filterId) {
 	if (filterId > 0) {
 		const auto filters = &session->data().chatsFilters();
-		return MainListUnreadState(filters->chatsList(filterId));
+		return Tele::FolderTabUnreadState(
+			MainListUnreadState(filters->chatsList(filterId)));
 	}
-	return MainListUnreadState(
+	return Tele::FolderTabUnreadState(MainListUnreadState(
 		session->data().chatsList()
 	) | rpl::map([=](const Dialogs::UnreadState &state) {
 		return MainListMapUnreadState(session, state);
-	});
+	}));
 }
 
 rpl::producer<bool> IncludeMutedCounterFoldersValue() {

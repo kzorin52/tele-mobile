@@ -49,6 +49,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "webrtc/webrtc_environment.h"
 #include "webview/webview_interface.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_layers.h"
@@ -121,14 +122,14 @@ void PaintInterpolatedIcon(
 	auto hq = PainterHighQualityEnabler(p);
 	p.save();
 	p.translate(rect.center());
-	p.setOpacity(b_ratio);
+	p.setOpacity(p.opacity() * b_ratio);
 	p.scale(b_ratio, b_ratio);
 	b.paintInCenter(p, rect.translated(-rect.center()));
 	p.restore();
 
 	p.save();
 	p.translate(rect.center());
-	p.setOpacity(1. - b_ratio);
+	p.setOpacity(p.opacity() * (1. - b_ratio));
 	p.scale(1. - b_ratio, 1. - b_ratio);
 	a.paintInCenter(p, rect.translated(-rect.center()));
 	p.restore();
@@ -280,9 +281,9 @@ QImage PrepareWithBlurredBackground(
 		::Media::Streaming::ExpandDecision resize,
 		QImage large,
 		QImage blurred) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (resize.expanding) {
-		return Images::Prepare(std::move(large), resize.result * ratio, {
+		return Tele::ShotPrepare(std::move(large), resize.result * ratio, {
 			.outer = outer,
 		});
 	}

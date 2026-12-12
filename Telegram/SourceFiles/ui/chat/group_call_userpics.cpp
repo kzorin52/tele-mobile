@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "ui/paint/blobs.h"
 #include "ui/painter.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/power_saving.h"
 
 #include "styles/style_chat.h"
@@ -274,7 +275,9 @@ void GroupCallUserpics::validateCache(Userpic &userpic) {
 			p.setCompositionMode(QPainter::CompositionMode_Source);
 			p.setBrush(Qt::transparent);
 			p.setPen(pen);
-			p.drawEllipse(skip - size + shift, skip, size, size);
+			Tele::DrawAvatarShape(
+				p,
+				QRectF(skip - size + shift, skip, size, size));
 		}
 	}
 }

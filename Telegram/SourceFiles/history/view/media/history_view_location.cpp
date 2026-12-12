@@ -26,6 +26,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_image.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/painter.h"
+#include "tele/tele_maps.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -140,7 +142,7 @@ Location::Location(
 , _data(data)
 , _title(st::msgMinWidth)
 , _description(st::msgMinWidth)
-, _link(std::make_shared<LocationClickHandler>(point)) {
+, _link(Tele::LocationLink(point, title)) {
 	if (!title.isEmpty()) {
 		_title.setText(
 			st::webPageTitleStyle,
@@ -472,20 +474,21 @@ void Location::draw(QPainter &p, const PaintContext &context) const {
 	const auto paintPrevious = !mediaEditor
 		&& _live
 		&& !_live->previous.isNull();
+	const auto o = p.opacity();
 	auto opacity = _imageCache.isNull() ? 0. : 1.;
 	if (paintPrevious) {
 		opacity = _live->crossfade.value(opacity);
 		if (opacity < 1.) {
 			p.drawImage(rthumb.topLeft(), _live->previousCache);
 			if (opacity > 0.) {
-				p.setOpacity(opacity);
+				p.setOpacity(o * opacity);
 			}
 		}
 	}
 	if (!_imageCache.isNull() && opacity > 0.) {
 		p.drawImage(rthumb.topLeft(), _imageCache);
 		if (opacity < 1.) {
-			p.setOpacity(1.);
+			p.setOpacity(o);
 		}
 	} else if (!bubble && !paintPrevious) {
 		Ui::PaintBubble(
@@ -708,7 +711,7 @@ void Location::validateImageCache(
 	if (source.isNull()) {
 		return;
 	}
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (cache.size() == (outer * ratio) && cacheRounding == rounding) {
 		return;
 	}

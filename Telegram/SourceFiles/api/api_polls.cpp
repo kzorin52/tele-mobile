@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_deleted_reply.h"
 #include "ui/toast/toast.h"
 #include "window/window_session_controller.h"
 

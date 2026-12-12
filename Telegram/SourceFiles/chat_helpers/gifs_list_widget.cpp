@@ -34,6 +34,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/tele_docked_media.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_past_limit.h"
+#include "tele/scripting/tele_script_panels.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -59,7 +64,7 @@ void AddGifAction(
 	}
 	auto &data = document->owner();
 	const auto index = data.stickers().savedGifs().indexOf(document);
-	const auto saved = (index >= 0);
+	const auto saved = (index >= 0) || Tele::IsSavedGifPastLimit(document);
 	const auto text = (saved
 		? tr::lng_context_delete_gif
 		: tr::lng_context_save_gif)(tr::now);
@@ -67,6 +72,9 @@ void AddGifAction(
 		? *iconsOverride
 		: st::defaultComposeIcons;
 	callback(text, [=] {
+		if (saved && (Tele::ForgetPastLimit(document) || index < 0)) {
+			return;
+		}
 		Api::ToggleSavedGif(
 			show,
 			document,
@@ -140,6 +148,15 @@ GifsListWidget::GifsListWidget(
 	sizeValue(
 	) | rpl::on_next([=](const QSize &s) {
 		_mosaic.setFullWidth(s.width());
+	}, lifetime());
+
+	Tele::Scripting::PanelGifsUpdated(
+		&session()
+	) | rpl::filter([=](const QString &query) {
+		return (query == _inlineNextQuery);
+	}) | rpl::on_next([=](const QString &query) {
+		_inlineQuery = query;
+		showInlineRows(false);
 	}, lifetime());
 
 	_mosaic.setPadding(st::gifsPadding
@@ -367,6 +384,11 @@ void GifsListWidget::paintInlineItems(QPainter &p, QRect clip) {
 			p,
 			clip.translated(-point),
 			&context);
+		Tele::PaintSendSelection(
+			p,
+			this,
+			item,
+			QRect(0, 0, item->width(), item->height()));
 		p.translate(-point.x(), -point.y());
 	};
 	_mosaic.paint(std::move(paintItem), clip);
@@ -389,6 +411,10 @@ base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 	if (_selected < 0 || _pressed >= 0) {
 		return nullptr;
 	}
+	if (const auto item = _mosaic.maybeItemAt(_selected);
+		item && Tele::Scripting::IsPanelGif(item->getResult().get())) {
+		return nullptr;
+	}
 
 	auto menu = base::make_unique_q<Ui::PopupMenu>(this, st().menu);
 	const auto selected = _selected;
@@ -404,6 +430,18 @@ base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 	if (isInlineResult) {
 		// inline results don't have effects
 		copyDetails.effectAllowed = false;
+	}
+	if (const auto document = item->getDocument(); document
+		&& document->isGifv()) {
+		copyDetails = Tele::DockedAttachMenu(
+			copyDetails,
+			crl::guard(this, [=] {
+				_fileChosen.fire({
+					.document = document,
+					.needsCaption = true,
+					.teleAttach = true,
+				});
+			}));
 	}
 
 	// In case we're adding items after FillSendMenu we have
@@ -437,6 +475,11 @@ base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 				menu->addAction(text, std::move(done), icon);
 			};
 			AddGifAction(std::move(callback), _show, document, icons);
+			Tele::AddPanelGifAsVideoAction(
+				menu.get(),
+				_show,
+				document,
+				_inlineQueryPeer);
 		}
 	}
 
@@ -465,6 +508,11 @@ void GifsListWidget::mouseReleaseEvent(QMouseEvent *e) {
 
 	if (_selected < 0 || _selected != pressed || !activated) {
 		return;
+	} else if (!Tele::PanelGifClickConfirmed(
+			this,
+			_mosaic.maybeItemAt(_selected),
+			activated)) {
+		return;
 	}
 
 	if (dynamic_cast<InlineBots::Layout::SendClickHandler*>(activated.get())) {
@@ -486,6 +534,14 @@ void GifsListWidget::selectInlineResult(
 		bool needsCaption) {
 	const auto item = _mosaic.maybeItemAt(index);
 	if (!item) {
+		return;
+	}
+	if (Tele::Scripting::PanelGifChosen(
+			_show,
+			item->getResult().get(),
+			crl::guard(this, [=](not_null<DocumentData*> document) {
+				_fileChosen.fire({ .document = document, .options = options });
+			}))) {
 		return;
 	}
 
@@ -610,7 +666,9 @@ void GifsListWidget::refreshSavedGifs() {
 	if (_section == Section::Gifs) {
 		clearInlineRows(false);
 
-		const auto &saved = session().data().stickers().savedGifs();
+		const auto &saved = Tele::SavedGifsPastLimit(
+			&session(),
+			session().data().stickers().savedGifs());
 		if (!saved.isEmpty()) {
 			const auto layouts = ranges::views::all(
 				saved
@@ -722,7 +780,11 @@ void GifsListWidget::switchToSavedGifs() {
 }
 
 int GifsListWidget::refreshInlineRows(const InlineCacheEntry *entry, bool resultsDeleted) {
-	if (!entry) {
+	auto results = Tele::Scripting::PanelGifResults(&session(), _inlineQuery);
+	if (entry) {
+		results.insert(end(results), begin(entry->results), end(entry->results));
+	}
+	if (!entry && results.empty()) {
 		if (resultsDeleted) {
 			clearInlineRows(true);
 			deleteUnusedInlineLayouts();
@@ -734,11 +796,11 @@ int GifsListWidget::refreshInlineRows(const InlineCacheEntry *entry, bool result
 	clearSelection();
 
 	_section = Section::Inlines;
-	const auto count = int(entry->results.size());
-	const auto from = validateExistingInlineRows(entry->results);
+	const auto count = int(results.size());
+	const auto from = validateExistingInlineRows(results);
 	auto added = 0;
 	if (count) {
-		const auto resultLayouts = entry->results | ranges::views::slice(
+		const auto resultLayouts = results | ranges::views::slice(
 			from,
 			count
 		) | ranges::views::transform([&](
@@ -909,6 +971,7 @@ void GifsListWidget::searchForGifs(const QString &query) {
 			}
 		}).send();
 	}
+	Tele::Scripting::SearchPanelGifs(&session(), query);
 }
 
 void GifsListWidget::cancelled() {

@@ -20,6 +20,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/format_values.h" // FormatDurationWordsSlowmode.
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_kept_chats.h"
 #include "ui/toast/toast.h"
 #include "window/window_session_controller.h"
 
@@ -224,7 +227,8 @@ bool CanSendAnyOf(
 	const auto peer = thread->peer();
 	const auto topic = thread->asTopic();
 	return CanSendAnyOf(peer, rights, forbidInForums && !topic)
-		&& (!topic || !topic->closed() || topic->canToggleClosed());
+		&& (!topic || !topic->closed() || topic->canToggleClosed())
+		&& !Tele::KeptThreadReadOnly(thread);
 }
 
 // Duplicated in CanSendAnyOfValue().
@@ -235,10 +239,14 @@ bool CanSendAnyOf(
 	if (peer->session().frozen()
 		&& !peer->isFreezeAppealChat()) {
 		return false;
+	} else if (Tele::KeptChatReadOnly(peer)) {
+		return false;
 	} else if (const auto user = peer->asUser()) {
 		if (user->isInaccessible()
 			|| user->isRepliesChat()
-			|| user->isVerifyCodes()) {
+			|| user->isVerifyCodes()
+			|| Tele::IsChangelogPeer(user)
+			|| Tele::Secret::IsSecretPeer(user)) {
 			return false;
 		} else if (user->requiresPremiumToWrite()
 			&& !user->session().premium()) {
@@ -300,6 +308,8 @@ SendError RestrictionError(
 			.text = tr::lng_frozen_restrict_title(tr::now),
 			.frozen = true,
 		});
+	} else if (Tele::KeptChatReadOnly(peer)) {
+		return SendError(Tele::KeptChatError(peer));
 	} else if (const auto user = peer->asUser()) {
 		if (user->isInaccessible()) {
 			return tr::lng_deleted(tr::now);

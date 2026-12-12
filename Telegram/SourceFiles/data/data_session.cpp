@@ -96,6 +96,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_transfer_messages.h"
 #include "window/notifications_manager.h"
+#include "tele/scripting/tele_script_messages.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/tele_badges.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_local_pins.h"
 
 #include <QtCore/QMimeData>
 
@@ -814,12 +821,24 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 			? std::optional<Data::Stories::PeerSourceState>()
 			: stories().peerSourceState(result, *data.vstories_max_id());
 		const auto flagsSet = (data.is_deleted() ? Flag::Deleted : Flag())
-			| (data.is_verified() ? Flag::Verified : Flag())
-			| (data.is_scam() ? Flag::Scam : Flag())
-			| (data.is_fake() ? Flag::Fake : Flag())
+			| (Tele::Scripting::OverrideFlag(
+				result,
+				Tele::Scripting::PeerFlag::Verified,
+				Tele::Verified(result) || data.is_verified()) ? Flag::Verified : Flag())
+			| (Tele::Scripting::OverrideFlag(
+				result,
+				Tele::Scripting::PeerFlag::Scam,
+				Tele::Scam(result) || data.is_scam()) ? Flag::Scam : Flag())
+			| (Tele::Scripting::OverrideFlag(
+				result,
+				Tele::Scripting::PeerFlag::Fake,
+				Tele::Fake(result) || data.is_fake()) ? Flag::Fake : Flag())
 			| (data.is_bot_inline_geo() ? Flag::BotInlineGeo : Flag())
 			| (data.is_bot_forum_view() ? Flag::Forum : Flag())
-			| (Test::IncomingUserPremium(result, data.is_premium())
+			| (Tele::Scripting::OverrideFlag(
+				result,
+				Tele::Scripting::PeerFlag::Premium,
+				Test::IncomingUserPremium(result, data.is_premium()))
 				? Flag::Premium
 				: Flag())
 			| (data.is_support() ? Flag::Support : Flag())
@@ -1099,7 +1118,9 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		const auto canAddMembers = chat->canAddMembers();
 
 		chat->setName(qs(data.vtitle()));
-		chat->setPhoto(MTP_chatPhotoEmpty());
+		if (!Tele::KeepsForbiddenChat(chat)) {
+			chat->setPhoto(MTP_chatPhotoEmpty());
+		}
 		chat->date = 0;
 		chat->count = -1;
 		chat->invalidateParticipants();
@@ -1235,9 +1256,18 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 			? std::optional<Data::Stories::PeerSourceState>()
 			: stories().peerSourceState(channel, *data.vstories_max_id());
 		const auto flagsSet = (data.is_broadcast() ? Flag::Broadcast : Flag())
-			| (data.is_verified() ? Flag::Verified : Flag())
-			| (data.is_scam() ? Flag::Scam : Flag())
-			| (data.is_fake() ? Flag::Fake : Flag())
+			| (Tele::Scripting::OverrideFlag(
+				channel,
+				Tele::Scripting::PeerFlag::Verified,
+				Tele::Verified(channel) || data.is_verified()) ? Flag::Verified : Flag())
+			| (Tele::Scripting::OverrideFlag(
+				channel,
+				Tele::Scripting::PeerFlag::Scam,
+				Tele::Scam(channel) || data.is_scam()) ? Flag::Scam : Flag())
+			| (Tele::Scripting::OverrideFlag(
+				channel,
+				Tele::Scripting::PeerFlag::Fake,
+				Tele::Fake(channel) || data.is_fake()) ? Flag::Fake : Flag())
 			| (data.is_megagroup() ? Flag::Megagroup : Flag())
 			| (data.is_gigagroup() ? Flag::Gigagroup : Flag())
 			| (hasUsername ? Flag::Username : Flag())
@@ -1352,7 +1382,9 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 		channel->setName(qs(data.vtitle()), QString());
 
 		channel->setAccessHash(data.vaccess_hash().v);
-		channel->setPhoto(MTP_chatPhotoEmpty());
+		if (!Tele::KeepsForbiddenChat(channel)) {
+			channel->setPhoto(MTP_chatPhotoEmpty());
+		}
 		channel->date = 0;
 		channel->setMembersCount(0);
 
@@ -1790,6 +1822,9 @@ History *Session::historyLoaded(const PeerData *peer) {
 }
 
 void Session::deleteConversationLocally(not_null<PeerData*> peer) {
+	if (Tele::KeepConversation(peer)) {
+		return;
+	}
 	Tgw::DeleteChatStorage(_session, peer->id);
 	const auto markLeft = [&] {
 		if (const auto channel = peer->asMegagroup()) {
@@ -1961,6 +1996,7 @@ void Session::setupChannelLeavingViewer() {
 	) | rpl::map([](const PeerUpdate &update) {
 		return update.peer->asChannel();
 	}) | rpl::on_next([=](not_null<ChannelData*> channel) {
+		Tele::KeptChannelAmInChanged(channel);
 		if (channel->amParticipant()) {
 			channel->clearInvitePeek();
 		}
@@ -3030,7 +3066,7 @@ int Session::pinnedChatsLimit(Data::Folder *folder) const {
 
 int Session::pinnedChatsLimit(FilterId filterId) const {
 	const auto limits = Data::PremiumLimits(_session);
-	return limits.dialogFiltersChatsCurrent();
+	return Tele::FolderChatsLimit(limits.dialogFiltersChatsCurrent());
 }
 
 int Session::pinnedChatsLimit(not_null<Data::Forum*> forum) const {
@@ -3066,10 +3102,10 @@ rpl::producer<int> Session::maxPinnedChatsLimitValue(
 	// We always use premium limit in the MainList limit producer,
 	// because it slices the list to that limit. We don't want to slice
 	// premium-ly added chats from the pinned list because of sync issues.
-	return _session->appConfig().value(
+	return Tele::FolderChatsLimitValue(_session->appConfig().value(
 	) | rpl::map([limits = Data::PremiumLimits(_session)] {
 		return limits.dialogFiltersChatsPremium();
-	});
+	}));
 }
 
 rpl::producer<int> Session::maxPinnedChatsLimitValue(
@@ -3133,6 +3169,9 @@ void Session::reorderTwoPinnedChats(
 	Expects(key1.entry()->folderKnown() && key2.entry()->folderKnown());
 	Expects(filterId || (key1.entry()->folder() == key2.entry()->folder()));
 
+	if (Tele::ReorderLocalPins(filterId, key1, key2)) {
+		return;
+	}
 	const auto topic = key1.topic();
 	const auto list = topic
 		? topic->forum()->topicsList()
@@ -3180,6 +3219,7 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	}, [&](const auto &data) {
 		existing->applyEdition(HistoryMessageEdition(_session, data));
 	});
+	Tele::Scripting::MessageArrived(existing, data, true);
 }
 
 void Session::processMessages(
@@ -3191,9 +3231,12 @@ void Session::processMessages(
 		if (message.type() == mtpc_message) {
 			const auto &data = message.c_message();
 			// new message, index my forwarded messages to links overview
-			if ((type == NewMessageType::Unread)
-				&& updateExistingMessage(data)) {
-				continue;
+			if (type == NewMessageType::Unread) {
+				const auto existing = updateExistingMessage(data);
+				Tele::Scripting::MessageApplied(_session, message);
+				if (existing) {
+					continue;
+				}
 			}
 		}
 		const auto id = IdFromMessage(message); // Only 32 bit values here.
@@ -3433,10 +3476,14 @@ void Session::checkFormattedDateUpdates() {
 		expired.insert(expired.end(), list.begin(), list.end());
 		_formattedDateUpdates.erase(_formattedDateUpdates.begin());
 	}
+	auto items = base::flat_set<not_null<HistoryItem*>>();
 	for (const auto &weak : expired) {
 		if (const auto strong = weak.get()) {
-			requestItemTextRefresh(strong->data());
+			items.emplace(strong->data());
 		}
+	}
+	for (const auto &item : items) {
+		requestItemTextRefresh(item);
 	}
 	scheduleNextFormattedDateUpdate();
 }
@@ -3464,6 +3511,7 @@ void Session::processMessagesDeleted(
 			affected->unknownMessageDeleted(messageId.v);
 		}
 	}
+	Tele::KeepDeleted(toDestroy);
 	if (!toDestroy.empty()) {
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
@@ -3488,6 +3536,7 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 			historiesToCheck.emplace(history);
 		}
 	}
+	Tele::KeepDeleted(toDestroy);
 	if (!toDestroy.empty()) {
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {

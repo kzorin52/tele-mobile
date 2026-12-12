@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_helpers.h" // NewMessageFlags.
+#include "tele/scripting/tele_script_hooks.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "mainwidget.h"
@@ -37,6 +38,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/text_entity.h" // TextWithEntities.
 #include "ui/item_text_options.h" // Ui::ItemTextOptions.
+#include "tele/tele_ghost.h"
+#include "tele/tele_calcmula.h"
+#include "tele/tele_links.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_username_aliases.h"
+#include "tele/tele_recent_emoji.h"
 
 namespace Api {
 namespace {
@@ -125,6 +132,7 @@ void SendSimpleMedia(SendAction action, MTPInputMedia inputMedia) {
 		return;
 	}
 
+	Tele::StripDeletedReply(history, action.replyTo);
 	if (action.replyTo.messageId
 		&& !IsServerMsgId(action.replyTo.messageId.msg)
 		&& !session->data().message(action.replyTo.messageId)) {
@@ -199,6 +207,18 @@ void SendExistingMedia(
 		Fn<MTPInputMedia()> inputMedia,
 		Data::FileOrigin origin,
 		std::optional<MsgId> localMessageId) {
+	if (Tele::CalcmulaCaption(message, [=](MessageToSend &&message) {
+		SendExistingMedia(
+			std::move(message),
+			media,
+			inputMedia,
+			origin,
+			std::nullopt);
+	})) {
+		return;
+	}
+	Tele::CountSentEmoji(message.action.history, message.textWithTags);
+	Tele::QuoteDeletedCaption(message, media);
 	const auto history = message.action.history;
 	const auto peer = history->peer;
 	const auto session = &history->session();
@@ -213,6 +233,7 @@ void SendExistingMedia(
 
 	message.action.clearDraft = false;
 	message.action.generateLocal = true;
+	Tele::ApplyGhostSchedule(message.action, message.textWithTags.text);
 	api->sendAction(message.action);
 
 	const auto newId = FullMsgId(
@@ -261,6 +282,8 @@ void SendExistingMedia(
 		TextUtilities::ConvertTextTagsToEntities(message.textWithTags.tags)
 	};
 	TextUtilities::Trim(caption);
+	Tele::PrepareSentLinks(caption);
+	Tele::ReplaceUsernameAliases(history, caption);
 	auto sentEntities = EntitiesToMTP(
 		session,
 		caption.entities,
@@ -695,6 +718,13 @@ void SendExistingDocument(
 		MessageToSend &&message,
 		not_null<DocumentData*> document,
 		std::optional<MsgId> localMessageId) {
+	if (Tele::Scripting::InterceptSendExisting(
+			message,
+			document,
+			nullptr,
+			localMessageId)) {
+		return;
+	}
 	const auto inputMedia = [=] {
 		return MTP_inputMediaDocument(
 			MTP_flags(message.action.options.mediaSpoiler
@@ -725,12 +755,16 @@ void SendMusicSelection(
 	if (items.empty()) {
 		return;
 	}
+	Tele::CountSentEmoji(message.action.history, message.textWithTags);
+	Tele::QuoteDeletedCaption(message);
 
 	auto caption = TextWithEntities{
 		std::move(message.textWithTags.text),
 		TextUtilities::ConvertTextTagsToEntities(message.textWithTags.tags)
 	};
 	TextUtilities::Trim(caption);
+	Tele::PrepareSentLinks(caption);
+	Tele::ReplaceUsernameAliases(message.action.history, caption);
 
 	const auto api = &message.action.history->session().api();
 
@@ -781,6 +815,13 @@ void SendExistingPhoto(
 		MessageToSend &&message,
 		not_null<PhotoData*> photo,
 		std::optional<MsgId> localMessageId) {
+	if (Tele::Scripting::InterceptSendExisting(
+			message,
+			nullptr,
+			photo,
+			localMessageId)) {
+		return;
+	}
 	const auto inputMedia = [=] {
 		return MTP_inputMediaPhoto(
 			MTP_flags(0),
@@ -967,6 +1008,7 @@ MTPmessages_SendMedia::Flags PrepareSendMedia(
 		SendAction &action,
 		int &starsPaid) {
 	StripEphemeralReply(session, action.replyTo);
+	Tele::StripDeletedReply(action.history, action.replyTo);
 	session->api().sendAction(action);
 
 	const auto history = action.history;
@@ -1216,6 +1258,10 @@ struct ConfirmedLocalFile {
 	action.replaceMediaOf = file->to.replaceMediaOf;
 
 	auto caption = PrepareConfirmedFileCaption(history, session, file);
+	if (!isEditing) {
+		Tele::PrepareSentLinks(caption);
+		Tele::ReplaceUsernameAliases(history, caption);
+	}
 	const auto flags = PrepareConfirmedFileFlags(
 		session,
 		action,

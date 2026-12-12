@@ -109,6 +109,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_birthdays.h"
+#include "tele/tele_calls.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_options.h"
+#include "tele/tele_onlines.h"
+#include "tele/tele_profile_photo_bg.h"
+#include "tele/tele_save_selected.h"
+#include "tele/tele_verify_details.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -492,6 +500,13 @@ TopBar::TopBar(
 		broadcast->updateFull();
 	}
 	const auto controller = descriptor.controller;
+	_photoBg = Tele::MakeProfilePhotoBg(
+		_peer,
+		!_topic && !_savedMessages && _source != Source::Preview);
+	_photoBgFill = Tele::MakeProfilePhotoBgFill(
+		this,
+		_photoBg.get(),
+		_wrap.changes() | rpl::to_empty);
 
 	if (_peer->isMegagroup() || _peer->isChat()) {
 		_statusLabel->setMembersLinkCallback([=, peer = _peer] {
@@ -525,6 +540,7 @@ TopBar::TopBar(
 
 	bindStatus();
 	setupPills(controller, std::move(descriptor.showSavedMusic));
+	_tabSaveController = controller;
 
 	_title->setContextCopyText(tr::lng_profile_copy_fullname(tr::now));
 	_title->setSelectable(true);
@@ -562,6 +578,7 @@ TopBar::TopBar(
 
 	_boostsApi = lifetime().make_state<Api::Boosts>(_peer);
 	setupUniqueBadgeTooltip();
+	Tele::SetupVerifyTooltip(this, _botVerify.get(), _peer, _progress.value());
 	setupButtons(controller, descriptor.source);
 	setupSwipeBack(controller);
 	auto chooseProfilePhoto = setupUserpicButton(controller);
@@ -580,6 +597,10 @@ TopBar::TopBar(
 				| rpl::skip(1)
 				| rpl::filter([=] { return _peer->isBroadcast(); })
 				| rpl::to_empty
+		) | rpl::on_next([=] {
+			setupActions(controller);
+		}, lifetime());
+		Tele::CallButtonsChanges(
 		) | rpl::on_next([=] {
 			setupActions(controller);
 		}, lifetime());
@@ -604,6 +625,11 @@ TopBar::TopBar(
 			[=] { update(); });
 	} else if (!_savedMessages) {
 		updateVideoUserpic();
+		Tele::StaticUserpicsChatsChanges(
+		) | rpl::on_next([=] {
+			updateVideoUserpic();
+			update();
+		}, lifetime());
 	}
 	rpl::merge(
 		windowActiveValue() | rpl::to_empty,
@@ -614,6 +640,7 @@ TopBar::TopBar(
 
 	rpl::merge(
 		style::PaletteChanged(),
+		Tele::ProfilePhotoBgChanges(_photoBg.get()),
 		_peer->session().data().giftUpdates() | rpl::filter([=](
 				const Data::GiftUpdate &update) {
 			if (update.action == Data::GiftUpdate::Action::Pin) {
@@ -660,7 +687,7 @@ TopBar::TopBar(
 
 void TopBar::setupBirthdayEffect() {
 	const auto user = _peer->asUser();
-	if (!user || !Data::IsBirthdayToday(user->birthday())) {
+	if (!user || !Tele::BirthdayToday(user->birthday())) {
 		return;
 	} else if (_wrap.current() == Wrap::Side) {
 		return;
@@ -802,9 +829,11 @@ void TopBar::adjustColors(const std::optional<QColor> &edgeColor) {
 }
 
 void TopBar::updateCollectibleStatus() {
+	const auto photoEdge = Tele::ProfilePhotoBgEdge(_photoBg.get());
 	const auto collectible = effectiveCollectible();
 	const auto colorProfile = effectiveColorProfile();
-	_hasGradientBg = (collectible != nullptr)
+	_hasGradientBg = photoEdge.has_value()
+		|| (collectible != nullptr)
 		|| (colorProfile && colorProfile->bg.size() > 1);
 	_solidBg = (colorProfile && colorProfile->bg.size() == 1)
 		? std::make_optional(colorProfile->bg.front())
@@ -818,7 +847,7 @@ void TopBar::updateCollectibleStatus() {
 		: collectible && collectible->patternDocumentId
 		? collectible->patternDocumentId
 		: _peer->profileBackgroundEmojiId();
-	if (patternEmojiId) {
+	if (patternEmojiId && !photoEdge) {
 		const auto document = _peer->owner().document(patternEmojiId);
 		if (!_patternEmoji
 			|| _patternEmoji->entityData()
@@ -838,7 +867,9 @@ void TopBar::updateCollectibleStatus() {
 		_pinnedToTopGifts.clear();
 	}
 	const auto verifiedFg = [&]() -> std::optional<QColor> {
-		if (collectible) {
+		if (photoEdge) {
+			return photoEdge;
+		} else if (collectible) {
 			return Ui::BlendColors(
 				collectible->edgeColor,
 				collectible->centerColor,
@@ -882,7 +913,9 @@ void TopBar::updateCollectibleStatus() {
 		_verifiedSt = nullptr;
 	}
 	update();
-	adjustColors(collectible
+	adjustColors(photoEdge
+		? photoEdge
+		: collectible
 		? std::optional<QColor>(collectible->edgeColor)
 		: (colorProfile && !colorProfile->bg.empty())
 		? std::optional<QColor>(colorProfile->bg.front())
@@ -1335,13 +1368,16 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 		&& user
 		&& !user->sharedMediaInfo()
 		&& !user->isInaccessible()
-		&& user->callsStatus() != UserData::CallsStatus::Disabled) {
+		&& user->callsStatus() != UserData::CallsStatus::Disabled
+		&& !Tele::HideCallButton()) {
 		const auto call = Ui::CreateChild<TopBarActionButton>(
 			this,
 			tr::lng_profile_action_short_call(tr::now),
 			st::infoProfileTopBarActionCall);
 		call->setClickedCallback([=] {
-			Core::App().calls().startOutgoingCall(user, {});
+			Tele::ConfirmCall(controller->uiShow(), user, [=] {
+				Core::App().calls().startOutgoingCall(user, {});
+			});
 		});
 		call->setAccessibleName(tr::lng_profile_action_short_call(tr::now));
 		buttons.push_back(call);
@@ -1428,8 +1464,9 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	if (chechMax()) {
 		return;
 	}
-	if (peer->groupCall()
-		|| (!peer->isUser() && peer->canManageGroupCall())) {
+	if ((peer->groupCall()
+		|| (!peer->isUser() && peer->canManageGroupCall()))
+		&& !Tele::HideGroupCallButton()) {
 		const auto broadcast = peer->isBroadcast();
 		const auto text = broadcast
 			? tr::lng_profile_action_short_live_stream(tr::now)
@@ -1439,7 +1476,9 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 			text,
 			st::infoProfileTopBarActionLiveStream);
 		liveStream->setClickedCallback([=] {
-			controller->startOrJoinGroupCall(peer);
+			Tele::ConfirmGroupCall(controller->uiShow(), peer, [=] {
+				controller->startOrJoinGroupCall(peer);
+			});
 		});
 		liveStream->setAccessibleName(text);
 		buttons.push_back(liveStream);
@@ -1673,8 +1712,8 @@ Fn<void()> TopBar::setupUserpicButton(
 
 	const auto editorData = [=](ChosenType type) {
 		const auto user = _peer->asUser();
-		const auto name = (user && !user->firstName.isEmpty())
-			? user->firstName
+		const auto name = (user && !user->shortName().isEmpty())
+			? user->shortName()
 			: _peer->name();
 		const auto phrase = (type == ChosenType::Suggest)
 			? &tr::lng_profile_suggest_sure
@@ -1919,7 +1958,9 @@ void TopBar::startUploadOverlay() {
 }
 
 void TopBar::setupUniqueBadgeTooltip() {
-	if (!_badge || _source == Source::Preview) {
+	if (!_badge
+		|| _source == Source::Preview
+		|| Tele::NoCollectibleTooltip()) {
 		return;
 	}
 	base::timer_once(kWaitBeforeGiftBadge) | rpl::then(
@@ -2085,7 +2126,9 @@ void TopBar::setLocalEmojiStatusId(EmojiStatusId emojiStatusId) {
 }
 
 std::optional<Data::ColorProfileSet> TopBar::effectiveColorProfile() const {
-	return _localColorProfileIndex
+	return Tele::ProfilePhotoBgActive(_photoBg.get())
+		? std::nullopt
+		: _localColorProfileIndex
 		? _peer->session().api().peerColors().colorProfileFor(
 			*_localColorProfileIndex)
 		: _source == Source::Preview
@@ -2095,7 +2138,9 @@ std::optional<Data::ColorProfileSet> TopBar::effectiveColorProfile() const {
 
 auto TopBar::effectiveCollectible() const
 -> std::shared_ptr<Data::EmojiStatusCollectible> {
-	return _localCollectible
+	return Tele::ProfilePhotoBgActive(_photoBg.get())
+		? nullptr
+		: _localCollectible
 		? _localCollectible
 		: _localColorProfileIndex
 		? nullptr
@@ -2581,6 +2626,25 @@ void TopBar::createTabSelectionBar() {
 		forwardAction(SelectionAction::Delete);
 	}, _tabSelectionDelete->lifetime());
 
+	_tabSelectionSave = Ui::CreateChild<Ui::IconButton>(
+		inner,
+		_st.mediaForward);
+	_tabSelectionSave->setIconOverride(
+		&st::infoTopBarTeleSave,
+		&st::infoTopBarTeleSaveOver);
+	_tabSelectionSave->setAccessibleName(Tele::Lower(u"Save"_q));
+	_tabSelectionSave->setClickedCallback([=] {
+		if (const auto controller = _tabSaveController.get()) {
+			Tele::ShowSaveSelectedInfoItemsMenu(
+				_tabSelectionSave,
+				controller,
+				_tabSelectedItems.list,
+				crl::guard(this, [=] {
+					forwardAction(SelectionAction::Clear);
+				}));
+		}
+	});
+
 	_tabSelectionStoryInProfile = Ui::CreateChild<Ui::IconButton>(
 		inner,
 		_st.storiesSave);
@@ -2628,6 +2692,9 @@ void TopBar::updateTabSelectionState() {
 		: Ui::StringWithNumbers());
 	_tabSelectionForward->setVisible(canForward);
 	_tabSelectionDelete->setVisible(canDelete);
+	_tabSelectionSave->setVisible(Tele::CanSaveSelectedInfoItems(
+		&_peer->session(),
+		list));
 	_tabSelectionStoryInProfile->setVisible(canToggleStoryPin);
 	_tabSelectionStoryInProfile->setIconOverride(
 		(allInProfile
@@ -2663,6 +2730,10 @@ void TopBar::updateTabSelectionGeometry() {
 	if (!_tabSelectionDelete->isHidden()) {
 		_tabSelectionDelete->moveToRight(right, 0, inner->width());
 		right += _tabSelectionDelete->width();
+	}
+	if (!_tabSelectionSave->isHidden()) {
+		_tabSelectionSave->moveToRight(right, 0, inner->width());
+		right += _tabSelectionSave->width();
 	}
 	if (!_tabSelectionStoryInProfile->isHidden()) {
 		_tabSelectionStoryInProfile->moveToRight(right, 0, inner->width());
@@ -3110,6 +3181,9 @@ void TopBar::paintEvent(QPaintEvent *e) {
 				colorProfile->bg[0],
 				false,
 				offset);
+		} else if (_photoBg) {
+			_cachedGradient = _photoBg->prepare(
+				QSize(width(), maximumHeight()));
 		}
 	}
 	if (!_hasGradientBg) {
@@ -3136,6 +3210,7 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		} else {
 			p.drawImage(x, y, _cachedGradient);
 		}
+		Tele::PaintProfilePhotoBgSeam(p, _photoBgFill.get());
 	}
 	if (_patternEmoji && _patternEmoji->ready()) {
 		paintAnimatedPattern(p, clipBounds, geometry);
@@ -3381,7 +3456,9 @@ void TopBar::updateVideoUserpic() {
 		return;
 	}
 	const auto photo = _peer->owner().photo(id);
-	if (!photo->date() || !photo->videoCanBePlayed()) {
+	if (!photo->date()
+		|| !photo->videoCanBePlayed()
+		|| Tele::StaticUserpicsChats()) {
 		_videoUserpicPlayer = nullptr;
 		return;
 	}
@@ -4120,6 +4197,11 @@ void TopBar::bindStatus() {
 	_peer->session().changes().peerFlagsValue(
 		_peer,
 		Data::PeerUpdate::Flag::OnlineStatus | Data::PeerUpdate::Flag::Members
+	) | rpl::on_next([=] {
+		_statusLabel->refresh();
+	}, lifetime());
+	Tele::OnlinesChanges(
+		_peer
 	) | rpl::on_next([=] {
 		_statusLabel->refresh();
 	}, lifetime());

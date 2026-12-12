@@ -1566,7 +1566,7 @@ void ShortcutMessages::sendInlineResult(
 	action.generateLocal = true;
 	_session->api().sendInlineResult(
 		bot,
-		result.get(),
+		result,
 		action,
 		localMessageId);
 

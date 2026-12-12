@@ -42,6 +42,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_composer_editing.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_sticker_captions.h"
 #include "ui/chat/attach/attach_controls.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/controls/compose_ai_button_factory.h"
@@ -74,6 +77,7 @@ void SetupCaptionFieldInBox(
 		PeerData *panelPeer,
 		Fn<bool(not_null<DocumentData*>)> allowWithoutPremium,
 		PremiumFeature premiumFeature) {
+	Tele::SetupComposerEditing(field);
 	using Limit = HistoryView::Controls::CharactersLimitLabel;
 	struct State final {
 		base::unique_qptr<ChatHelpers::TabbedPanel> emojiPanel;
@@ -314,6 +318,7 @@ struct State final {
 			file.size = content.size();
 			file.content = std::move(content);
 			Storage::PrepareDetails(file, previewWidth, sideLimit);
+			::Tele::KeepSendingAsGif(file);
 			crl::on_main(weak, [=, file = std::move(file)]() mutable {
 				state->preparing = false;
 				if (!file.canEditVideo()) {
@@ -692,7 +697,9 @@ void SendGifWithCaption(
 		const SendMenu::Details &details,
 		Fn<void(Api::SendOptions, TextWithTags, Ui::PreparedList&&)> send) {
 	show->show(Box(
-		SendGifWithCaptionBox,
+		(document->sticker()
+			? ::Tele::SendStickerWithCaptionBox
+			: SendGifWithCaptionBox),
 		document,
 		peer,
 		details,

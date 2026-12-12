@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "main/main_session.h"
 #include "menu/menu_ttl_validator.h"
+#include "tele/secret/secret_chats.h"
 #include "ui/text/format_values.h"
 
 #include "styles/style_chat_helpers.h"
@@ -24,6 +25,9 @@ TTLButton::TTLButton(
 : _peer(peer)
 , _button(parent, st::historyMessagesTTL) {
 
+	if (Tele::Secret::SetupTimerButton(&_button, show, peer)) {
+		return;
+	}
 	const auto validator = TTLMenu::TTLValidator(std::move(show), peer);
 	_button.setClickedCallback([=] {
 		if (!validator.can()) {

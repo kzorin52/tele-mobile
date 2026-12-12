@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/streaming/media_streaming_document.h"
 #include "media/streaming/media_streaming_instance.h"
 #include "media/streaming/media_streaming_player.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/image/image_prepare.h"
 #include "ui/empty_userpic.h"
 
@@ -67,7 +68,7 @@ QImage VideoUserpicPlayer::frame(
 		if (_monoforumMask.isNull()) {
 			_monoforumMask = Ui::MonoforumShapeMask(request.resize);
 		}
-	} else if (peer->isForum()) {
+	} else if (peer->isForum() || !Tele::CircleAvatars()) {
 		const auto radius = int(
 			size.width() * Ui::ForumUserpicRadiusMultiplier());
 		if (_roundingCorners[0].width() != radius * ratio) {

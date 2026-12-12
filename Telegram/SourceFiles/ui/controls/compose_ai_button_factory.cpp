@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text.h"
 #include "ui/text/text_entity.h"
 #include "ui/widgets/fields/input_field.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -38,6 +39,7 @@ bool CanComposeWithAi(
 		not_null<Main::Session*> session,
 		not_null<Ui::InputField*> field) {
 	if (HideAiButtonOption.value()
+		|| Tele::NoAi()
 		|| session->data().aiComposeTones().list().empty()) {
 		return false;
 	}

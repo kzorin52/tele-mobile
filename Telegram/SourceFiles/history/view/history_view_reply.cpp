@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_reply.h"
 
+#include "chat_helpers/spellchecker_common.h"
 #include "core/click_handler_types.h"
 #include "core/ui_integration.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -24,7 +25,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
+#include "iv/iv_cached_media.h"
 #include "iv/iv_rich_page.h"
+#include "iv/markdown/iv_markdown_article.h"
+#include "iv/markdown/iv_markdown_media_block.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/chat/chat_style.h"
@@ -36,15 +40,50 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_bubble_badges.h"
+#include "tele/tele_rich_quote.h"
+#include "tele/tele_shot_sharp.h"
+#include "tele/tele_spoilers.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
+#include "styles/style_iv.h"
 #include "styles/style_polls.h"
 
 namespace HistoryView {
 namespace {
 
 constexpr auto kNonExpandedLinesLimit = 5;
+
+[[nodiscard]] bool CanRenderQuoteBlocks(
+		const std::vector<Iv::Markdown::PreparedBlock> &blocks) {
+	using namespace Iv::Markdown;
+	for (const auto &block : blocks) {
+		if (block.kind == PreparedBlockKind::Placeholder) {
+			const auto &placeholder = block.placeholder;
+			if (placeholder.intent == PlaceholderIntent::UnsupportedBlock
+				|| (!placeholder.id
+					&& (placeholder.label == u"Prepare Failed"_q
+						|| placeholder.label == u"Unsupported Block"_q
+						|| placeholder.label == u"Content Too Long"_q))) {
+				return false;
+			}
+		}
+		if (!CanRenderQuoteBlocks(block.children)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void OpenQuoteBlocks(std::vector<Iv::Markdown::PreparedBlock> &blocks) {
+	for (auto &block : blocks) {
+		// The header is the only interactive part of the preview.
+		block.collapsed = false;
+		block.detailsOpen = true;
+		OpenQuoteBlocks(block.children);
+	}
+}
 
 [[nodiscard]] QImage MakeTaskImage() {
 	const auto diameter = st::normalFont->ascent;
@@ -294,6 +333,7 @@ void FillBackgroundEmoji(
 		bool quote,
 		const Ui::BackgroundEmojiCache &cache,
 		const QImage &firstGiftFrame) {
+	const auto o = p.opacity();
 	p.setClipRect(rect);
 
 	const auto &frames = cache.frames;
@@ -307,7 +347,7 @@ void FillBackgroundEmoji(
 		if (y >= rect.height()) {
 			return;
 		}
-		p.setOpacity(opacity);
+		p.setOpacity(o * opacity);
 		p.drawImage(
 			right - style::ConvertScale(x + (quote ? 12 : 0)),
 			rect.y() + y,
@@ -339,8 +379,76 @@ void FillBackgroundEmoji(
 	}
 
 	p.setClipping(false);
-	p.setOpacity(1.);
+	p.setOpacity(o);
 }
+
+struct Reply::RichBlockPreview final : Iv::Markdown::MediaBlockHost {
+	RichBlockPreview(
+		not_null<Element*> owner,
+		std::shared_ptr<const Iv::RichPage> body,
+		std::shared_ptr<const Iv::Markdown::RichBlockQuoteTarget> target,
+		Iv::Markdown::MarkdownArticleContent prepared)
+	: view(base::make_weak(owner))
+	, body(std::move(body))
+	, target(std::move(target))
+	, prepared(std::move(prepared)) {
+	}
+
+	~RichBlockPreview() override {
+		highlightLifetime.destroy();
+		if (article) {
+			article->clearBeforeDestroy();
+		}
+	}
+
+	void requestRepaint(QRect) override {
+		if (const auto owner = view.get()) {
+			owner->repaint();
+		}
+	}
+
+	void requestRelayout(QRect) override {
+		crl::on_main([weak = view] {
+			if (const auto owner = weak.get()) {
+				owner->history()->owner().requestViewResize(owner);
+			}
+		});
+	}
+
+	Iv::Markdown::MarkdownArticle &ensureArticle() {
+		if (!article) {
+			article = std::make_unique<Iv::Markdown::MarkdownArticle>(
+				st::messageMarkdown);
+			article->setMediaBlockHost(this);
+			const auto repaint = [weak = view] {
+				if (const auto owner = weak.get()) {
+					owner->repaint();
+				}
+			};
+			article->setTextRepaintCallbacks(repaint, [repaint](QRect) {
+				repaint();
+			});
+			article->setContent(std::move(prepared));
+			Spellchecker::HighlightReady(
+			) | rpl::on_next([this](Spellchecker::HighlightProcessId id) {
+				if (article->highlightProcessDone(id)) {
+					requestRepaint({});
+				}
+			}, highlightLifetime);
+		}
+		return *article;
+	}
+
+	const base::weak_ptr<Element> view;
+	const std::shared_ptr<const Iv::RichPage> body;
+	const std::shared_ptr<const Iv::Markdown::RichBlockQuoteTarget> target;
+	Iv::Markdown::MarkdownArticleContent prepared;
+	std::unique_ptr<Iv::Markdown::MarkdownArticle> article;
+	rpl::lifetime highlightLifetime;
+	int paletteVersion = -1;
+	int visibleHeight = 0;
+	bool clipped = false;
+};
 
 Reply::Reply()
 : _name(st::maxSignatureSize / 2)
@@ -351,12 +459,76 @@ Reply &Reply::operator=(Reply &&other) = default;
 
 Reply::~Reply() = default;
 
+bool Reply::preparePromotedQuote(
+		not_null<Element*> view,
+		const HistoryMessageReply *data) {
+	const auto item = view->data();
+	auto promoted = data
+		? Tele::PromoteReplyQuote(item, data)
+		: Tele::PromotedReplyQuote();
+	const auto wasRichBlock = _promotedRichBlock;
+	if (promoted.preview) {
+		const auto body = item->richPage();
+		if (!_richBlockPreview
+			|| _richBlockPreview->body != body
+			|| _richBlockPreview->target->page != promoted.sourcePage
+			|| _richBlockPreview->target->paths != promoted.sourcePaths) {
+			clearRichBlockPreview();
+			const auto session = &view->history()->session();
+			auto prepared = Iv::Markdown::TryPrepareNativeInstantView({
+				.richPage = std::move(promoted.preview),
+				.mediaRuntime = Iv::CreateMessageMediaRuntime(
+					session,
+					view,
+					[](QString) {},
+					[](QString) {}),
+				.dimensionsOverride
+					= Iv::Markdown::CaptureMarkdownPrepareDimensions(
+						st::messageMarkdown),
+				.tableRenderLimits
+					= Iv::Markdown::PrepareTableRenderLimitsForRichMessage(
+						Iv::ResolveRichMessageLimits(session)),
+				.unsupportedBlockNotices = true,
+				.disableButtons = true,
+			});
+			auto &blocks = prepared.content.blocks.blocks;
+			if (prepared.supported()
+				&& !blocks.empty()
+				&& CanRenderQuoteBlocks(blocks)) {
+				OpenQuoteBlocks(blocks);
+				using Target = Iv::Markdown::RichBlockQuoteTarget;
+				_richBlockPreview = std::make_unique<RichBlockPreview>(
+					view,
+					body,
+					std::make_shared<Target>(Target{
+						.page = std::move(promoted.sourcePage),
+						.paths = std::move(promoted.sourcePaths),
+					}),
+					std::move(prepared.content));
+			} else {
+				promoted = {};
+			}
+		}
+	} else {
+		clearRichBlockPreview();
+	}
+	_promotedQuote = std::move(promoted.quote);
+	_promotedRichBlock = promoted.richBlock;
+	const auto prefixChanged = std::exchange(
+		_promotedTextPrefix,
+		promoted.textPrefix) != promoted.textPrefix;
+	return prefixChanged || (wasRichBlock != _promotedRichBlock);
+}
+
 void Reply::update(
 		not_null<Element*> view,
 		not_null<HistoryMessageReply*> data) {
 	const auto item = view->data();
 	const auto &fields = data->fields();
-	const auto &quote = fields.displayQuote();
+	const auto &quote = _promotedQuote
+		? _promotedQuote->text
+		: fields.displayQuote();
+	const auto manualQuote = fields.manualQuote || _promotedQuote;
 	const auto message = data->resolvedMessage.get();
 	const auto restricted = message
 		&& !message->computeUnavailableReason().isEmpty();
@@ -413,12 +585,13 @@ void Reply::update(
 			|| (externalMedia && externalMedia->hasReplyPreview())
 			|| (pollMediaPtr
 				&& (pollMediaPtr->photo || pollMediaPtr->document)));
-	_hasPreview = hasPreview ? 1 : 0;
+	_hasPreview = (hasPreview && !_richBlockPreview) ? 1 : 0;
 	_displaying = data->displaying() ? 1 : 0;
-	_multiline = data->multiline() ? 1 : 0;
+	_multiline = (data->multiline() || _promotedQuote || _richBlockPreview)
+		? 1
+		: 0;
 	const auto hasQuoteIcon = _displaying
-		&& fields.manualQuote
-		&& !quote.empty();
+		&& (_richBlockPreview || (manualQuote && !quote.empty()));
 	_hasQuoteIcon = hasQuoteIcon ? 1 : 0;
 
 	const auto repaint = [=] { item->customEmojiRepaint(); };
@@ -426,7 +599,7 @@ void Reply::update(
 		.session = &view->history()->session(),
 		.repaint = repaint,
 	}));
-	const auto text = (!_displaying && data->unavailable())
+	const auto text = (_richBlockPreview || (!_displaying && data->unavailable()))
 		? TextWithEntities()
 		: task
 		? Ui::Text::Colorized(task->completionDate
@@ -447,7 +620,7 @@ void Reply::update(
 		? Ui::Text::Colorized(
 			Ui::Text::IconEmoji(&st::historyPollReplyIcon)
 		).append(messagePoll->question)
-		: (message && (restricted || quote.empty() || !fields.manualQuote))
+		: (message && (restricted || quote.empty() || !manualQuote))
 		? message->inReplyText()
 		: !quote.empty()
 		? quote
@@ -473,12 +646,13 @@ void Reply::update(
 	if (view->context() == Context::MediaEditor) {
 		_text.setSpoilerRevealed(true, anim::type::instant);
 	}
+	::Tele::RevealElementSpoilers(view, _text);
 
 	updateName(view, data);
 
 	if (_displaying) {
 		setLinkFrom(view, data);
-		if (!media
+		if (_richBlockPreview || !media
 			|| !media->hasReplyPreview()
 			|| !media->hasSpoilerForPreview()) {
 			_spoiler = nullptr;
@@ -491,7 +665,7 @@ void Reply::update(
 }
 
 bool Reply::expand() {
-	if (!_expandable || _expanded) {
+	if ((!_richBlockPreview && !_expandable) || _expanded) {
 		return false;
 	}
 	_expanded = true;
@@ -506,7 +680,13 @@ void Reply::setLinkFrom(
 	const auto isAdminLogEntry = view->data()->isAdminLogEntry();
 	const auto externalChannelId = peerToChannel(fields.externalPeerId);
 	const auto messageId = fields.messageId;
-	const auto highlight = fields.highlight();
+	auto highlight = fields.highlight();
+	if (_promotedQuote) {
+		highlight.richQuote = _promotedQuote;
+	}
+	if (_richBlockPreview) {
+		highlight.richBlockQuote = _richBlockPreview->target;
+	}
 	const auto returnToId = view->data()->fullId();
 	const auto externalLink = [=](ClickContext context) {
 		const auto my = context.other.value<ClickHandlerContext>();
@@ -548,6 +728,27 @@ void Reply::setLinkFrom(
 		}
 	};
 	const auto message = data->resolvedMessage.get();
+	if (_richBlockPreview && message) {
+		_link = std::make_shared<LambdaClickHandler>([
+			weak,
+			target = _richBlockPreview->target,
+			jump = JumpToMessageClickHandler(message, returnToId, highlight)
+		](ClickContext context) {
+			const auto view = weak.get();
+			const auto reply = view ? view->Get<Reply>() : nullptr;
+			if (!reply
+				|| !reply->_richBlockPreview
+				|| reply->_richBlockPreview->target != target) {
+				return;
+			}
+			if (reply->expand()) {
+				view->history()->owner().requestViewResize(view);
+			} else {
+				jump->onClick(context);
+			}
+		});
+		return;
+	}
 	const auto story = data->resolvedStory.get();
 	_link = isAdminLogEntry
 		? std::make_shared<LambdaClickHandler>(externalLink)
@@ -607,7 +808,7 @@ QString Reply::senderName(
 		not_null<PeerData*> peer,
 		bool shorten) const {
 	const auto user = shorten ? peer->asUser() : nullptr;
-	return user ? user->firstName : peer->name();
+	return user ? user->shortName() : peer->name();
 }
 
 bool Reply::isNameUpdated(
@@ -617,7 +818,8 @@ bool Reply::isNameUpdated(
 		return true;
 	}
 	if (const auto from = sender(view, data)) {
-		if (_nameVersion < from->nameVersion()) {
+		if (_nameVersion < from->nameVersion()
+			|| _badges != ::Tele::BubbleBadgesKey(from)) {
 			updateName(view, data, from);
 			return true;
 		}
@@ -673,7 +875,9 @@ void Reply::updateName(
 	if (displayAsExternal && !groupNameAdded && !fields.storyId) {
 		nameFull.append(PeerEmoji(sender));
 	}
-	nameFull.append(name);
+	nameFull.append(sender
+		? ::Tele::BadgedHeaderName(sender, { name })
+		: TextWithEntities{ name });
 	if (groupNameAdded) {
 		nameFull.append(' ').append(PeerEmoji(externalPeer));
 		nameFull.append(externalPeer->name());
@@ -685,7 +889,10 @@ void Reply::updateName(
 			: forwarded->originalHiddenSenderInfo->name);
 	}
 	if (!viaBotUsername.isEmpty()) {
-		nameFull.append(u" @"_q).append(viaBotUsername);
+		nameFull.append(' ').append(tr::lng_inline_bot_via(
+			tr::now,
+			lt_inline_bot,
+			'@' + viaBotUsername));
 	}
 	const auto context = Core::TextContext({
 		.session = &history->session(),
@@ -695,14 +902,17 @@ void Reply::updateName(
 		st::fwdTextStyle,
 		nameFull,
 		Ui::NameTextOptions(),
-		context);
+		::Tele::WithBadgeObjects(context, st::fwdTextStyle));
 	if (sender) {
 		_nameVersion = sender->nameVersion();
+		_badges = ::Tele::BubbleBadgesKey(sender);
 	}
 	const auto nameMaxWidth = previewSkip
 		+ _name.maxWidth()
 		+ nameIconsSkip();
-	const auto optimalTextSize = _multiline
+	const auto optimalTextSize = _richBlockPreview
+		? QSize(st::msgMaxWidth, st::normalFont->height)
+		: _multiline
 		? countMultilineOptimalSize(previewSkip)
 		: QSize(
 			(previewSkip
@@ -760,6 +970,29 @@ int Reply::resizeToWidth(int width) const {
 		- st::historyReplyPadding.left()
 		- st::historyReplyPadding.right();
 	_previewHidden = 0;
+	if (_richBlockPreview && _displaying) {
+		auto &preview = *_richBlockPreview;
+		_nameTwoLines = (_name.countHeight(
+			std::max(innerw - nameIconsSkip(), 1)) > st::semiboldFont->height)
+			? 1
+			: 0;
+		const auto nameHeight = (_nameTwoLines ? 2 : 1)
+			* st::msgServiceNameFont->height;
+		const auto fullHeight = (innerw > 0)
+			? preview.ensureArticle().resizeGetHeight(innerw)
+			: 0;
+		const auto compactHeight = kNonExpandedLinesLimit
+			* st::normalFont->height;
+		preview.clipped = !_expanded && (fullHeight > compactHeight);
+		preview.visibleHeight = preview.clipped ? compactHeight : fullHeight;
+		_height = st::historyReplyPadding.top()
+			+ nameHeight
+			+ std::max(preview.visibleHeight, st::normalFont->height)
+			+ (preview.clipped ? st::normalFont->height : 0)
+			+ st::historyReplyPadding.bottom();
+		return height();
+	}
+
 	_previewHidden = (width < _maxWidth
 		&& (innerw - previewSkip() < _text.minResizeWidth())) ? 1 : 0;
 	if (width >= _maxWidth || !_multiline) {
@@ -886,7 +1119,7 @@ void Reply::paint(
 	if (!inBubble) {
 		cache->bg = QColor(0, 0, 0, 0);
 	}
-	Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
+	Tele::ValidateShotQuotePaintCache(*cache, quoteSt);
 	Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
 	if (backgroundEmojiData) {
 		ValidateBackgroundEmoji(
@@ -1034,6 +1267,16 @@ void Reply::paint(
 						.elisionLines = _nameTwoLines ? 2 : 1,
 					});
 
+				if (_richBlockPreview) {
+					paintRichBlock(p, context, {
+						textLeft,
+						textTop,
+						textw,
+						_richBlockPreview->visibleHeight,
+					});
+					return;
+				}
+
 				p.setPen(inBubble
 					? stm->historyTextFg
 					: st->msgImgReplyBarColor());
@@ -1079,6 +1322,72 @@ void Reply::paint(
 					_stateText,
 					x + w - textLeft - st::historyReplyPadding.right()));
 		}
+	}
+}
+
+void Reply::paintRichBlock(
+		QPainter &p,
+		const Ui::ChatPaintContext &context,
+		QRect rect) const {
+	auto &preview = *_richBlockPreview;
+	if (!preview.article || rect.isEmpty()) {
+		return;
+	}
+	auto &article = *preview.article;
+	const auto paletteVersion = context.st->paletteVersion();
+	if (preview.paletteVersion != paletteVersion) {
+		preview.paletteVersion = paletteVersion;
+		article.invalidatePaletteCache();
+	}
+	const auto clip = context.clip.intersected(rect);
+	if (!clip.isEmpty()) {
+		const auto stm = context.messageStyle();
+		const auto repaint = [weak = preview.view] {
+			if (const auto owner = weak.get()) {
+				owner->repaint();
+			}
+		};
+		auto articleContext = Iv::Markdown::MarkdownArticlePaintContext(
+			context).translated(-rect.topLeft());
+		articleContext.clip = clip.translated(-rect.topLeft());
+		articleContext.paused = true;
+		articleContext.passiveMedia = true;
+		articleContext.selection = {};
+		articleContext.messageSelection = nullptr;
+		articleContext.highlight = {};
+		articleContext.highlightPathCache = nullptr;
+		const auto owner = preview.view.get();
+		articleContext.caches = {
+			.pre = stm->preCache.get(),
+			.blockquote = context.quoteCache(
+				_colorPeer ? _colorPeer->colorCollectible() : nullptr,
+				_colorPeer
+					? _colorPeer->colorIndex()
+					: std::max(int(_hiddenSenderColorIndexPlusOne) - 1, 0)),
+			.colors = context.st->highlightColors(),
+			.st = &stm->richPageStyle,
+			.repaint = repaint,
+			.repaintRect = [repaint](QRect) { repaint(); },
+		};
+		article.setVisibleTopBottom(
+			articleContext.clip.top(),
+			articleContext.clip.bottom() + 1);
+		p.save();
+		p.setClipRect(clip, Qt::IntersectClip);
+		p.translate(rect.topLeft());
+		article.paint(p, articleContext);
+		p.restore();
+		if (owner && article.hasHeavyPart()) {
+			owner->history()->owner().registerHeavyViewPart(owner);
+		}
+	}
+	if (preview.clipped) {
+		p.setFont(st::normalFont);
+		p.setPen(context.messageStyle()->historyTextFg);
+		p.drawText(
+			rect.x(),
+			rect.y() + rect.height() + st::normalFont->ascent,
+			u"\u2026"_q);
 	}
 }
 
@@ -1189,6 +1498,32 @@ const TextWithEntities &Reply::ComposePreviewQuote(
 
 void Reply::unloadPersistentAnimation() {
 	_text.unloadPersistentAnimation();
+	if (hasHeavyPart()) {
+		auto &article = *_richBlockPreview->article;
+		article.setVisibleTopBottom(0, 0);
+		article.unloadHeavyPart();
+	}
+}
+
+bool Reply::hasHeavyPart() const {
+	return _richBlockPreview
+		&& _richBlockPreview->article
+		&& _richBlockPreview->article->hasHeavyPart();
+}
+
+void Reply::clearRichBlockPreview() {
+	const auto hadHeavyPart = hasHeavyPart();
+	if (auto preview = std::move(_richBlockPreview)) {
+		const auto weak = preview->view;
+		_expanded = false;
+		// Destroy before checking whether any other component is still heavy.
+		preview.reset();
+		if (hadHeavyPart) {
+			if (const auto owner = weak.get()) {
+				owner->checkHeavyPart();
+			}
+		}
+	}
 }
 
 } // namespace HistoryView

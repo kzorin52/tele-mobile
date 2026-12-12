@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html style="__TELE_STYLES__" data-lower="__TELE_LOWER__">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MTProto console</title>
+<link rel="stylesheet" href="inspector.css">
+<link rel="stylesheet" href="console.css">
+<script src="console.js"></script>
+</head>
+<body>
+<header id="bar">
+<div class="modes" id="tabs"><button id="tab-requests" class="mode ui on" type="button" title="Ctrl+Tab">Requests</button><button id="tab-scripts" class="mode ui" type="button" title="Ctrl+Tab">Scripts</button></div>
+<div class="modes requests-only" id="modes"><button id="mode-text" class="mode ui on" type="button" title="Ctrl+1">Text</button><button id="mode-json" class="mode ui" type="button" title="Ctrl+2">JSON</button><button id="mode-form" class="mode ui" type="button" title="Ctrl+3">Form</button></div>
+<span class="grow"></span>
+<button id="format" class="ui requests-only" type="button" title="Ctrl+Shift+F">Format</button>
+<button id="help" class="ui requests-only" type="button" title="F1">?</button>
+<button id="send" class="ui requests-only" type="button" title="Ctrl+Enter">Send</button>
+<button id="cancel" class="ui danger requests-only" type="button" hidden>Cancel</button>
+</header>
+<main id="main">
+<aside id="history"><div id="history-list"></div><div id="history-empty" class="ui">No requests yet.</div><div id="history-foot"><button id="history-clear" class="ui danger" type="button">Clear history</button></div></aside>
+<section id="work">
+<div id="editor">
+<div id="text-pane"><pre id="highlight" aria-hidden="true"></pre><textarea id="input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="soft"></textarea></div>
+<div id="form-pane" hidden><div class="form-head"><label class="form-label ui" for="method">Method</label><input id="method" type="text" spellcheck="false" autocomplete="off" placeholder="Method name"></div><div id="form"></div></div>
+<div id="hint"></div>
+<div id="check"></div>
+<div id="error"></div>
+</div>
+<div id="hsplit"></div>
+<div id="pending"></div>
+<section id="output"></section>
+</section>
+</main>
+<main id="scripts" hidden>
+<aside id="script-side"><div id="script-side-head"><span class="ui">Scripts</span><span class="grow"></span><button id="scripts-folder" class="ui" type="button">Open folder</button></div><div id="script-list"></div></aside>
+<section id="script-work">
+<div id="script-pane" hidden>
+<div id="script-head"></div>
+<div id="script-details"></div>
+<div id="log-tools"><div class="modes" id="log-levels"><button class="mode ui on" type="button" data-level="0">All</button><button class="mode ui" type="button" data-level="1" title="Warnings, errors and faults">Warnings</button><button class="mode ui" type="button" data-level="2" title="Errors and faults">Errors</button></div><input id="log-search" type="text" spellcheck="false" autocomplete="off" placeholder="Search the log"><span id="log-count" class="ui"></span><span class="grow"></span><button id="log-copy" class="ui" type="button">Copy</button></div>
+<div id="log-box"><div id="log"></div><button id="log-follow" class="ui" type="button" hidden>Scroll to the end</button></div>
+</div>
+<div id="play">
+<div id="play-editor-pane"><div id="play-tools"><button id="play-run" class="ui" type="button" title="Ctrl+Enter">&#9655; Run</button><span id="play-hint" class="ui">Ctrl+Enter runs the buffer or the selection</span></div><div id="play-editor"><div id="play-status" class="ui">Loading the editor&#8230;</div></div></div>
+<div id="vsplit"></div>
+<section id="play-console">
+<div id="console-tools"><select id="repl-target" title="Where the code runs"></select><button id="console-clear" class="ui" type="button" title="Clear the console">Clear</button><input id="console-filter" type="text" spellcheck="false" autocomplete="off" placeholder="Filter"><div class="modes" id="console-levels"><button class="mode ui on" type="button" data-level="0">All</button><button class="mode ui" type="button" data-level="1" title="Warnings, errors and faults">Warnings</button><button class="mode ui" type="button" data-level="2" title="Errors and faults">Errors</button></div></div>
+<div id="console-box"><div id="console-out"></div><button id="console-follow" class="ui" type="button" hidden>Scroll to the end</button></div>
+<div id="console-prompt"><span class="crow-mark">&#8250;</span><div id="prompt-editor"></div></div>
+</section>
+</div>
+</section>
+</main>
+<div id="popup"></div>
+<div id="help-panel" class="modal"><div id="help-box" class="modal-box help-box"></div></div>
+<div id="confirm" class="modal"><div class="modal-box"><div id="confirm-text"></div><div class="modal-buttons"><button id="confirm-cancel" class="ui" type="button">Cancel</button><button id="confirm-ok" class="ui danger" type="button">Send</button></div></div></div>
+</body>
+</html>

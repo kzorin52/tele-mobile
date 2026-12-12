@@ -39,6 +39,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "webview/webview_dialog.h"
 #include "webview/webview_embed.h"
 #include "webview/webview_interface.h"
+#include "tele/tele_links.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_info.h"
@@ -1242,7 +1244,7 @@ Panel::Panel(Args &&args)
 , _externalLayer(_externalShell
 	? std::make_unique<StandaloneLayerStack>()
 	: nullptr)
-, _fullscreen(args.fullscreen)
+, _fullscreen(args.fullscreen && !::Tele::WebAppsNoFullscreen())
 , _allowClipboardRead(args.allowClipboardRead)
 , _sameOrigin(args.sameOrigin) {
 	if (_externalShell) {
@@ -1662,6 +1664,9 @@ void Panel::hideWebviewProgress() {
 }
 
 bool Panel::showWebview(Args &&args, const Webview::ThemeParams &params) {
+	if (::Tele::WebAppsNoFullscreen()) {
+		args.url = ::Tele::WebAppUrlWithoutFullscreen(args.url);
+	}
 	_bottomText = std::move(args.bottom);
 	_externalUrl = args.url;
 	_sameOrigin = args.sameOrigin;
@@ -2418,6 +2423,7 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 			}
 			return;
 		}
+		_delegate->botClientEvent(command, arguments);
 		if (command == "web_app_close") {
 			requestClose();
 		} else if (command == "web_app_data_send") {
@@ -2441,7 +2447,11 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 		} else if (command == "web_app_request_content_safe_area") {
 			sendContentSafeArea();
 		} else if (command == "web_app_request_fullscreen") {
-			if (_fullscreen.current()) {
+			if (!_fullscreen.current() && ::Tele::WebAppsNoFullscreen()) {
+				postEvent("fullscreen_failed", QJsonObject{
+					{ u"error"_q, u"UNSUPPORTED"_q },
+				});
+			} else if (_fullscreen.current()) {
 				sendFullScreen();
 			} else if (_externalShell) {
 				applyExternalShellFullscreen(true);
@@ -3970,6 +3980,10 @@ void Panel::showWebviewError(
 		const QString &text,
 		const Webview::Available &information) {
 	showCriticalError(WebviewErrorText(text, information));
+}
+
+bool Panel::fullscreen() const {
+	return _fullscreen.current();
 }
 
 rpl::lifetime &Panel::lifetime() {

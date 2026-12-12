@@ -23,6 +23,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_send_order.h"
 
 namespace Data {
 namespace {
@@ -220,8 +224,25 @@ rpl::producer<MessagesSlice> RepliesList::source(
 		_listChanges.events(
 		) | rpl::on_next(pushDelayed, lifetime);
 
+		Tele::KeptDeletedChanges(
+			_history
+		) | rpl::on_next(pushDelayed, lifetime);
+
 		_instantChanges.events(
 		) | rpl::on_next(pushInstant, lifetime);
+
+		_history->owner().itemIdChanged(
+		) | rpl::filter([=](const Session::IdChange &event) {
+			return event.newId.peer == _history->peer->id;
+		}) | rpl::on_next([=](const Session::IdChange &event) {
+			Tele::RewriteMessageIds(
+				&viewer->slice,
+				FullMsgId(event.newId.peer, event.oldId),
+				event.newId);
+			if (viewer->around == event.oldId) {
+				viewer->around = event.newId.msg;
+			}
+		}, lifetime);
 
 		pushInstant();
 		return lifetime;
@@ -366,6 +387,13 @@ void RepliesList::injectRootDivider(
 }
 
 bool RepliesList::buildFromData(not_null<Viewer*> viewer) {
+	if (!_creating && Tele::KeptTopicIds(_history, _rootId, _list)) {
+		_skippedBefore = _skippedAfter = 0;
+		_fullCount = std::make_optional(int(_list.size()));
+	}
+	const auto keptBelongs = [=](not_null<const HistoryItem*> item) {
+		return item->inThread(_rootId) && (item->id != _rootId);
+	};
 	if (_creating
 		|| (_list.empty() && _skippedBefore == 0 && _skippedAfter == 0)) {
 		viewer->slice.ids.clear();
@@ -374,6 +402,17 @@ bool RepliesList::buildFromData(not_null<Viewer*> viewer) {
 			= viewer->slice.skippedBefore
 			= viewer->slice.skippedAfter
 			= 0;
+		if (!_creating) {
+			viewer->slice.fullCount = Tele::AddKeptToSlice(
+				_history,
+				viewer->slice.ids,
+				_list,
+				0,
+				0,
+				true,
+				true,
+				keptBelongs);
+		}
 		viewer->injectedForRoot = 0;
 		injectRootMessageAndReverse(viewer);
 		return true;
@@ -439,7 +478,19 @@ bool RepliesList::buildFromData(not_null<Viewer*> viewer) {
 		peerId,
 		nearestToAround.value_or(
 			slice->ids.empty() ? 0 : slice->ids.back().msg));
+	const auto kept = Tele::AddKeptToSlice(
+		_history,
+		slice->ids,
+		_list,
+		int(i - begin(_list)) - useAfter,
+		int(i - begin(_list)) + useBefore,
+		(_skippedBefore == 0),
+		(_skippedAfter == 0),
+		keptBelongs);
 	slice->fullCount = _fullCount.current();
+	if (kept && slice->fullCount) {
+		*slice->fullCount += kept;
+	}
 
 	injectRootMessageAndReverse(viewer);
 
@@ -970,6 +1021,9 @@ void RepliesList::sendReadTillRequest() {
 	}
 	const auto api = &_history->session().api();
 	api->request(base::take(_readRequestId)).cancel();
+	if (Tele::HideRead(_history->peer)) {
+		return;
+	}
 
 	_readRequestId = api->request(MTPmessages_ReadDiscussion(
 		_history->peer->input(),

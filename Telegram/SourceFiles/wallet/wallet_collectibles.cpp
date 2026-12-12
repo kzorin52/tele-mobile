@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mtproto/mtproto_response.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_gift_tile.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/effects/round_area_with_shadow.h"
 #include "ui/layers/generic_box.h"
@@ -493,14 +494,26 @@ void CollectiblePreviewBox(
 			0,
 			st::walletDetailsCollectibleNameSkip));
 	artwork->setAttribute(Qt::WA_TransparentForMouseEvents);
+	const auto tile = artwork->lifetime().make_state<Tele::GiftTile>(
+		&show->session(),
+		true,
+		[=] { artwork->update(); });
 	artwork->paintRequest(
 	) | rpl::on_next([=] {
 		const auto side = st::walletDetailsCollectibleSize;
+		const auto rect = QRect((artwork->width() - side) / 2, 0, side, side);
 		auto p = QPainter(artwork);
+		if (tile->paint(
+				p,
+				media->uniqueGift(address),
+				rect,
+				st::walletDetailsCollectibleRadius)) {
+			return;
+		}
 		media->paint(
 			p,
 			address,
-			QRect((artwork->width() - side) / 2, 0, side, side),
+			rect,
 			artwork->width(),
 			st::walletDetailsCollectibleRadius);
 	}, artwork->lifetime());

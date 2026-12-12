@@ -308,7 +308,7 @@ bool MediaEditManager::videoCoverUploading() const {
 SendMenu::Details MediaEditManager::sendMenuDetails(
 		bool hasCaptionText) const {
 	const auto media = _item ? _item->media() : nullptr;
-	if (!media) {
+	if (!media || _item->isLocal()) {
 		return {};
 	}
 	const auto editingMedia = media->allowsEditMedia();

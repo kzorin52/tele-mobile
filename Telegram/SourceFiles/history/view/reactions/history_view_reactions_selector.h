@@ -127,6 +127,14 @@ public:
 		bool appearing,
 		bool toggling);
 
+	[[nodiscard]] not_null<Strip*> strip() const;
+	[[nodiscard]] QRect stripSlot(int index) const;
+	[[nodiscard]] int lookupSelectedIndex(QPoint position) const;
+	void setSelected(int index);
+	void applyStripReactions(
+		const Data::PossibleItemReactionsRef &reactions);
+	void expand();
+
 private:
 	static constexpr int kFramesCount = 32;
 
@@ -184,14 +192,12 @@ private:
 	[[nodiscard]] int recentCount() const;
 	[[nodiscard]] int countSkipLeft() const;
 	[[nodiscard]] bool inVisibleArea(QPoint position) const;
-	[[nodiscard]] int lookupSelectedIndex(QPoint position) const;
-	void setSelected(int index);
+	void applyStripList(bool keepState);
 	void activateStripSelection();
 	void paintKeyboardSelection(QPainter &p);
 	[[nodiscard]] bool handleMenuKey(QWidget *target, QKeyEvent *e);
 	void moveGridSelection(int key);
 
-	void expand();
 	void cacheExpandIcon();
 	void createList();
 	void finishExpand();
@@ -202,7 +208,7 @@ private:
 
 	const style::EmojiPan &_st;
 	const std::shared_ptr<ChatHelpers::Show> _show;
-	const Data::PossibleItemReactions _reactions;
+	Data::PossibleItemReactions _reactions;
 	const std::vector<DocumentId> _recent;
 	const ChatHelpers::EmojiListMode _listMode;
 	const Fn<bool()> _paused;

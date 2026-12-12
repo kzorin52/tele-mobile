@@ -7,13 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "wallet/wallet_collectible_media.h"
 
-#include "boxes/peers/replace_boost_box.h"
 #include "data/data_file_origin.h"
 #include "data/data_star_gift.h"
 #include "lang/lang_keys.h"
 #include "lang/lang_tag.h"
 #include "main/main_session.h"
 #include "storage/file_download.h"
+#include "tele/tele_gift_tile.h"
 #include "ui/image/image_location.h"
 #include "ui/image/image_prepare.h"
 #include "ui/text/text_utilities.h"
@@ -171,7 +171,8 @@ struct CollectibleMedia::Entry {
 	QByteArray imageBytes;
 	int artworkGeneration = 0;
 	base::flat_map<int, QImage> prepared;
-	PaintRoundImageCallback giftPaint;
+	std::unique_ptr<Tele::GiftTile> giftTile;
+	std::shared_ptr<Data::UniqueGift> unique;
 	std::unique_ptr<FileLoader> loader;
 	crl::time deadline = 0;
 	State state = State::None;
@@ -485,10 +486,11 @@ void CollectibleMedia::startArtwork(not_null<Entry*> entry) {
 
 void CollectibleMedia::applyGift(not_null<Entry*> entry) {
 	const auto &unique = entry->record.gift->unique;
-	entry->giftPaint = GenerateGiftUniqueUserpicCallback(
+	entry->giftTile = std::make_unique<Tele::GiftTile>(
 		_session,
-		unique,
+		false,
 		[=] { _repaint.fire_copy(entry->address); });
+	entry->unique = unique;
 	entry->name = unique->title;
 	if (unique->number > 0) {
 		entry->number = u" #"_q + Lang::FormatCountDecimal(unique->number);
@@ -503,7 +505,8 @@ void CollectibleMedia::clearArtwork(not_null<Entry*> entry) {
 	entry->loader = nullptr;
 	entry->name.clear();
 	entry->number.clear();
-	entry->giftPaint = nullptr;
+	entry->giftTile = nullptr;
+	entry->unique = nullptr;
 	entry->imageBytes.clear();
 	entry->prepared.clear();
 }
@@ -591,6 +594,12 @@ CollectibleView CollectibleMedia::view(const QString &item) const {
 	};
 }
 
+std::shared_ptr<Data::UniqueGift> CollectibleMedia::uniqueGift(
+		const QString &item) const {
+	const auto entry = find(item);
+	return entry ? entry->unique : nullptr;
+}
+
 QString CollectibleMedia::collection(const QString &item) const {
 	const auto entry = find(item);
 	return entry ? entry->record.collection : QString();
@@ -622,13 +631,8 @@ bool CollectibleMedia::paintArtwork(
 		return false;
 	}
 	auto hq = PainterHighQualityEnabler(p);
-	if (entry->giftPaint) {
-		auto path = QPainterPath();
-		path.addRoundedRect(rect, radius, radius);
-		p.save();
-		p.setClipPath(path);
-		entry->giftPaint(p, rect.x(), rect.y(), outerWidth, rect.width());
-		p.restore();
+	if (entry->giftTile
+		&& entry->giftTile->paint(p, entry->unique, rect, radius)) {
 		return true;
 	}
 	const auto &image = preparedFor(entry, rect.width(), radius);

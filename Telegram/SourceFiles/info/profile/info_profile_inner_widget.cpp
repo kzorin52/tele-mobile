@@ -47,6 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/new_badges.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_info.h"
 
@@ -95,7 +96,7 @@ void AddUnofficialSecurityRiskWarning(
 					lt_icon,
 					rpl::single(std::move(icon)),
 					lt_name,
-					rpl::single(TextWithEntities{ user->firstName }),
+					rpl::single(TextWithEntities{ user->shortName() }),
 					tr::marked),
 				st::defaultDividerLabel.label,
 				st::defaultPopupMenu,
@@ -279,14 +280,16 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			if (const auto user = _peer->asUser()) {
 				tabs.push_back(MakeCommonGroupsTabDescriptor(user));
 			}
-			if (_peer->asBot() || _peer->asBroadcast()) {
+			if (_peer->asBot()
+				|| (_peer->asBroadcast()
+					&& !Tele::HideSimilarInProfiles())) {
 				tabs.push_back(MakeSimilarPeersTabDescriptor(_peer));
 			}
 		}
 	};
 	const auto addTabsHost = [&] {
 		auto descriptors = std::vector<MediaTabDescriptor>();
-		if (bot) {
+		if (bot && !Tele::HideBotPreviews()) {
 			descriptors.push_back(MakeBotMediaPreviewsTab(bot));
 		}
 		if (tabs) {
@@ -352,7 +355,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		blocks.addSeparator();
 		blocks.add(makeMembersPart(result.data(), std::move(shown)));
 	}
-	if (tabs || bot) {
+	if (tabs || (bot && !Tele::HideBotPreviews())) {
 		addTabsHost();
 	}
 	Ui::AddSkip(result.data(), skip);

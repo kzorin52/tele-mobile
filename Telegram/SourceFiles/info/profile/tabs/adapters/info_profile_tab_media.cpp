@@ -262,12 +262,18 @@ private:
 				list->zoomOut();
 			}, &st::menuIconZoomOut);
 		}
+		if (_context.topic) {
+			return;
+		}
 		const auto type = _type;
 		const auto peer = _context.peer;
+		const auto sublist = _context.sublist;
 		const auto controller = _subController.parentController();
 		addAction(tr::lng_calendar(tr::now), [=] {
 			controller->showCalendar({
-				.chat = Dialogs::Key(peer->owner().history(peer)),
+				.chat = (sublist
+					? Dialogs::Key(sublist)
+					: Dialogs::Key(peer->owner().history(peer))),
 				.date = QDate::currentDate(),
 				.mediaPhoto = (type != SharedMediaType::Video),
 				.mediaVideo = (type != SharedMediaType::Photo),

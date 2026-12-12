@@ -39,6 +39,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/gradient_round_button.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/painter.h"
+#include "tele/tele_restrict.h"
+#include "tele/tele_search_translit.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
@@ -1762,6 +1764,13 @@ void AddSpecialBoxSearchController::searchQuery(const QString &query) {
 		_chatsContactsAdded = false;
 		_chatMembersAdded = false;
 		_globalLoaded = false;
+		if (const auto user = Tele::LoadedUserById(
+				&_peer->session(),
+				_query)) {
+			_additional->checkForLoaded(user);
+			delegate()->peerListSearchAddRow(user);
+			delegate()->peerListSearchRefreshRows();
+		}
 		if (!_query.isEmpty() && !searchParticipantsInCache()) {
 			_timer.callOnce(AutoSearchTimeout);
 		} else {
@@ -1999,23 +2008,10 @@ void AddSpecialBoxSearchController::addChatMembers(
 	if (wordList.empty()) {
 		return;
 	}
+	const auto searchQuery = Tele::PrepareSearchQuery(wordList);
 	const auto allWordsAreFound = [&](
 			const base::flat_set<QString> &nameWords) {
-		const auto hasNamePartStartingWith = [&](const QString &word) {
-			for (const auto &nameWord : nameWords) {
-				if (nameWord.startsWith(word)) {
-					return true;
-				}
-			}
-			return false;
-		};
-
-		for (const auto &word : wordList) {
-			if (!hasNamePartStartingWith(word)) {
-				return false;
-			}
-		}
-		return true;
+		return Tele::MatchesSearchQuery(nameWords, searchQuery);
 	};
 
 	for (const auto &user : chat->participants) {
@@ -2032,23 +2028,10 @@ void AddSpecialBoxSearchController::addChatsContacts() {
 	if (wordList.empty()) {
 		return;
 	}
+	const auto searchQuery = Tele::PrepareSearchQuery(wordList);
 	const auto allWordsAreFound = [&](
 			const base::flat_set<QString> &nameWords) {
-		const auto hasNamePartStartingWith = [&](const QString &word) {
-			for (const auto &nameWord : nameWords) {
-				if (nameWord.startsWith(word)) {
-					return true;
-				}
-			}
-			return false;
-		};
-
-		for (const auto &word : wordList) {
-			if (!hasNamePartStartingWith(word)) {
-				return false;
-			}
-		}
-		return true;
+		return Tele::MatchesSearchQuery(nameWords, searchQuery);
 	};
 	const auto getSmallestIndex = [&](not_null<Dialogs::IndexedList*> list)
 	-> const Dialogs::List* {
@@ -2057,8 +2040,15 @@ void AddSpecialBoxSearchController::addChatsContacts() {
 		}
 
 		auto result = (const Dialogs::List*)nullptr;
-		for (const auto &word : wordList) {
-			const auto found = list->filtered(word[0]);
+		for (const auto &forms : searchQuery) {
+			const auto letters = Tele::SearchFirstLetters(forms);
+			if (letters.size() > 1) {
+				if (!result) {
+					result = &list->all();
+				}
+				continue;
+			}
+			const auto found = list->filtered(forms.front()[0]);
 			if (!found || found->empty()) {
 				return nullptr;
 			}

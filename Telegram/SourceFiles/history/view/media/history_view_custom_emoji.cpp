@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/chat_style.h"
 #include "ui/text/text_isolated_emoji.h"
 #include "ui/power_saving.h"
+#include "tele/tele_custom_emoji.h"
 
 #include <QtGui/QPainter>
 
@@ -54,6 +55,18 @@ struct CustomEmojiSizeInfo {
 		: (dimension == 6 || dimension == 7)
 		? SizeTag::Large
 		: SizeTag::Normal;
+}
+
+[[nodiscard]] DocumentId LargeCustomEmojiId(const LargeCustomEmoji &element) {
+	if (const auto id = std::get_if<DocumentId>(&element)) {
+		return *id;
+	} else if (const auto sticker = std::get_if<StickerPtr>(&element)) {
+		const auto document = (*sticker)->document();
+		return document ? document->id : DocumentId();
+	} else if (const auto custom = std::get_if<CustomPtr>(&element)) {
+		return Data::ParseCustomEmojiData((*custom)->entityData());
+	}
+	return DocumentId();
 }
 
 } //namespace
@@ -137,40 +150,39 @@ std::unique_ptr<Sticker> CustomEmoji::createStickerPart(
 	return result;
 }
 
-void CustomEmoji::refreshInteractionLink() {
-	if (_lines.size() != 1 || _lines.front().size() != 1) {
-		return;
+ClickHandlerPtr CustomEmoji::linkAt(QPoint point, int width) {
+	if (point.x() < 0 || point.y() < 0) {
+		return nullptr;
 	}
-	const auto &pack = _parent->history()->session().emojiStickersPack();
-	const auto version = pack.animationsVersion();
-	if (_animationsCheckVersion == version) {
-		return;
+	const auto perRow = std::max(width / _singleSize, 1);
+	const auto column = point.x() / _singleSize;
+	if (column >= perRow) {
+		return nullptr;
 	}
-	_animationsCheckVersion = version;
-	if (pack.hasAnimationsFor(_parent->data())) {
-		const auto weak = base::make_weak(this);
-		_interactionLink = std::make_shared<LambdaClickHandler>([weak] {
-			if (const auto that = weak.get()) {
-				that->interactionLinkClicked();
-			}
-		});
-	} else {
-		_interactionLink = nullptr;
-	}
-}
-
-ClickHandlerPtr CustomEmoji::link() {
-	refreshInteractionLink();
-	return _interactionLink;
-}
-
-void CustomEmoji::interactionLinkClicked() {
-	const auto &entry = _lines.front().front();
-	if (const auto sticker = std::get_if<StickerPtr>(&entry)) {
-		if ((*sticker)->ready()) {
-			_parent->delegate()->elementStartInteraction(_parent);
+	auto top = 0;
+	for (const auto &line : _lines) {
+		const auto count = int(line.size());
+		const auto rows = std::max((count + perRow - 1) / perRow, 1);
+		const auto bottom = top + rows * _singleSize;
+		if (point.y() >= bottom) {
+			top = bottom;
+			continue;
 		}
+		const auto index = ((point.y() - top) / _singleSize) * perRow
+			+ column;
+		const auto id = (index < count)
+			? LargeCustomEmojiId(line[index])
+			: DocumentId();
+		if (!id) {
+			return nullptr;
+		}
+		auto &link = _links[id];
+		if (!link) {
+			link = Tele::MakeCustomEmojiLink(id);
+		}
+		return link;
 	}
+	return nullptr;
 }
 
 CustomEmoji::~CustomEmoji() {

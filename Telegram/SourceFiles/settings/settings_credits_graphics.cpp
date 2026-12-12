@@ -98,6 +98,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "wallet/wallet_move_to_gifts.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_gift_fake_upgrade.h"
+#include "tele/tele_gift_studio_menu.h"
+#include "tele/tele_gifts.h"
+#include "tele/tele_local_password.h"
+#include "tele/tele_view_tl.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_calls.h"
@@ -255,11 +260,23 @@ void ConvertStarGift(
 		std::shared_ptr<ChatHelpers::Show> show,
 		Data::SavedStarGiftId savedId,
 		int stars,
-		Fn<void(bool)> done) {
+		Fn<void(bool)> done,
+		bool quiet = false) {
+	if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::ConvertGifts,
+			[=] { ConvertStarGift(show, savedId, stars, done, quiet); },
+			[=] { done(false); })) {
+		return;
+	}
 	const auto api = &show->session().api();
 	api->request(MTPpayments_ConvertStarGift(
 		Api::InputSavedStarGiftId(savedId)
 	)).done([=] {
+		if (quiet) {
+			done(true);
+			return;
+		}
 		if (const auto window = show->resolveWindow()) {
 			if (const auto channel = savedId.chat()) {
 				window->showSection(Info::ChannelEarn::Make(channel));
@@ -283,6 +300,8 @@ void ConvertStarGift(
 	}).send();
 }
 
+} // namespace
+
 [[nodiscard]] bool CanDeleteSavedStarGift(
 		not_null<PeerData*> owner,
 		const Data::SavedStarGift &data) {
@@ -300,36 +319,42 @@ void ConvertStarGift(
 	return owner->isSelf() && data.mine;
 }
 
-void DeleteStarGift(
+void DeleteSavedStarGift(
 		std::shared_ptr<ChatHelpers::Show> show,
 		Data::SavedStarGiftId savedId,
-		Fn<void(bool)> done) {
+		Fn<void(bool, QString)> done,
+		bool quiet) {
 	const auto session = &show->session();
 	session->api().request(MTPpayments_DeleteStarGift(
 		Api::InputSavedStarGiftId(savedId)
 	)).done([=](const MTPBool &result) {
 		if (!mtpIsTrue(result)) {
-			done(false);
+			done(false, QString());
 			return;
 		}
 		session->data().notifyGiftUpdate({
 			.id = savedId,
 			.action = Data::GiftUpdate::Action::Delete,
 		});
-		show->showToast({
-			.text = { tr::lng_gift_deleted(tr::now) },
-			.iconLottie = u"toast/delete"_q,
-			.iconLottieSize = st::toastLottieIconSize,
-		});
-		done(true);
+		if (!quiet) {
+			show->showToast({
+				.text = { tr::lng_gift_deleted(tr::now) },
+				.iconLottie = u"toast/delete"_q,
+				.iconLottieSize = st::toastLottieIconSize,
+			});
+		}
+		done(true, QString());
 	}).fail([=](const MTP::Error &error) {
-		if (!MTP::IgnoreError(error)
+		if (!quiet
+			&& !MTP::IgnoreError(error)
 			&& !Ui::ShowGiftErrorToast(show, error)) {
 			MTP::ShowErrorFallback(show, error);
 		}
-		done(false);
+		done(false, error.type());
 	}).send();
 }
+
+namespace {
 
 void AddDeleteGiftMenuButton(
 		not_null<Ui::GenericBox*> box,
@@ -343,7 +368,9 @@ void AddDeleteGiftMenuButton(
 			return;
 		}
 		*busy = true;
-		DeleteStarGift(show, savedId, crl::guard(weak, [=](bool deleted) {
+		DeleteSavedStarGift(show, savedId, crl::guard(weak, [=](
+				bool deleted,
+				const QString &) {
 			*busy = deleted;
 		}));
 	};
@@ -1178,6 +1205,7 @@ void FillUniqueGiftMenu(
 		&& !e.converted;
 
 	const auto unique = e.uniqueGift;
+	Tele::AddViewTlAction(menu, show, unique, savedId);
 	if (unique
 		&& canToggle
 		&& e.savedToProfile
@@ -1264,6 +1292,8 @@ void FillUniqueGiftMenu(
 				shareBoxSt ? *shareBoxSt : ShareBoxStyleOverrides());
 		}, st.share ? st.share : &st::menuIconShare);
 	}
+	Tele::AddGiftStudioAction(menu, show, unique);
+	Tele::AddFakeUpgradeAction(menu, show, e);
 
 	if (canToggle && type == SavedStarGiftMenuType::List) {
 		if (e.savedToProfile) {
@@ -2209,15 +2239,12 @@ void GenericCreditsEntryBody(
 	Ui::AddSkip(content);
 
 	const auto addGiftLinkTON = [&] {
-		if (!uniqueGift) {
+		if (!uniqueGift || uniqueGift->ownerAddress.isEmpty()) {
 			return;
 		}
 		const auto address = !uniqueGift->giftAddress.isEmpty()
 			? uniqueGift->giftAddress
 			: uniqueGift->ownerAddress;
-		if (address.isEmpty()) {
-			return;
-		}
 		const auto label = box->addRow(
 			object_ptr<Ui::FlatLabel>(
 				box,
@@ -2379,6 +2406,7 @@ void GenericCreditsEntryBody(
 			canConvert ? convert : Fn<void()>(),
 			canUpgrade,
 			canRemoveDetails ? removeDetails : Fn<void(Fn<void()>)>());
+		Tele::AddSeeTgButton(show, box, uniqueGift);
 	} else {
 		AddCreditsHistoryEntryTable(show, content, st, e);
 		AddSubscriptionEntryTable(show, content, st, s);
@@ -3967,6 +3995,22 @@ void AddUniqueCloseMoreButton(
 	if (craft) {
 		craft->setClickedCallback(std::move(launchCraft));
 	}
+}
+
+void ConvertSavedStarGift(
+		std::shared_ptr<ChatHelpers::Show> show,
+		Data::SavedStarGiftId savedId,
+		int stars,
+		Fn<void(bool)> done) {
+	ConvertStarGift(show, savedId, stars, [=](bool ok) {
+		if (ok) {
+			show->session().data().notifyGiftUpdate({
+				.id = savedId,
+				.action = Data::GiftUpdate::Action::Convert,
+			});
+		}
+		done(ok);
+	}, true);
 }
 
 } // namespace Settings

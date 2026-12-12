@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/localstorage.h"
+#include "tele/tele_app_icons.h"
+#include "tele/tele_tray_menu.h"
 #include "tray.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
@@ -110,6 +112,7 @@ bool DarkTasbarValueValid/* = false*/;
 	static auto ScaledLogoNoMargin = base::flat_map<int, QImage>();
 	static auto ScaledLogoDark = base::flat_map<int, QImage>();
 	static auto ScaledLogoLight = base::flat_map<int, QImage>();
+	Tele::ValidateLogoCaches(ScaledLogo, ScaledLogoNoMargin);
 
 	const auto darkMode = IsDarkTaskbar();
 	auto &scaled = (monochrome && darkMode)
@@ -220,7 +223,7 @@ void Tray::updateIcon() {
 	// Force Qt to use right icon size, not the larger one.
 	QIcon forTrayIcon;
 	forTrayIcon.addPixmap(
-		Tray::IconWithCounter(
+		Tele::TrayIconWithCounter(
 			CounterLayerArgs(
 				GetSystemMetrics(SM_CXSMICON),
 				Core::App().unreadBadge(),
@@ -266,6 +269,58 @@ void Tray::addAction(rpl::producer<QString> text, Fn<void()> &&callback) {
 	) | rpl::on_next([=](const QString &text) {
 		action->setText(text);
 	}, _actionsLifetime);
+}
+
+void Tray::addCheckableAction(
+		rpl::producer<QString> text,
+		rpl::producer<bool> checked,
+		Fn<void()> &&callback) {
+	addIconAction(
+		std::move(text),
+		std::move(callback),
+		nullptr,
+		std::move(checked));
+}
+
+void Tray::addIconAction(
+		rpl::producer<QString> text,
+		Fn<void()> &&callback,
+		std::shared_ptr<const Tele::MenuIcon> icon,
+		std::optional<rpl::producer<bool>> checked) {
+	if (!_menu) {
+		return;
+	}
+	Tele::AddTrayMenuItem(_menu->menu(), {
+		.text = std::move(text),
+		.callback = callbackAfterMenu(std::move(callback)),
+		.icon = std::move(icon),
+		.checked = std::move(checked),
+	});
+}
+
+void Tray::addSeparator() {
+	if (_menu) {
+		_menu->addSeparator();
+	}
+}
+
+void Tray::setMenuIcons(bool icons) {
+	const auto &st = icons ? st::popupMenuWithIcons : st::defaultPopupMenu;
+	if (_menu && &_menu->st() == &st) {
+		return;
+	}
+	_menu = base::make_unique_q<Ui::PopupMenu>(nullptr, st);
+	_menu->deleteOnHide(false);
+}
+
+Fn<void()> Tray::callbackAfterMenu(Fn<void()> callback) {
+	return crl::guard(_menu.get(), [=] {
+		using namespace rpl::mappers;
+		_callbackFromTrayLifetime = _menu->shownValue(
+		) | rpl::filter(!_1) | rpl::take(1) | rpl::on_next([=] {
+			crl::on_main([=] { callback(); });
+		});
+	});
 }
 
 void Tray::showTrayMessage() const {

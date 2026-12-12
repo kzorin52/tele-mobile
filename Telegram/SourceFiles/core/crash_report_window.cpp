@@ -16,6 +16,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/main_window.h"
 #include "platform/platform_specific.h"
 #include "base/zlib_help.h"
+#include "tele/tele_crash.h"
+#include "tele/tele_freeze_watchdog.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_notices.h"
 
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QMenu>
@@ -40,7 +44,7 @@ PreLaunchWindow::PreLaunchWindow(QString title) {
 	setWindowIcon(Window::CreateIcon());
 	setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
 
-	setWindowTitle(title.isEmpty() ? u"Telegram"_q : title);
+	setWindowTitle(title.isEmpty() ? u"tele"_q : title);
 
 	QPalette p(palette());
 	p.setColor(QPalette::Window, QColor(255, 255, 255));
@@ -114,7 +118,7 @@ PreLaunchLabel::PreLaunchLabel(QWidget *parent) : QLabel(parent) {
 };
 
 void PreLaunchLabel::setText(const QString &text) {
-	QLabel::setText(text);
+	QLabel::setText(Tele::Lower(text));
 	updateGeometry();
 	resize(sizeHint());
 }
@@ -212,7 +216,7 @@ PreLaunchButton::PreLaunchButton(QWidget *parent, bool confirm) : QPushButton(pa
 };
 
 void PreLaunchButton::setText(const QString &text) {
-	QPushButton::setText(text);
+	QPushButton::setText(Tele::Lower(text));
 	updateGeometry();
 	resize(sizeHint());
 }
@@ -236,7 +240,7 @@ PreLaunchCheckbox::PreLaunchCheckbox(QWidget *parent) : QCheckBox(parent) {
 };
 
 void PreLaunchCheckbox::setText(const QString &text) {
-	QCheckBox::setText(text);
+	QCheckBox::setText(Tele::Lower(text));
 	updateGeometry();
 	resize(sizeHint());
 }
@@ -245,7 +249,7 @@ NotStartedWindow::NotStartedWindow()
 : _label(this)
 , _log(this)
 , _close(this) {
-	_label.setText(u"Could not start Telegram Desktop!\nYou can see complete log below:"_q);
+	_label.setText(Tele::Lower(u"Could not start tele!\nYou can see complete log below:"_q));
 
 	_log.setPlainText(Logs::full());
 
@@ -317,12 +321,21 @@ LastCrashedWindow::LastCrashedWindow(
 , _launch(std::move(launch)) {
 	excludeReportUsername();
 
-	if (!cInstallBetaVersion() && !cAlphaVersion()) {
+	const auto teleNoReport = [&](const QString &note) {
+		if (Tele::CollectCrashReports()) {
+			_teleNotes.push_back(note);
+		} else {
+			_sendingState = SendingNoReport;
+		}
+	};
+	if (!Tele::CollectCrashReports()
+		&& !cInstallBetaVersion()
+		&& !cAlphaVersion()) {
 		// Currently accept crash reports only from testers.
 		_sendingState = SendingNoReport;
 	} else if (Core::OpenGLLastCheckFailed()) {
 		// Nothing we can do right now with graphics driver crashes in GL.
-		_sendingState = SendingNoReport;
+		teleNoReport(u"graphics driver crash"_q);
 	}
 	if (_sendingState != SendingNoReport) {
 		qint64 dumpsize = 0;
@@ -371,7 +384,7 @@ LastCrashedWindow::LastCrashedWindow(
 			}
 		}
 		if (_minidumpName.isEmpty()) { // currently don't accept crash reports without dumps from google libraries
-			_sendingState = SendingNoReport;
+			teleNoReport(u"no dump was written"_q);
 		} else {
 			_minidump.setText(u"+ %1 (%2 KB)"_q.arg(_minidumpName).arg(dumpsize / 1024));
 		}
@@ -380,7 +393,7 @@ LastCrashedWindow::LastCrashedWindow(
 		QString version = getReportField(qstr("version"), qstr("Version:"));
 		QString current = cAlphaVersion() ? u"-%1"_q.arg(cAlphaVersion()) : QString::number(AppVersion);
 		if (version != current) { // currently don't accept crash reports from not current app version
-			_sendingState = SendingNoReport;
+			teleNoReport(u"this happened in another version"_q);
 		}
 	}
 
@@ -391,9 +404,9 @@ LastCrashedWindow::LastCrashedWindow(
 		[=] { networkSettings(); });
 
 	if (_sendingState == SendingNoReport) {
-		_label.setText(u"Last time Telegram Desktop was not closed properly."_q);
+		_label.setText(Tele::Lower(u"Last time tele was not closed properly."_q));
 	} else {
-		_label.setText(u"Last time Telegram Desktop crashed :("_q);
+		_label.setText(Tele::CrashTitle(_dumpraw, _teleNotes));
 	}
 
 	if (_updaterData) {
@@ -469,7 +482,7 @@ LastCrashedWindow::LastCrashedWindow(
 	}
 
 	_pleaseSendReport.setText(u"Please send us a crash report."_q);
-	_yourReportName.setText(u"Crash ID: %1"_q.arg(QString(_minidumpName).replace(".dmp", "")));
+	_yourReportName.setText(Tele::CrashId(_minidumpName));
 	_yourReportName.setCursor(style::cur_text);
 	_yourReportName.setTextInteractionFlags(Qt::TextSelectableByMouse);
 
@@ -484,9 +497,9 @@ LastCrashedWindow::LastCrashedWindow(
 	});
 	_saveReport.setText(u"SAVE TO FILE"_q);
 	connect(&_saveReport, &QPushButton::clicked, [=] { saveReport(); });
-	_getApp.setText(u"GET THE LATEST OFFICIAL VERSION OF TELEGRAM DESKTOP"_q);
+	_getApp.setText(Tele::Lower(u"GET THE LATEST VERSION OF TELE"_q));
 	connect(&_getApp, &QPushButton::clicked, [=] {
-		QDesktopServices::openUrl(u"https://desktop.telegram.org"_q);
+		QDesktopServices::openUrl(u"https://github.com/nitreojs/tele/releases/latest"_q);
 	});
 
 	_send.setText(u"SEND CRASH REPORT"_q);
@@ -504,7 +517,7 @@ LastCrashedWindow::LastCrashedWindow(
 }
 
 void LastCrashedWindow::saveReport() {
-	QString to = QFileDialog::getSaveFileName(0, u"Telegram Crash Report"_q, QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u"/report.telegramcrash"_q, u"Telegram crash report (*.telegramcrash)"_q);
+	QString to = QFileDialog::getSaveFileName(0, u"tele crash report"_q, QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u"/report.telegramcrash"_q, u"tele crash report (*.telegramcrash)"_q);
 	if (!to.isEmpty()) {
 		QFile file(to);
 		if (file.open(QIODevice::WriteOnly)) {
@@ -579,11 +592,18 @@ void LastCrashedWindow::sendReport() {
 	}
 
 	QString apiid = getReportField(qstr("apiid"), qstr("ApiId:")), version = getReportField(qstr("version"), qstr("Version:"));
-	_checkReply = _sendManager.get(QNetworkRequest(u"https://tdesktop.com/crash.php?act=query_report&apiid=%1&version=%2&dmp=%3&platform=%4"_q.arg(
+	const auto checkUrl = Tele::CrashReportUrl(u"act=query_report&apiid=%1&version=%2&dmp=%3&platform=%4"_q.arg(
 		apiid,
 		version,
 		QString::number(minidumpFileName().isEmpty() ? 0 : 1),
-		CrashReports::PlatformString())));
+		CrashReports::PlatformString()));
+	if (checkUrl.isEmpty()) {
+		_pleaseSendReport.setText(u"Crash reports go to the tele server, which is turned off."_q);
+		_sendingState = SendingUnofficial;
+		updateControls();
+		return;
+	}
+	_checkReply = _sendManager.get(QNetworkRequest(checkUrl));
 
 	connect(
 		_checkReply,
@@ -602,7 +622,7 @@ void LastCrashedWindow::sendReport() {
 
 QString LastCrashedWindow::minidumpFileName() {
 	QFileInfo dmpFile(_minidumpFull);
-	if (dmpFile.exists() && dmpFile.size() > 0 && dmpFile.size() < 20 * 1024 * 1024 &&
+	if (dmpFile.exists() && dmpFile.size() > 0 && dmpFile.size() <= Tele::MaxRawDumpSize() &&
 		QRegularExpression(u"^[a-zA-Z0-9\\-]{1,64}\\.dmp$"_q).match(dmpFile.fileName()).hasMatch()) {
 		return dmpFile.fileName();
 	}
@@ -619,12 +639,12 @@ void LastCrashedWindow::checkingFinished() {
 	LOG(("Crash report check for sending done, result: %1").arg(QString::fromUtf8(result)));
 
 	if (result == "Old") {
-		_pleaseSendReport.setText(u"This report is about some old version of Telegram Desktop."_q);
+		_pleaseSendReport.setText(Tele::Lower(u"This report is about some old version of tele."_q));
 		_sendingState = SendingTooOld;
 		updateControls();
 		return;
 	} else if (result == "Unofficial") {
-		_pleaseSendReport.setText(u"You use some custom version of Telegram Desktop."_q);
+		_pleaseSendReport.setText(Tele::Lower(u"You use some custom version of tele."_q));
 		_sendingState = SendingUnofficial;
 		updateControls();
 		return;
@@ -645,40 +665,25 @@ void LastCrashedWindow::checkingFinished() {
 	QHttpPart reportPart;
 	reportPart.setHeader(QNetworkRequest::ContentTypeHeader, QVariant("application/octet-stream"));
 	reportPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"report\"; filename=\"report.telegramcrash\""));
-	reportPart.setBody(getCrashReportRaw());
+	const auto dump = Tele::ZipCrashDump(_minidumpFull, minidumpFileName());
+	reportPart.setBody(Tele::WithDumpNote(
+		Tele::WithReportNotes(getCrashReportRaw(), _teleNotes),
+		dump.note));
 	multipart->append(reportPart);
 
-	QString dmpName = minidumpFileName();
-	if (!dmpName.isEmpty()) {
-		QFile file(_minidumpFull);
-		if (file.open(QIODevice::ReadOnly)) {
-			QByteArray minidump = file.readAll();
-			file.close();
+	if (dump.note.isEmpty()) {
+		QHttpPart dumpPart;
+		dumpPart.setHeader(QNetworkRequest::ContentTypeHeader, QVariant("application/octet-stream"));
+		dumpPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant(u"form-data; name=\"dump\"; filename=\"%1\""_q.arg(dump.name)));
+		dumpPart.setBody(dump.zip);
+		multipart->append(dumpPart);
 
-			QString zipName = QString(dmpName).replace(qstr(".dmp"), qstr(".zip"));
-
-			zlib::FileToWrite minidumpZip;
-
-			zip_fileinfo zfi = { { 0, 0, 0, 0, 0, 0 }, 0, 0, 0 };
-			QByteArray dmpNameUtf = dmpName.toUtf8();
-			minidumpZip.openNewFile(dmpNameUtf.constData(), &zfi, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
-			minidumpZip.writeInFile(minidump.constData(), minidump.size());
-			minidumpZip.closeFile();
-			minidumpZip.close();
-
-			if (minidumpZip.error() == ZIP_OK) {
-				QHttpPart dumpPart;
-				dumpPart.setHeader(QNetworkRequest::ContentTypeHeader, QVariant("application/octet-stream"));
-				dumpPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant(u"form-data; name=\"dump\"; filename=\"%1\""_q.arg(zipName)));
-				dumpPart.setBody(minidumpZip.result());
-				multipart->append(dumpPart);
-
-				_minidump.setText(u"+ %1 (%2 KB)"_q.arg(zipName).arg(minidumpZip.result().size() / 1024));
-			}
-		}
+		_minidump.setText(u"+ %1 (%2 KB)"_q.arg(dump.name).arg(dump.zip.size() / 1024));
+	} else {
+		_minidump.setText(dump.note);
 	}
 
-	_sendReply = _sendManager.post(QNetworkRequest(u"https://tdesktop.com/crash.php?act=report"_q), multipart);
+	_sendReply = _sendManager.post(QNetworkRequest(Tele::CrashReportUrl(u"act=report"_q)), multipart);
 	multipart->setParent(_sendReply);
 
 	connect(
@@ -1056,6 +1061,7 @@ void LastCrashedWindow::sendingFinished() {
 	if (_sendReply) {
 		QByteArray result = _sendReply->readAll();
 		LOG(("Crash report sending done, result: %1").arg(QString::fromUtf8(result)));
+		Tele::NoteCrashReportSent(result, Tele::FreezeReportSeconds(_dumpraw) >= 0);
 
 		_sendReply->deleteLater();
 		_sendReply = nullptr;
@@ -1081,6 +1087,7 @@ void LastCrashedWindow::sendingProgress(qint64 uploaded, qint64 total) {
 
 void LastCrashedWindow::closeEvent(QCloseEvent *e) {
 	deleteLater();
+	Tele::ForgetFreezeReport();
 
 	if (CrashReports::Restart() == CrashReports::CantOpen) {
 		new NotStartedWindow();

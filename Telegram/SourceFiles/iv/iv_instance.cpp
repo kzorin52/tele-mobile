@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
 #include "core/file_utilities.h"
+#include "tele/tele_ton_links.h"
 #include "core/shortcuts.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -1196,7 +1197,11 @@ void Instance::openWithIvPreferred(
 void Instance::showTonSite(
 		const QString &uri,
 		QVariant context) {
-	if (!Controller::IsGoodTonSiteUrl(uri)) {
+	if (const auto gateway = Tele::TonSiteGatewayUrl(uri)
+		; !gateway.isEmpty()) {
+		File::OpenUrl(gateway);
+		return;
+	} else if (!Controller::IsGoodTonSiteUrl(uri)) {
 		Ui::Toast::Show(tr::lng_iv_not_supported(tr::now));
 		return;
 	} else if (Platform::IsMac()) {

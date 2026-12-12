@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_intro.h"
 #include "test/test_agent.h"
 #include "ui/layers/box_content.h"
+#include "tele/tele_update_buttons.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -2368,6 +2369,9 @@ ReadyUpdateInstall prepareReadyUpdate() {
 #endif // Q_OS_MACOS || Q_OS_WIN
 
 void UpdateApplication() {
+	if (Tele::OpenTeleUpdates()) {
+		return;
+	}
 	if (UpdaterDisabled()) {
 		const auto url = [&] {
 #ifdef OS_WIN_STORE

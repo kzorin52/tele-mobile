@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/stories/media_stories_controller.h"
+#include "tele/tele_volumes.h"
 
 #include "base/power_save_blocker.h"
 #include "base/unixtime.h"
@@ -49,6 +50,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/stories/media_stories_view.h"
 #include "payments/payments_reaction_process.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_invisible_stories.h"
+#include "tele/scripting/tele_script_stories.h"
+#include "tele/tele_peer_id.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/controls/send_button.h"
@@ -665,6 +669,14 @@ void Controller::toggleLiked() {
 }
 
 bool Controller::reactionChosen(ReactionsMode mode, ChosenReaction chosen) {
+	if (mode == ReactionsMode::Reaction
+		&& !Tele::StoryRevealAllowed(
+			uiShow(),
+			shownPeer(),
+			crl::guard(this, [=] { reactionChosen(mode, chosen); }))) {
+		unfocusReply();
+		return false;
+	}
 	auto result = true;
 	if (mode == ReactionsMode::Message) {
 		result = _replyArea->sendReaction(chosen.id);
@@ -931,6 +943,7 @@ void Controller::show(
 		.video = (document != nullptr),
 		.videoStream = videoStream(),
 		.silent = (document && document->isSilentVideo()),
+		.dc = Tele::MediaDc(story->photo(), document),
 	}, _videoStream ? _videoStream->fullCountValue() : nullptr);
 	uiShow()->hideLayer(anim::type::instant);
 	if (!changeShown(story)) {
@@ -1168,7 +1181,7 @@ PauseState Controller::pauseState() const {
 }
 
 float64 Controller::currentVolume() const {
-	return Core::App().settings().videoVolume();
+	return Tele::PlaybackVolume(Tele::PlaybackCategory::Video);
 }
 
 rpl::producer<float64> Controller::volumeChanges() const {
@@ -1314,9 +1327,7 @@ ClickHandlerPtr Controller::lookupAreaHandler(QPoint point) const {
 					raw->playEffect();
 					if (const auto now = story()) {
 						if (now->sentReactionId() != id) {
-							now->owner().stories().sendReaction(
-								now->fullId(),
-								id);
+							Tele::SendStoryReaction(uiShow(), now, id);
 						}
 					}
 				}),
@@ -1399,7 +1410,12 @@ void Controller::markAsRead() {
 		return;
 	}
 	_viewed = true;
-	shownPeer()->owner().stories().markAsRead(_shown, _started);
+	if (!Tele::Scripting::InterceptStoryView(
+			&shownPeer()->session(),
+			_shown,
+			_started)) {
+		shownPeer()->owner().stories().markAsRead(_shown, _started);
+	}
 }
 
 bool Controller::subjumpAvailable(int delta) const {

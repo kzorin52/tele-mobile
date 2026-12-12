@@ -122,7 +122,8 @@ void UpdateGiftSellPrice(
 	std::shared_ptr<ChatHelpers::Show> show,
 	std::shared_ptr<Data::UniqueGift> unique,
 	Data::SavedStarGiftId savedId,
-	CreditsAmount price);
+	CreditsAmount price,
+	Fn<void(bool)> done = nullptr);
 void UniqueGiftSellBox(
 	not_null<GenericBox*> box,
 	std::shared_ptr<ChatHelpers::Show> show,

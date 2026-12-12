@@ -23,6 +23,10 @@ class LocationPoint;
 struct SendError;
 } // namespace Data
 
+namespace Tele {
+struct InlineResultAccess;
+} // namespace Tele
+
 namespace InlineBots {
 
 namespace Layout {
@@ -111,6 +115,7 @@ private:
 
 	friend class internal::SendData;
 	friend class Layout::ItemBase;
+	friend struct Tele::InlineResultAccess;
 	struct Creator {
 		uint64 queryId = 0;
 		Type type = Type::Unknown;

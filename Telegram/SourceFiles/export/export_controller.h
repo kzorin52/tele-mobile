@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/variant.h"
 #include "mtproto/mtproto_response.h"
+#include "tele/tele_export_forum.h"
 
 #include <QtCore/QPointer>
 #include <crl/crl_object_on_queue.h>
@@ -123,6 +124,11 @@ public:
 		int32 topicRootId,
 		uint64 peerId,
 		const QString &topicTitle);
+	Controller(
+		QPointer<MTP::Instance> mtproto,
+		const MTPInputPeer &peer,
+		uint64 peerId,
+		std::vector<Tele::ExportForumTopic> topics);
 
 	rpl::producer<State> state() const;
 

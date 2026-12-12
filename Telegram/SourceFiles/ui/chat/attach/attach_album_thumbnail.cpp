@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/mime_type.h" // Core::IsMimeSticker.
 #include "lang/lang_keys.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_photo_padding.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/effects/spoiler_mess.h"
 #include "ui/image/image_prepare.h"
@@ -49,6 +51,8 @@ AlbumThumbnail::AlbumThumbnail(
 , _canShowHighQualityBadge(file.canUseHighQualityPhoto())
 , _canShowAnimatedBadge(file.hasAnimatedEditScene()
 	&& !file.hasAudioEditScene())
+, _sendsAsGif(Tele::SendsAsGif(file, false))
+, _sendsAsGifInAlbum(Tele::SendsAsGif(file, true))
 , _videoQuality(file.videoQuality())
 , _ttlSeconds(file.ttlSeconds)
 , _isCompressedSticker(Core::IsMimeSticker(file.information->filemime))
@@ -80,12 +84,15 @@ AlbumThumbnail::AlbumThumbnail(
 		}));
 
 	const auto &layoutSt = st::attachPreviewThumbLayout;
+	const auto filePreview = Tele::PhotoFilePreview(file);
+	const auto fileWidth = filePreview.width();
+	const auto fileHeight = filePreview.height();
 	const auto idealSize = layoutSt.thumbSize * style::DevicePixelRatio();
-	const auto fileThumbSize = (previewWidth > previewHeight)
-		? QSize(previewWidth * idealSize / previewHeight, idealSize)
-		: QSize(idealSize, previewHeight * idealSize / previewWidth);
+	const auto fileThumbSize = (fileWidth > fileHeight)
+		? QSize(fileWidth * idealSize / fileHeight, idealSize)
+		: QSize(idealSize, fileHeight * idealSize / fileWidth);
 	_fileThumb = PixmapFromImage(Images::Prepare(
-		_fullPreview,
+		filePreview,
 		fileThumbSize,
 		{
 			.options = Option::RoundSmall,
@@ -371,7 +378,7 @@ void AlbumThumbnail::paintInAlbum(
 	if (showHighQualityBadge && _canShowHighQualityBadge) {
 		PaintHighQualityBadge(p, _st, paintedTo);
 	}
-	if (_canShowAnimatedBadge) {
+	if (_canShowAnimatedBadge || _sendsAsGifInAlbum) {
 		PaintAnimatedBadge(p, _st, paintedTo);
 	}
 	if (_videoQuality && !shrinkProgress) {
@@ -590,7 +597,7 @@ void AlbumThumbnail::paintPhoto(
 	if (showHighQualityBadge && _canShowHighQualityBadge) {
 		PaintHighQualityBadge(p, _st, rect);
 	}
-	if (_canShowAnimatedBadge) {
+	if (_canShowAnimatedBadge || _sendsAsGif) {
 		PaintAnimatedBadge(p, _st, rect);
 	}
 	if (_videoQuality) {

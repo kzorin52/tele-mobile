@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_isolated_emoji.h"
 #include "ui/emoji_config.h"
 #include "ui/rect.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat.h"
 
@@ -113,7 +114,9 @@ EmojiPack::EmojiPack(not_null<Main::Session*> session)
 		refreshAll();
 	}, _lifetime);
 
-	Ui::Emoji::Updated(
+	rpl::merge(
+		Ui::Emoji::Updated(),
+		Tele::NoEmojiOutlineChanges()
 	) | rpl::on_next([=] {
 		_images.clear();
 		refreshAll();

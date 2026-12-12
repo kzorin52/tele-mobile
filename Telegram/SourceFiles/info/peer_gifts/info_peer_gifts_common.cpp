@@ -27,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "overview/overview_checkbox.h"
+#include "tele/tele_gift_list.h"
+#include "tele/tele_options.h"
 #include "settings/settings_credits_graphics.h"
 #include "ui/effects/premium_graphics.h"
 #include "ui/layers/generic_box.h"
@@ -996,7 +998,14 @@ void GiftButton::paintEvent(QPaintEvent *e) {
 
 	auto p = QPainter(this);
 	if (!canCraftAt || base::unixtime::now() >= canCraftAt) {
-		paint(p);
+		if (!Tele::PaintGiftButton(
+				p,
+				this,
+				rect().marginsRemoved(currentExtend()),
+				_descriptor,
+				[&](QPainter &q) { paint(q); })) {
+			paint(p);
+		}
 		return;
 	}
 	const auto ratio = style::DevicePixelRatio();
@@ -1199,7 +1208,7 @@ void GiftButton::paint(QPainter &p, float64 craftProgress) {
 			: frame;
 		p.drawImage(target, image);
 	}
-	if (hidden) {
+	if (hidden && !Tele::GiftHiddenDim()) {
 		const auto topleft = QPoint(
 			(width - stickerSize().width()) / 2,
 			(small()

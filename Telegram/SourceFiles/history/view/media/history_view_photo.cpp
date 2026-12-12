@@ -41,6 +41,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_shot_sharp.h"
+#include "tele/tele_spoilers.h"
 
 #include "styles/style_chat.h"
 
@@ -264,6 +267,7 @@ void Photo::create(FullMsgId contextId, PeerData *chat) {
 	}
 	if (_spoiler) {
 		createSpoilerLink(_spoiler.get());
+		::Tele::RevealMediaSpoiler(this, _realParent, _spoiler.get());
 	}
 	_purchasedPriceTag = hasPurchasedTag() ? 1 : 0;
 }
@@ -480,10 +484,11 @@ void Photo::draw(QPainter &p, const PaintContext &context) const {
 			p.drawImage(rthumb, _imageCache);
 		}
 		if (revealed < 1.) {
-			p.setOpacity(1. - revealed);
+			const auto o = p.opacity();
+			p.setOpacity(o * (1. - revealed));
 			p.drawImage(rthumb, _spoiler->background);
 			fillImageSpoiler(p, _spoiler.get(), rthumb, context);
-			p.setOpacity(1.);
+			p.setOpacity(o);
 		}
 		if (context.selected()) {
 			fillImageOverlay(p, rthumb, rounding, context);
@@ -519,14 +524,15 @@ void Photo::draw(QPainter &p, const PaintContext &context) const {
 		const auto innerSize = st::msgFileLayout.thumbSize;
 		QRect inner(rthumb.x() + (rthumb.width() - innerSize) / 2, rthumb.y() + (rthumb.height() - innerSize) / 2, innerSize, innerSize);
 
-		p.setOpacity(radialOpacity * p.opacity());
+		const auto o = p.opacity();
+		p.setOpacity(o * radialOpacity);
 
 		{
 			auto hq = PainterHighQualityEnabler(p);
 			p.drawEllipse(inner);
 		}
 
-		p.setOpacity(radialOpacity);
+		p.setOpacity(o * radialOpacity);
 		if (radial || _data->loading()) {
 			sti->historyFileThumbCancel.paintInCenter(p, inner);
 		} else if (ttlCovered) {
@@ -535,7 +541,7 @@ void Photo::draw(QPainter &p, const PaintContext &context) const {
 		} else {
 			sti->historyFileThumbDownload.paintInCenter(p, inner);
 		}
-		p.setOpacity(1);
+		p.setOpacity(o);
 		if (radial) {
 			QRect rinner(inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine)));
 			_animation->radial.draw(p, rinner, st::msgFileRadialLine, sti->historyFileThumbRadialFg);
@@ -616,7 +622,7 @@ void Photo::drawSpoilerTag(
 void Photo::validateUserpicImageCache(QSize size, bool forum) const {
 	const auto forumValue = forum ? 1 : 0;
 	const auto large = _dataMedia->image(PhotoSize::Large);
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto blurredValue = large ? 0 : 1;
 	if (_imageCache.size() == (size * ratio)
 		&& _imageCacheForum == forumValue
@@ -645,14 +651,14 @@ void Photo::validateUserpicImageCache(QSize size, bool forum) const {
 	if (blurredValue) {
 		args = args.blurred();
 	}
-	original = Images::Prepare(std::move(original), size * ratio, args);
-	if (forumValue) {
+	original = Tele::ShotPrepare(std::move(original), size * ratio, args);
+	if (forumValue && !Tele::SquareAvatars()) {
 		original = Images::Round(
 			std::move(original),
-			Images::CornersMask(std::min(size.width(), size.height())
-				* Ui::ForumUserpicRadiusMultiplier()));
+			Tele::ShotCornersMask(std::min(size.width(), size.height())
+				* Ui::ForumUserpicRadiusMultiplier(), ratio));
 	} else {
-		original = Images::Circle(std::move(original));
+		original = Tele::ShapeAvatar(std::move(original));
 	}
 	_imageCache = std::move(original);
 	_imageCacheForum = forumValue;
@@ -663,7 +669,7 @@ void Photo::validateImageCache(
 		QSize outer,
 		std::optional<Ui::BubbleRounding> rounding) const {
 	const auto large = _dataMedia->image(PhotoSize::Large);
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
 		HostedInstantViewMediaPixelScale(_parent));
@@ -685,7 +691,7 @@ void Photo::validateSpoilerImageCache(
 		std::optional<Ui::BubbleRounding> rounding) const {
 	Expects(_spoiler != nullptr);
 
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
 		HostedInstantViewMediaPixelScale(_parent));
@@ -738,7 +744,8 @@ bool Photo::paintUserpicFrame(
 
 	const auto size = QSize(width(), height());
 	const auto rect = QRect(photoPosition, size);
-	const auto forum = _parent->data()->history()->isForum();
+	const auto forum = _parent->data()->history()->isForum()
+		|| !Tele::CircleAvatars();
 
 	if (_streamed
 		&& _streamed->instance.player().ready()
@@ -967,22 +974,24 @@ void Photo::drawGrouped(
 		p.drawPixmap(geometry, *cache);
 	}
 	if (revealed < 1.) {
-		p.setOpacity(1. - revealed);
+		const auto o = p.opacity();
+		p.setOpacity(o * (1. - revealed));
 		p.drawImage(geometry, _spoiler->background);
 		fillImageSpoiler(p, _spoiler.get(), geometry, context);
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	const auto overlayOpacity = context.selected()
 		? (1. - highlightOpacity)
 		: highlightOpacity;
 	if (overlayOpacity > 0.) {
-		p.setOpacity(overlayOpacity);
+		const auto o = p.opacity();
+		p.setOpacity(o * overlayOpacity);
 		fillImageOverlay(p, geometry, rounding, context);
 		if (!context.selected()) {
 			fillImageOverlay(p, geometry, rounding, context);
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	const auto ttlCovered = _ttlCover
@@ -1018,7 +1027,8 @@ void Photo::drawGrouped(
 			p.setBrush(over ? st->msgDateImgBgOver() : st->msgDateImgBg());
 		}
 
-		p.setOpacity(backOpacity * p.opacity());
+		const auto o = p.opacity();
+		p.setOpacity(o * backOpacity);
 
 		{
 			auto hq = PainterHighQualityEnabler(p);
@@ -1033,7 +1043,7 @@ void Photo::drawGrouped(
 		const auto previous = _data->waitingForAlbum()
 			? &sti->historyFileThumbCancel
 			: nullptr;
-		p.setOpacity(backOpacity);
+		p.setOpacity(o * backOpacity);
 		const auto ttlIdle = ttlCovered
 			&& !radial
 			&& !_data->loading()
@@ -1046,7 +1056,7 @@ void Photo::drawGrouped(
 		} else {
 			icon.paintInCenter(p, inner);
 		}
-		p.setOpacity(1);
+		p.setOpacity(o);
 		if (radial) {
 			const auto line = st::historyGroupRadialLine;
 			const auto rinner = inner.marginsRemoved({ line, line, line, line });
@@ -1147,7 +1157,8 @@ void Photo::validateGroupedCache(
 		| (uint64(height) << 32)
 		| (uint64(options) << 16)
 		| (uint64(rounding.key()) << 8)
-		| (uint64(loadLevel));
+		| (uint64(loadLevel))
+		| (uint64(Tele::ShotSharpRatio()) << 4);
 	if (*cacheKey == key) {
 		return;
 	}
@@ -1158,7 +1169,7 @@ void Photo::validateGroupedCache(
 	const auto pixSize = Ui::GetImageScaleSizeForGeometry(
 		{ originalWidth, originalHeight },
 		{ width, height });
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto image = _dataMedia->image(PhotoSize::Large)
 		? _dataMedia->image(PhotoSize::Large)
 		: _dataMedia->image(PhotoSize::Thumbnail)
@@ -1170,7 +1181,7 @@ void Photo::validateGroupedCache(
 		: Image::BlankMedia().get();
 
 	*cacheKey = key;
-	auto prepared = Images::Prepare(
+	auto prepared = Tele::ShotPrepare(
 		image->original(),
 		pixSize * ratio,
 		{ .options = options, .outer = { width, height } });

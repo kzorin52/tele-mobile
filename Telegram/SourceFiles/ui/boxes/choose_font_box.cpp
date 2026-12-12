@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/event_filter.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_options.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/ripple_animation.h"
@@ -576,7 +577,9 @@ std::vector<Selector::Entry> Selector::FullList(const QString &now) {
 		.replyBar = st::msgInReplyBarColor->c,
 		.replyNameFg = st::msgInServiceFg->c,
 		.textFg = st::historyTextInFg->c,
-		.bubbleTail = st::historyBubbleTailInLeft.instance(st::msgInBg->c),
+		.bubbleTail = (Tele::HideBubbleTails()
+			? QImage()
+			: st::historyBubbleTailInLeft.instance(st::msgInBg->c)),
 	};
 }
 
@@ -639,7 +642,9 @@ void PreviewPainter::validateBubbleCache() {
 	}
 	const auto radius = st::bubbleRadiusLarge;
 	_bubbleCorners = Ui::PrepareCornerPixmaps(radius, _msgBg.color());
-	_bubbleCorners.p[2] = {};
+	if (!Tele::HideBubbleTails()) {
+		_bubbleCorners.p[2] = {};
+	}
 	_bubbleShadowBottomRight
 		= Ui::PrepareCornerPixmaps(radius, _msgShadow.color()).p[3];
 }

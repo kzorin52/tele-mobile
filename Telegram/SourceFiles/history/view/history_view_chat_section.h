@@ -583,6 +583,7 @@ private:
 	base::Timer _membersDropdownShowTimer;
 	std::unique_ptr<HistoryView::PaidReactionToast> _paidReactionToast;
 	std::unique_ptr<HistoryView::TopControls> _topControls;
+	std::unique_ptr<Ui::RpWidget> _scriptBanners;
 	rpl::variable<bool> _suggestPostToggleShown = false;
 	rpl::variable<bool> _suggestPostToggleActive = false;
 	rpl::variable<bool> _botKeyboardShownToggleShown = false;

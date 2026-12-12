@@ -13,6 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "lang/lang_file_parser.h"
 #include "lang/lang_tag.h" // kTextCommandLangTag.
+#include "tele/tele_app_name.h"
+#include "tele/tele_lowercase.h"
 #include "base/platform/base_platform_info.h"
 #include "base/qthelp_regex.h"
 #include "test/test_l10n_seams.h"
@@ -809,7 +811,7 @@ namespace details {
 
 QString Current(ushort key) {
 	Test::NoteLangRead(key);
-	return GetInstance().getValue(key);
+	return Tele::LowerOnly(Tele::AppName(key, GetInstance().getValue(key)));
 }
 
 rpl::producer<QString> Value(ushort key) {

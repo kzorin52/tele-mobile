@@ -20,6 +20,10 @@ namespace Iv {
 struct RichPage;
 } // namespace Iv
 
+namespace Iv::Markdown {
+struct RichBlockQuoteTarget;
+} // namespace Iv::Markdown
+
 namespace Ui {
 struct ChatPaintHighlight;
 } // namespace Ui
@@ -80,6 +84,7 @@ private:
 		std::shared_ptr<const Iv::RichPage> richPage;
 		int richFrom = 0;
 		int richTill = 0;
+		std::shared_ptr<const Iv::Markdown::RichBlockQuoteTarget> richBlocks;
 
 		explicit operator bool() const {
 			return itemId.operator bool();

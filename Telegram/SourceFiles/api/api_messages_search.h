@@ -18,17 +18,30 @@ namespace Data {
 struct ReactionId;
 } // namespace Data
 
+namespace Tele {
+class SearchTypeCombo;
+} // namespace Tele
+
 namespace Api {
 
 enum class SearchFilter {
 	NoFilter,
 	Pinned,
+	Photo,
+	Video,
+	File,
+	Music,
+	Voice,
+	RoundVideo,
+	Gif,
+	Url,
 };
 
 struct FoundMessages {
 	int total = -1;
 	MessageIdsList messages;
 	QString nextToken;
+	bool partial = false;
 };
 
 class MessagesSearch final {
@@ -53,6 +66,8 @@ public:
 
 	void searchMessages(Request request);
 	void searchMore();
+	void resume();
+	[[nodiscard]] bool filtersLocally() const;
 
 	[[nodiscard]] rpl::producer<FoundMessages> messagesFounds() const;
 
@@ -75,6 +90,10 @@ private:
 	mtpRequestId _requestId = 0;
 
 	rpl::event_stream<FoundMessages> _messagesFounds;
+
+	std::unique_ptr<Tele::SearchTypeCombo> _combo;
+	MessageIdsList _comboFound;
+	int _comboCount = 0;
 
 };
 

@@ -39,6 +39,8 @@ struct SendOptions {
 	bool mediaSpoiler = false;
 	bool welcomeTemplate = false;
 	bool fromStickerSet = false;
+	bool teleMerge = false;
+	bool teleNoMerge = false;
 	crl::time ttlSeconds = 0;
 	SuggestOptions suggest;
 

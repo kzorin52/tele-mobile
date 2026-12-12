@@ -261,7 +261,8 @@ void Paint(
 		auto hq = PainterHighQualityEnabler(p);
 		p.setPen(Qt::NoPen);
 		p.setBrush(Qt::white);
-		p.setOpacity(kFillOpacity);
+		const auto o = p.opacity();
+		p.setOpacity(o * kFillOpacity);
 		p.drawPath(path);
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(
@@ -270,7 +271,7 @@ void Paint(
 			Qt::SolidLine,
 			Qt::RoundCap,
 			Qt::RoundJoin));
-		p.setOpacity(kOutlineOpacity);
+		p.setOpacity(o * kOutlineOpacity);
 		p.drawPath(path);
 	}
 	p.restore();

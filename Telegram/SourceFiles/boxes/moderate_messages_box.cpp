@@ -64,6 +64,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_local_folders.h"
 #include "styles/style_chat.h"
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
@@ -441,6 +443,9 @@ void RemoveChatFromFilters(not_null<PeerData*> peer) {
 			MTP_flags(MTPDupdateDialogFilter::Flag::f_filter),
 			MTP_int(filter.id()),
 			tl));
+		if (Tele::IsLocalFolder(filter.id())) {
+			continue;
+		}
 		peer->session().api().request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 			MTP_int(filter.id()),
@@ -1442,7 +1447,7 @@ void CreateModerateMessagesBox(
 		const auto communityBan = [&]() -> Ui::Checkbox* {
 			const auto channel = isSingle ? peer->asChannel() : nullptr;
 			const auto communityId = channel
-				? channel->linkedCommunityId()
+				? Tele::LinkedCommunityId(channel)
 				: ChannelId();
 			const auto community = communityId
 				? channel->owner().channelLoaded(communityId)
@@ -1675,7 +1680,7 @@ void DeleteChatBox(
 					? tr::lng_delete_for_other_check(
 						tr::now,
 						lt_user,
-						TextWithEntities{ maybeUser->firstName },
+						TextWithEntities{ maybeUser->shortName() },
 						tr::rich)
 					: tr::lng_delete_for_everyone_check(
 						tr::now,

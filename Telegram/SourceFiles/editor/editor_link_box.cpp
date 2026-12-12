@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/skeleton_glare.h"
@@ -405,6 +406,9 @@ void PreviewWidget::clearLoading() {
 }
 
 void PreviewWidget::validateGlare() {
+	if (!Tele::LinkPreviewShine()) {
+		return;
+	}
 	_glare.validate(this, _size.width(), DefaultPalette(_dark).msgInBg()->c);
 }
 
@@ -619,7 +623,9 @@ void PreviewWidget::paintLoading(QPainter &p, QRectF plate) {
 	p.translate(plate.topLeft());
 	_loading->paint(p, _size.width());
 	p.restore();
-	_glare.paintRounded(p, plate, st::photoEditorLinkLoadingRadius);
+	if (Tele::LinkPreviewShine()) {
+		_glare.paintRounded(p, plate, st::photoEditorLinkLoadingRadius);
+	}
 }
 
 void PreviewWidget::paintFrame(QPainter &p) {

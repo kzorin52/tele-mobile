@@ -19,6 +19,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/labels.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_observed_activity.h"
+#include "tele/tele_onlines.h"
 
 #include "styles/style_info.h"
 
@@ -73,7 +76,7 @@ namespace {
 };
 
 [[nodiscard]] bool PeerHiddenInCommunity(not_null<PeerData*> peer) {
-	const auto communityId = Data::PeerLinkedCommunityId(peer);
+	const auto communityId = Tele::LinkedCommunityId(peer);
 	if (!communityId) {
 		return false;
 	}
@@ -136,7 +139,10 @@ void StatusLabel::refresh() {
 		using namespace Ui::Text;
 		auto currentTime = base::unixtime::now();
 		if (auto user = _peer->asUser()) {
-			const auto result = Data::OnlineTextFull(user, currentTime);
+			const auto result = Tele::WithObservedActivity(
+				user,
+				Data::OnlineTextFull(user, currentTime),
+				currentTime);
 			const auto showOnline = Data::OnlineTextActive(
 				user,
 				currentTime);
@@ -182,7 +188,9 @@ void StatusLabel::refresh() {
 						: TextWithEntities{ .text = result },
 					hidden);
 			}
-			const auto onlineCount = _onlineCount;
+			const auto onlineCount = std::max(
+				_onlineCount,
+				Tele::OnlinesCount(channel));
 			const auto fullCount = channel->membersCount();
 			auto result = ChatStatusText(
 				fullCount,

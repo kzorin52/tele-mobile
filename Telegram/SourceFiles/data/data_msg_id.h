@@ -22,6 +22,10 @@ namespace Iv {
 struct RichQuote;
 } // namespace Iv
 
+namespace Iv::Markdown {
+struct RichBlockQuoteTarget;
+} // namespace Iv::Markdown
+
 struct MsgId {
 	constexpr MsgId() noexcept = default;
 	constexpr MsgId(int64 value) noexcept : bare(value) {
@@ -190,12 +194,14 @@ struct MessageHighlightId {
 	int todoItemId = 0;
 	QByteArray pollOption;
 	std::shared_ptr<const Iv::RichQuote> richQuote;
+	std::shared_ptr<const Iv::Markdown::RichBlockQuoteTarget> richBlockQuote;
 
 	[[nodiscard]] bool empty() const {
 		return quote.empty()
 			&& !todoItemId
 			&& pollOption.isEmpty()
-			&& !richQuote;
+			&& !richQuote
+			&& !richBlockQuote;
 	}
 	[[nodiscard]] friend inline bool operator==(
 		const MessageHighlightId &a,

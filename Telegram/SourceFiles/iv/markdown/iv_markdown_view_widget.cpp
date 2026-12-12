@@ -1041,9 +1041,12 @@ void MarkdownDocumentWidget::copySelectedText() {
 	if (text.empty()) {
 		return;
 	}
+	const auto endpoints = selectionEndpointsForCopy();
 	SetRichBlocksClipboard(text, {
 		.blocks = (_article
-			? _article->richPageSliceForSelection(selectionForCopy())
+			? _article->richPageSliceForSelection(
+				selectionForCopy(),
+				&endpoints)
 			: std::vector<RichPage::Block>()),
 		.rtl = (_article && _article->richPageRtl()),
 	});

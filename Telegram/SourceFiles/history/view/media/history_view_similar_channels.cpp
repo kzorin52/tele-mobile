@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_thumbnails.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -212,7 +213,8 @@ void SimilarChannels::draw(QPainter &p, const PaintContext &context) const {
 		if (channel.more) {
 			channel.ripple.reset();
 		} else if (channel.ripple) {
-			q->setOpacity(st::historyPollRippleOpacity);
+			const auto o = q->opacity();
+			q->setOpacity(o * st::historyPollRippleOpacity);
 			channel.ripple->paint(
 				*q,
 				geometry.x(),
@@ -222,7 +224,7 @@ void SimilarChannels::draw(QPainter &p, const PaintContext &context) const {
 			if (channel.ripple->empty()) {
 				channel.ripple.reset();
 			}
-			q->setOpacity(1.);
+			q->setOpacity(o);
 		}
 
 		auto pen = stm->msgBg->p;
@@ -481,7 +483,7 @@ ClickHandlerPtr SimilarChannels::ensureToggleLink() const {
 }
 
 void SimilarChannels::ensureCacheReady(QSize size) const {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (_roundedCache.size() != size * ratio) {
 		_roundedCache = QImage(
 			size * ratio,
@@ -490,7 +492,7 @@ void SimilarChannels::ensureCacheReady(QSize size) const {
 	}
 	const auto radius = st::bubbleRadiusLarge;
 	if (_roundedCorners.front().size() != QSize(radius, radius) * ratio) {
-		_roundedCorners = Images::CornersMask(radius);
+		_roundedCorners = Tele::ShotCornersMask(radius, ratio);
 	}
 }
 

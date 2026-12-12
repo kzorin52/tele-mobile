@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "history/history.h"
 #include "main/main_session.h"
+#include "tele/tele_search_translit.h"
 
 namespace Dialogs {
 
@@ -242,20 +243,32 @@ const List *IndexedList::filtered(QChar ch) const {
 
 std::vector<not_null<Row*>> IndexedList::filtered(
 		const QStringList &words) const {
+	const auto query = Tele::PrepareSearchQuery(words);
+	auto several = false;
 	const auto minimal = [&]() -> const Dialogs::List* {
 		if (empty()) {
 			return nullptr;
 		}
 		auto result = (const Dialogs::List*)nullptr;
-		for (const auto &word : words) {
-			if (word.isEmpty()) {
-				continue;
+		auto smallest = 0;
+		for (const auto &forms : query) {
+			auto first = (const Dialogs::List*)nullptr;
+			auto lists = 0;
+			auto size = 0;
+			for (const auto letter : Tele::SearchFirstLetters(forms)) {
+				const auto found = filtered(letter);
+				if (found && !found->empty()) {
+					first = found;
+					++lists;
+					size += found->size();
+				}
 			}
-			const auto found = filtered(word[0]);
-			if (!found || found->empty()) {
+			if (!first) {
 				return nullptr;
-			} else if (!result || result->size() > found->size()) {
-				result = found;
+			} else if (!result || smallest > size) {
+				result = (lists > 1) ? &_list : first;
+				several = (lists > 1);
+				smallest = size;
 			}
 		}
 		return result;
@@ -264,26 +277,10 @@ std::vector<not_null<Row*>> IndexedList::filtered(
 	if (!minimal || minimal->empty()) {
 		return result;
 	}
-	result.reserve(minimal->size());
+	result.reserve(several ? 16 : minimal->size());
 	for (const auto &row : *minimal) {
 		const auto &nameWords = row->entry()->chatListNameWords();
-		const auto found = [&](const QString &word) {
-			for (const auto &name : nameWords) {
-				if (name.startsWith(word)) {
-					return true;
-				}
-			}
-			return false;
-		};
-		const auto allFound = [&] {
-			for (const auto &word : words) {
-				if (!found(word)) {
-					return false;
-				}
-			}
-			return true;
-		}();
-		if (allFound) {
+		if (Tele::MatchesSearchQuery(nameWords, query)) {
 			result.push_back(row);
 		}
 	}

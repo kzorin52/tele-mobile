@@ -176,6 +176,43 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "support/support_preload.h"
 #include "tgw/tgw_scroll.h"
 #include "ui/boxes/confirm_box.h"
+#include "tele/scripting/tele_script_buttons.h"
+#include "tele/scripting/tele_script_chatui.h"
+#include "tele/scripting/tele_script_compose.h"
+#include "tele/scripting/tele_script_inline.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_calcmula_preview.h"
+#include "tele/tele_calcmula_inline.h"
+#include "tele/tele_link_previews.h"
+#include "tele/tele_live_markdown.h"
+#include "tele/tele_translate_out.h"
+#include "tele/tele_merge_messages.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_calls.h"
+#include "tele/tele_start_param.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/tele_drafts_compose.h"
+#include "tele/tele_docked_media.h"
+#include "tele/tele_audio_voice.h"
+#include "tele/tele_birthdays.h"
+#include "tele/tele_field_resize.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_shortcuts.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_rich_quote.h"
+#include "tele/tele_emoji_panel.h"
+#include "tele/tele_inline_text.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_send_order.h"
+#include "tele/tele_silent.h"
+#include "tele/tele_sticker_captions.h"
+#include "tele/tele_username_aliases.h"
+#include "tele/tele_options.h"
+#include "tele/tele_save_selected.h"
+#include "tele/tele_recover_forwarded.h"
+#include "tele/tele_upload_edit.h"
+#include "tele/tele_snow.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/chat/attach/attach_send_files_way.h"
@@ -497,10 +534,18 @@ HistoryWidget::HistoryWidget(
 	});
 	setupGiftToChannelButton();
 	setupDirectMessageButton();
+	Tele::HideGiftButtonChanges() | rpl::on_next([=] {
+		refreshSendGiftToggle();
+		refreshGiftToChannelShown();
+		updateControlsVisibility();
+		updateControlsGeometry();
+	}, lifetime());
 	_reportMessages->addClickHandler([=] { reportSelectedMessages(); });
 	_field->submits(
 	) | rpl::on_next([=](Qt::KeyboardModifiers modifiers) {
-		sendWithModifiers(modifiers);
+		if (!Tele::SendHeldOnDoubleEnter(_history, _field->empty())) {
+			sendWithModifiers(modifiers);
+		}
 	}, _field->lifetime());
 	_field->cancelled(
 	) | rpl::on_next([=] {
@@ -542,6 +587,120 @@ HistoryWidget::HistoryWidget(
 	) | rpl::on_next([=] {
 		fieldChanged();
 	}, _field->lifetime());
+	Tele::SetupCalcmulaPreview({
+		.parent = this,
+		.field = _field.data(),
+		.session = &session(),
+		.bottomLeft = _scroll->geometryValue(
+		) | rpl::map([](QRect rect) {
+			return QPoint(rect.x(), rect.y() + rect.height());
+		}),
+		.blocked = [=] {
+			return !_history
+				|| _editMsgId
+				|| _inlineBot
+				|| _inlineLookingUpBot
+				|| _voiceRecordBar->isActive()
+				|| (_autocomplete && !_autocomplete->isHidden());
+		},
+		.replyTo = [=] { return replyTo(); },
+		.send = [=] { sendWithModifiers(Qt::KeyboardModifiers()); },
+	});
+	Tele::SetupCalcmulaInline(_field.data(), &session(), [=] {
+		return !_history
+			|| _inlineBot
+			|| _inlineLookingUpBot
+			|| (_autocomplete && !_autocomplete->isHidden());
+	});
+	Tele::SetupInlineAsText(
+		_field.data(),
+		[=] { return _isInlineBot; },
+		[=] { send({}); });
+	Tele::SetupAddLinkPreview({
+		.field = _field.data(),
+		.show = controller->uiShow(),
+		.processor = [=] { return _preview.get(); },
+		.editing = [=] {
+			return _editMsgId
+				? FullMsgId(_peer->id, _editMsgId)
+				: FullMsgId();
+		},
+	});
+	Tele::SetupTranslateOut(_field.data(), controller->uiShow());
+	_teleDrafts = std::make_unique<Tele::ComposeDrafts>(
+		Tele::ComposeDraftsDescriptor{
+			.parent = this,
+			.field = _field.data(),
+			.show = controller->uiShow(),
+			.st = &st::historyAttach,
+			.thread = [=]() -> Data::Thread* { return _history; },
+			.editing = [=] { return _editMsgId != 0; },
+			.reply = [=] { return replyTo(); },
+			.webpage = [=] {
+				return _preview ? _preview->draft() : Data::WebPageDraft();
+			},
+			.relayout = [=] { updateFieldSize(); },
+			.send = [=](Api::SendOptions options) { send(options); },
+			.sendDetails = [=] { return sendButtonDefaultDetails(); },
+			.barChanged = [=] {
+				updateSendButtonType();
+				updateControlsGeometry();
+				updateHistoryGeometry();
+				update();
+			},
+			.rich = [=] { return shownRichMessage(); },
+			.clearRich = [=] { clearRichDraft(); },
+		});
+	_teleDocked = std::make_unique<Tele::ComposeDocked>(
+		Tele::ComposeDockedDescriptor{
+			.parent = this,
+			.field = _field.data(),
+			.show = controller->uiShow(),
+			.thread = [=]() -> Data::Thread* { return _history; },
+			.editing = [=] { return _editMsgId != 0; },
+			.changed = [=] {
+				updateFieldPlaceholder();
+				updateControlsGeometry();
+				updateHistoryGeometry();
+				update();
+			},
+			.attach = [=] { chooseAttach(); },
+			.send = [=](
+					std::shared_ptr<Ui::PreparedBundle> bundle,
+					Api::SendOptions options) {
+				sendingFilesConfirmed(std::move(bundle), options);
+			},
+			.sendSticker = [=](
+					not_null<DocumentData*> document,
+					Api::SendOptions options,
+					TextWithTags caption) {
+				auto messageToSend = Api::MessageToSend(
+					prepareSendAction(options));
+				messageToSend.textWithTags = std::move(caption);
+				sendExistingDocument(document, std::move(messageToSend));
+			},
+			.sendMenuDetails = [=] { return sendMenuDetails(); },
+		});
+	_teleFieldResize = std::make_unique<Tele::FieldResize>(
+		Tele::FieldResizeDescriptor{
+			.parent = this,
+			.field = _field.data(),
+			.edge = _scroll->geometryValue() | rpl::map([](QRect r) {
+				return r.translated(0, r.height());
+			}),
+			.shown = _field->shownValue(),
+			.above = _scroll.data(),
+			.apply = [=] {
+				const auto max = computeMaxFieldHeight();
+				Tele::FieldResizeSetMax(
+					_teleFieldResize.get(),
+					_field.data(),
+					(_kbShown
+						? (max - std::min(_keyboard->height(), max - (max / 2)))
+						: max));
+				fieldResized();
+			},
+		});
 	Data::AmPremiumValue(&session()) | rpl::on_next([=] {
 		checkCharsLimitation();
 		updateAiButtonVisibility();
@@ -605,6 +764,52 @@ HistoryWidget::HistoryWidget(
 		updateControlsGeometry();
 	}, lifetime());
 
+	Tele::Scripting::TrackComposeField(_field.data(), [=] {
+		return _peer;
+	});
+	Tele::Scripting::AttachButtons(
+		this,
+		Tele::Scripting::ButtonPlace::Compose,
+		[=] { updateFieldSize(); });
+	Tele::Scripting::TrackComposeSurface(this, &session(), {
+		.peer = [=] { return _peer; },
+		.replyTo = [=] { return _replyTo.messageId; },
+		.editing = [=] { return _editMsgId; },
+		.attached = [=] { return int(_forwardPanel->items().size()); },
+		.setReply = [=](MsgId id) {
+			if (!_peer) {
+				return;
+			} else if (id) {
+				replyToMessage(FullReplyTo{ .messageId = { _peer->id, id } });
+			} else {
+				cancelReply();
+			}
+		},
+		.attach = [=](Ui::PreparedList &&list) {
+			return confirmSendingFiles(std::move(list));
+		},
+	});
+	Tele::Scripting::SetupInlineScripts({
+		.parent = this,
+		.field = _field.data(),
+		.controller = controller,
+		.peer = [=] { return _peer; },
+		.replyTo = [=] { return replyTo(); },
+		.sendMenuDetails = [=] { return sendMenuDetails(); },
+		.bottom = _field->geometryValue() | rpl::map([](QRect geometry) {
+			return geometry.y() - st::historySendPadding;
+		}),
+		.loading = [=](bool loading) {
+			_tabbedSelectorToggle->setLoading(loading);
+		},
+		.placeholder = [=] { updateFieldPlaceholder(); },
+		.sent = [=] {
+			clearFieldText();
+			saveDraftWithTextNow();
+			cancelReply();
+			setInnerFocus();
+		},
+	});
 	_fieldChatStyle = InitMessageField(controller, _field, [=](
 			not_null<DocumentData*> document) {
 		if (_peer && Data::AllowEmojiWithoutPremium(_peer, document)) {
@@ -612,6 +817,16 @@ HistoryWidget::HistoryWidget(
 		}
 		showPremiumToast(document);
 		return false;
+	});
+	Tele::SetupLiveQuotes(_field);
+	Tele::SetupSnow({
+		.widget = this,
+		.area = [=] {
+			return (_list && !_scroll->isHidden())
+				? _scroll->geometry()
+				: QRect();
+		},
+		.theme = [=] { return controller->currentChatTheme().get(); },
 	});
 	InitMessageFieldFade(_field, st::historyComposeField.textBg);
 
@@ -636,6 +851,7 @@ HistoryWidget::HistoryWidget(
 		if (_scheduled) {
 			_scheduled->setVisible(!hide);
 		}
+		Tele::ComposeDraftsAllow(_teleDrafts.get(), !hide && !_editMsgId);
 		updateFieldSize();
 		moveFieldControls();
 	}, lifetime());
@@ -654,7 +870,10 @@ HistoryWidget::HistoryWidget(
 		supportInitAutocomplete();
 	}
 	_field->rawTextEdit()->installEventFilter(this);
-	_field->setMimeDataHook(WrappedMessageFieldMimeHook([=](
+	_field->setMimeDataHook(Tele::Scripting::WithPasteInterceptor(
+		_field.data(),
+		[=] { return _peer; },
+		WrappedMessageFieldMimeHook([=](
 			not_null<const QMimeData*> data,
 			Ui::InputField::MimeAction action) {
 		const auto pasteResult = Ui::CheckLargeTextPaste(
@@ -687,7 +906,7 @@ HistoryWidget::HistoryWidget(
 			return false;
 		}
 		Unexpected("action in MimeData hook.");
-	}, _field));
+	}, _field)));
 
 	updateFieldSubmitSettings();
 
@@ -950,6 +1169,23 @@ HistoryWidget::HistoryWidget(
 		}
 	}, lifetime());
 
+	Tele::KeptDeletedAdded(
+	) | rpl::on_next([=](const Tele::KeptDeletedEvent &event) {
+		if (_editMsgId
+			&& _replyEditMsg
+			&& ranges::contains(event.items, not_null(_replyEditMsg))) {
+			cancelEdit();
+		}
+	}, lifetime());
+
+	Tele::LocalEditIdChanges(&session(), [=] {
+		return _history
+			? FullMsgId(_history->peer->id, _editMsgId)
+			: FullMsgId();
+	}) | rpl::on_next([=](FullMsgId id) {
+		setEditMsgId(id.msg);
+	}, lifetime());
+
 	session().changes().realtimeMessageUpdates(
 		MessageUpdateFlag::NewUnreadReaction
 	) | rpl::on_next([=](const Data::MessageUpdate &update) {
@@ -1196,6 +1432,14 @@ HistoryWidget::HistoryWidget(
 	) | rpl::on_next([=] {
 		confirmDeleteSelected();
 	}, _topBar->lifetime());
+	_topBar->teleSaveSelectionRequest(
+	) | rpl::on_next([=](not_null<QWidget*> button) {
+		Tele::ShowSaveSelectedMenu(
+			button,
+			controller,
+			getSelectedItems(),
+			crl::guard(this, [=] { clearSelected(); }));
+	}, _topBar->lifetime());
 	_topBar->clearSelectionRequest(
 	) | rpl::on_next([=] {
 		clearSelected();
@@ -1240,7 +1484,8 @@ HistoryWidget::HistoryWidget(
 		const auto lastKeyboardUsed = lastForceReplyReplied(
 			action.replyTo.messageId);
 		if (action.replaceMediaOf) {
-		} else if (action.options.scheduled) {
+		} else if (action.options.scheduled
+			&& !Tele::IsGhostScheduled(action)) {
 			cancelReplyOrSuggest(lastKeyboardUsed);
 			crl::on_main(this, [=, history = action.history] {
 				controller->showSection(
@@ -1343,6 +1588,7 @@ void HistoryWidget::refreshGiftToChannelShown() {
 	const auto channel = _peer->asChannel();
 	_giftToChannel->setVisible(channel
 		&& channel->isBroadcast()
+		&& !Tele::HideGiftButton()
 		&& channel->stargiftsAvailable());
 }
 
@@ -1421,7 +1667,9 @@ void HistoryWidget::initVoiceRecordBar() {
 			data.progress);
 	}, lifetime());
 
-	_voiceRecordBar->sendVoiceRequests(
+	rpl::merge(
+		_voiceRecordBar->sendVoiceRequests(),
+		Tele::DockedVoiceRequests(this)
 	) | rpl::on_next([=](const VoiceToSend &data) {
 		sendVoice(data);
 	}, lifetime());
@@ -1648,7 +1896,7 @@ void HistoryWidget::showRichEditor() {
 				window,
 				item,
 				prepareSendAction({}),
-				_field->getTextWithAppliedMarkdown(),
+				Tele::LiveMarkdownText(_field),
 				crl::guard(this, [=] {
 					cancelEdit();
 				}));
@@ -1670,7 +1918,7 @@ void HistoryWidget::showRichEditor() {
 		_history->peer,
 		prepareSendAction({}),
 		sendMenuDetails(),
-		_field->getTextWithAppliedMarkdown(),
+		Tele::LiveMarkdownText(_field),
 		crl::guard(this, [=] {
 			if (support) {
 				migrateSupportFieldToRichEditor();
@@ -1750,6 +1998,7 @@ void HistoryWidget::initTabbedSelector() {
 	});
 
 	const auto selector = controller()->tabbedSelector();
+	Tele::MarkConfirmSendPanel(selector);
 
 	base::install_event_filter(this, selector, [=](not_null<QEvent*> e) {
 		if (_tabbedPanel && e->type() == QEvent::ParentChange) {
@@ -2128,7 +2377,12 @@ void HistoryWidget::initFieldAutocomplete() {
 				controller(),
 				PremiumFeature::QuickReplies);
 		} else if (shortcutId) {
-			session().api().sendShortcutMessages(_peer, shortcutId);
+			if (Tele::SendShortcut(
+					controller()->uiShow(),
+					prepareSendAction({}),
+					shortcutId)) {
+				cancelReply();
+			}
 			session().api().finishForwarding(prepareSendAction({}));
 			setFieldText(_field->getTextWithTagsPart(
 				_field->textCursor().position()));
@@ -2166,6 +2420,12 @@ void HistoryWidget::initFieldAutocomplete() {
 			fileChosen(std::move(data));
 		},
 		.setText = [=](TextWithTags text) { if (_peer) setFieldText(text); },
+		.sendComposedCommand = [=](QString command) {
+			return _teleDocked && _teleDocked->sendCommand(
+				command,
+				_replyTo.replying(),
+				[=] { send({}); });
+		},
 		.sendBotCommand = [=](QString command) {
 			if (_peer) {
 				sendBotCommand({ _peer, command, FullMsgId(), replyTo() });
@@ -2202,7 +2462,9 @@ void HistoryWidget::updateInlineBotQuery() {
 	if (!_history) {
 		return;
 	}
-	const auto query = parseInlineBotQuery();
+	const auto query = Tele::Scripting::InlineScriptQuery(
+		_field.data(),
+		parseInlineBotQuery());
 	if (_inlineBotUsername != query.username) {
 		_inlineBotUsername = query.username;
 		if (_inlineBotResolveRequestId) {
@@ -2216,7 +2478,7 @@ void HistoryWidget::updateInlineBotQuery() {
 			_inlineBotResolveRequestId = _api.request(
 				MTPcontacts_ResolveUsername(
 					MTP_flags(0),
-					MTP_string(username),
+					MTP_string(Tele::InlineBotUsername(&session(), username)),
 					MTP_string())
 			).done([=](const MTPcontacts_ResolvedPeer &result) {
 				const auto &data = result.data();
@@ -2659,7 +2921,13 @@ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
 			ChatHelpers::InsertEmojiFromPicker(_field.data(), data);
 		}
 	} else if (_history) {
-		if (data.needsCaption) {
+		if (data.needsCaption
+			&& (data.document->sticker() || data.teleAttach)
+			&& Tele::ComposeDockedAddSticker(
+				_teleDocked.get(),
+				data.document)) {
+			return;
+		} else if (data.needsCaption) {
 			const auto document = data.document;
 			const auto from = data.messageSendingFrom;
 			Ui::SendGifWithCaption(
@@ -3589,6 +3857,7 @@ void HistoryWidget::showHistory(
 	_paysStatus = nullptr;
 	_contactStatus = nullptr;
 	_businessBotStatus = nullptr;
+	_scriptBanners = nullptr;
 
 	Core::App().mediaDevices().refreshRecordAvailability();
 
@@ -3608,6 +3877,10 @@ void HistoryWidget::showHistory(
 		if (!settingsPeer->barSettings()) {
 			session().api().requestPeerSettings(settingsPeer);
 		}
+		_scriptBanners = Tele::Scripting::MakeChatBanners(
+			_topBars.get(),
+			_peer,
+			[=] { updateControlsGeometry(); });
 
 		refreshGiftToChannelShown();
 		refreshDirectMessageShown();
@@ -3781,7 +4054,7 @@ void HistoryWidget::showHistory(
 				Info::Profile::BirthdayValue(
 					user
 				) | rpl::map(
-					Data::IsBirthdayTodayValue
+					Tele::BirthdayTodayValue
 				) | rpl::flatten_latest(
 				) | rpl::distinct_until_changed(
 				) | rpl::on_next([=] {
@@ -3869,7 +4142,7 @@ void HistoryWidget::setHistory(History *history) {
 	if (was && !now) {
 		_attachToggle->removeEventFilter(_attachBotsMenu.get());
 		_attachBotsMenu->hideFast();
-	} else if (now && !was && !ChatHelpers::ShowPanelOnClick()) {
+	} else if (now && !was && Tele::AttachMenuOnHover()) {
 		_attachToggle->installEventFilter(_attachBotsMenu.get());
 	}
 
@@ -3964,7 +4237,7 @@ void HistoryWidget::refreshAttachBotsMenu() {
 		[=] { return sendMenuDetails(); },
 		[=](bool compress) { chooseAttach(compress); },
 		crl::guard(this, [=] {
-			return _field->getTextWithAppliedMarkdown();
+			return Tele::LiveMarkdownText(_field);
 		}),
 		crl::guard(this, [=] {
 			migrateFieldToRichEditor();
@@ -3974,7 +4247,7 @@ void HistoryWidget::refreshAttachBotsMenu() {
 	}
 	_attachBotsMenu->setOrigin(
 		Ui::PanelAnimation::Origin::BottomLeft);
-	if (!ChatHelpers::ShowPanelOnClick()) {
+	if (Tele::AttachMenuOnHover()) {
 		_attachToggle->installEventFilter(_attachBotsMenu.get());
 	}
 	_attachBotsMenu->heightValue(
@@ -4277,12 +4550,13 @@ void HistoryWidget::refreshSendGiftToggle() {
 		| Type::Unique;
 	const auto has = user
 		&& _canSendMessages
+		&& !Tele::HideGiftButton()
 		&& !user->isServiceUser()
 		&& !user->isSelf()
 		&& !user->isBot()
 		&& ((disallowed & Type::SendHide)
 			|| (session().user()->disallowedGiftTypes() & Type::SendHide)
-			|| Data::IsBirthdayToday(user->birthday()))
+			|| Tele::BirthdayToday(user->birthday()))
 		&& ((disallowed & all) != all);
 	if (!_giftToUser && has) {
 		_giftToUser.create(this, st::historyGiftToUser);
@@ -4500,12 +4774,14 @@ void HistoryWidget::updateControlsVisibility() {
 		} else if (isReportMessages()) {
 			toggle(_reportMessages);
 		} else if (isBlocked()) {
+			Tele::RefreshBotRestartParam(_unblock.data(), _peer);
 			toggle(_unblock);
 		} else if (isJoinChannel()) {
 			toggle(_joinChannel);
 		} else if (isMuteUnmute()) {
 			toggle(_muteUnmute);
 		} else if (isBotStart()) {
+			Tele::RefreshBotStartParam(_botStart.data(), _peer);
 			toggle(_botStart);
 		}
 		_kbShown = false;
@@ -4649,6 +4925,11 @@ void HistoryWidget::updateControlsVisibility() {
 					_scheduled->setVisible(now);
 					rightButtonsChanged = true;
 				}
+			}
+			if (Tele::ComposeDraftsAllow(
+					_teleDrafts.get(),
+					(!_editMsgId) && (!hideExtra))) {
+				rightButtonsChanged = true;
 			}
 			if (_toggleSuggestPost) {
 				const auto was = _toggleSuggestPost->isVisible();
@@ -4962,6 +5243,15 @@ void HistoryWidget::closeCurrent() {
 }
 
 void HistoryWidget::messagesFailed(const MTP::Error &error, int requestId) {
+	if (Tele::IsKeptChat(_peer)) {
+		messagesReceived(_peer, MTP_messages_messages(
+			MTP_vector<MTPMessage>(),
+			MTP_vector<MTPForumTopic>(),
+			MTP_vector<MTPChat>(),
+			MTP_vector<MTPUser>()
+		), requestId);
+		return;
+	}
 	if (error.type() == u"CHANNEL_PRIVATE"_q
 		&& _peer->isChannel()
 		&& _peer->asChannel()->invitePeekExpires()) {
@@ -5698,7 +5988,7 @@ void HistoryWidget::windowIsVisibleChanged() {
 }
 
 TextWithEntities HistoryWidget::prepareTextForEditMsg() const {
-	const auto textWithTags = _field->getTextWithAppliedMarkdown();
+	const auto textWithTags = Tele::LiveMarkdownText(_field);
 	const auto prepareFlags = Ui::ItemTextOptions(
 		_history,
 		session().user()).flags;
@@ -5725,7 +6015,9 @@ void HistoryWidget::setupSendMenu(
 			return result;
 		},
 		[=](Action value, Details details) {
-			if (value.type == ActionType::CaptionUp
+			if (Tele::ComposeDockedMenuAction(_teleDocked.get(), value)) {
+				return;
+			} else if (value.type == ActionType::CaptionUp
 				|| value.type == ActionType::CaptionDown
 				|| value.type == ActionType::SpoilerOn
 				|| value.type == ActionType::SpoilerOff
@@ -6073,18 +6365,28 @@ void HistoryWidget::sendVoice(const VoiceToSend &data) {
 void HistoryWidget::send(Api::SendOptions options, bool withAiStyle) {
 	if (!_history || (withAiStyle && _aiRewrite->cancelActive())) {
 		return;
+	} else if (!options.starsApproved
+		&& Tele::ComposeDraftsIntercept(_teleDrafts.get())) {
+		return;
+	} else if (Tele::ComposeDockedSend(_teleDocked.get(), options)) {
+		return;
+	} else if (!_editMsgId
+		&& Tele::Scripting::RunTypedCommand(_peer, _field)) {
+		return;
 	} else if (_editMsgId) {
 		saveEditMessage({});
 		return;
 	} else if (const auto page = shownRichMessage()) {
 		sendRichDraft(page, options);
 		return;
+	} else if (Tele::SendShortcutByName(_field, _peer, options)) {
+		return;
 	}
 	if (!options.scheduled) {
 		auto action = Api::SendAction(_history, options);
 		action.replyTo = replyTo();
 		auto message = Api::MessageToSend(std::move(action));
-		message.textWithTags = _field->getTextWithAppliedMarkdown();
+		message.textWithTags = Tele::LiveMarkdownText(_field);
 		if (!session().ephemeralMessages().wouldSend(message)
 			&& showSlowmodeError()) {
 			return;
@@ -6100,7 +6402,7 @@ void HistoryWidget::send(Api::SendOptions options, bool withAiStyle) {
 		return;
 	}
 	sendTextWithTags(
-		_field->getTextWithAppliedMarkdown(),
+		Tele::LiveMarkdownText(_field),
 		true,
 		options,
 		nullptr,
@@ -6236,6 +6538,7 @@ void HistoryWidget::sendTextWithTags(
 	}
 
 	auto message = Api::MessageToSend(prepareSendAction(options));
+	message.action.options.teleMerge = true;
 	message.textWithTags = textWithTags;
 	if (useWebPageDraft && _preview) {
 		message.webPage = _preview->draft();
@@ -6265,7 +6568,9 @@ void HistoryWidget::sendTextWithTags(
 	const auto hasText = !message.textWithTags.text.trimmed().isEmpty();
 
 	auto wasScrollBottom = std::optional<int>();
-	if (hasText && message.webPage.url.isEmpty()) {
+	if (hasText
+		&& message.webPage.url.isEmpty()
+		&& !Tele::WouldMerge(message)) {
 		auto from = Ui::PrepareTextSending(
 			_field,
 			textWithTags,
@@ -6351,7 +6656,7 @@ void HistoryWidget::sendScheduled(Api::SendOptions initialOptions) {
 	if (shownRichMessage()
 		? showSendRichDraftError(ignoreSlowmodeCountdown)
 		: showSendMessageError(
-			_field->getTextWithAppliedMarkdown(),
+			Tele::LiveMarkdownText(_field),
 			ignoreSlowmodeCountdown)) {
 		return;
 	}
@@ -6381,6 +6686,9 @@ SendMenu::Details HistoryWidget::sendMenuDetails() const {
 		.type = type,
 		.barePeerId = _peer ? _peer->id.value : 0,
 		.effectAllowed = effectAllowed,
+		.silentByDefault = (_peer
+			? Tele::SilentChatChoice(_peer)
+			: std::nullopt),
 	};
 }
 
@@ -6393,7 +6701,7 @@ SendMenu::Details HistoryWidget::saveMenuDetails() const {
 auto HistoryWidget::computeSendButtonType() const {
 	using Type = Ui::SendButton::Type;
 
-	if (_editMsgId) {
+	if (_editMsgId || Tele::ComposeDraftsSaves(_teleDrafts.get())) {
 		return Type::Save;
 	} else if (_isInlineBot) {
 		return Type::Cancel;
@@ -6426,11 +6734,24 @@ SendMenu::Details HistoryWidget::sendButtonMenuDetails() const {
 	}
 	const auto type = computeSendButtonType();
 	if (type == Type::Save) {
-		return saveMenuDetails();
+		auto result = saveMenuDetails();
+		Tele::ComposeDraftsMenu(_teleDrafts.get(), result);
+		Tele::ComposeDockedMenu(_teleDocked.get(), result);
+		return result;
+	} else if (type == Type::Cancel) {
+		return Tele::InlineAsTextMenu(
+			_field.data(),
+			sendButtonDefaultDetails());
 	} else if (type != Type::Send) {
 		return {};
 	}
-	return sendButtonDefaultDetails();
+	auto result = sendButtonDefaultDetails();
+	Tele::ComposeDraftsMenu(_teleDrafts.get(), result);
+	Tele::ComposeDockedMenu(_teleDocked.get(), result);
+	Tele::CalcmulaMenu(_field.data(), result);
+	Tele::TranslateOutMenu(_field.data(), result);
+	Tele::MergeMenu(_history, MsgId(), result);
+	return result;
 }
 
 SendMenu::Details HistoryWidget::sendButtonDefaultDetails() const {
@@ -6650,6 +6971,9 @@ void HistoryWidget::cornerButtonsShowAtPosition(
 		Data::MessagePosition position) {
 	if (!_peer) {
 		return;
+	} else if (position == Data::UnreadMessagePosition
+		&& Tele::HideRead(_peer)) {
+		showHistory(_peer->id, ShowAtTheEndMsgId);
 	} else if (position == Data::UnreadMessagePosition) {
 		DEBUG_LOG(("JumpToEnd(%1, %2, %3): Show at unread requested."
 			).arg(_history->peer->name()
@@ -7148,7 +7472,9 @@ bool HistoryWidget::isBlocked() const {
 
 bool HistoryWidget::isJoinChannel() const {
 	if (const auto channel = _peer ? _peer->asChannel() : nullptr) {
-		return !channel->amIn() && !channel->isMonoforum();
+		return !channel->amIn()
+			&& !channel->isMonoforum()
+			&& !Tele::IsKeptChat(channel);
 	}
 	return false;
 }
@@ -7159,6 +7485,7 @@ bool HistoryWidget::isChoosingTheme() const {
 
 bool HistoryWidget::isMuteUnmute() const {
 	return _peer
+		&& !Tele::IsKeptChat(_peer)
 		&& ((_peer->isBroadcast() && !_peer->asChannel()->canPostMessages())
 			|| (_peer->isGigagroup() && !Data::CanSendAnything(_peer))
 			|| _peer->isRepliesChat()
@@ -7405,6 +7732,7 @@ void HistoryWidget::switchToSearch(QString query) {
 			auto params = ::Window::SectionShow(
 				::Window::SectionShow::Way::ClearStack);
 			params.highlight = Window::SearchHighlightId(activation.query);
+			Tele::AddReturnOrigin(params, _history);
 			controller()->showPeerHistory(
 				item->history()->peer->id,
 				params,
@@ -7460,7 +7788,10 @@ void HistoryWidget::toggleKeyboard(bool manual) {
 			_kbScroll->hide();
 			_kbShown = false;
 
-			_field->setMaxHeight(computeMaxFieldHeight());
+			Tele::FieldResizeSetMax(
+				_teleFieldResize.get(),
+				_field.data(),
+				computeMaxFieldHeight());
 
 			_kbReplyTo = nullptr;
 			if (!readyToForward()
@@ -7487,7 +7818,10 @@ void HistoryWidget::toggleKeyboard(bool manual) {
 		_kbScroll->hide();
 		_kbShown = false;
 
-		_field->setMaxHeight(computeMaxFieldHeight());
+		Tele::FieldResizeSetMax(
+			_teleFieldResize.get(),
+			_field.data(),
+			computeMaxFieldHeight());
 
 		_kbReplyTo = (false
 			|| _peer->isChat()
@@ -7512,7 +7846,10 @@ void HistoryWidget::toggleKeyboard(bool manual) {
 		const auto kbheight = std::min(
 			_keyboard->height(),
 			maxheight - (maxheight / 2));
-		_field->setMaxHeight(maxheight - kbheight);
+		Tele::FieldResizeSetMax(
+			_teleFieldResize.get(),
+			_field.data(),
+			maxheight - kbheight);
 
 		_kbReplyTo = (false
 			|| _peer->isChat()
@@ -7683,7 +8020,9 @@ bool HistoryWidget::fieldHasSendText() const {
 }
 
 bool HistoryWidget::hasSendableContent() const {
-	return fieldHasSendText() || shouldShowRichDraftPreview();
+	return fieldHasSendText()
+		|| shouldShowRichDraftPreview()
+		|| Tele::ComposeDockedHasFiles(_teleDocked.get());
 }
 
 bool HistoryWidget::hideExtraButtons() const {
@@ -7916,6 +8255,13 @@ void HistoryWidget::moveFieldControls() {
 		_scheduled->moveToRight(right, buttonsBottom);
 		right += _scheduled->width();
 	}
+	right += Tele::ComposeDraftsMove(_teleDrafts.get(), right, buttonsBottom);
+	right += Tele::Scripting::LayoutButtons(
+		this,
+		_peer,
+		right,
+		buttonsBottom,
+		_field && !_field->isHidden());
 	if (_ttlInfo) {
 		_ttlInfo->move(width() - right - _ttlInfo->width(), buttonsBottom);
 	}
@@ -7927,6 +8273,19 @@ void HistoryWidget::moveFieldControls() {
 	_fieldBarCancel->moveToRight(
 		0,
 		_field->y() - st::historySendPadding - _fieldBarCancel->height());
+	const auto teleBarsBottom = (_editMsgId
+			|| _replyTo
+			|| readyToForward()
+			|| _kbReplyTo
+			|| _previewDrawPreview
+			|| _suggestOptions)
+		? _fieldBarCancel->y()
+		: (_field->y() - st::historySendPadding);
+	Tele::ComposeDraftsMoveBar(_teleDrafts.get(), width(), teleBarsBottom);
+	Tele::ComposeDockedMove(
+		_teleDocked.get(),
+		width(),
+		teleBarsBottom - Tele::ComposeDraftsBarHeight(_teleDrafts.get()));
 	if (_inlineResults) {
 		_inlineResults->moveBottom(_field->y() - st::historySendPadding);
 	}
@@ -7984,6 +8343,10 @@ void HistoryWidget::updateFieldSize() {
 	}
 	if (_scheduled && !_scheduled->isHidden()) {
 		fieldWidth -= _scheduled->width();
+	}
+	fieldWidth -= Tele::ComposeDraftsWidth(_teleDrafts.get());
+	if (_field && !_field->isHidden()) {
+		fieldWidth -= Tele::Scripting::ButtonsWidth(this, _peer);
 	}
 	if (_ttlInfo && _ttlInfo->isVisible()) {
 		fieldWidth -= _ttlInfo->width();
@@ -8056,12 +8419,14 @@ void HistoryWidget::updateFieldPlaceholder() {
 
 	const auto ephemeralReply = session().ephemeralMessages()
 		.isEphemeralBotReply(replyTo().messageId);
-	_field->setPlaceholder([&]() -> rpl::producer<QString> {
+	_field->setPlaceholder(Tele::SilentPlaceholder(_history, [&]() -> rpl::producer<QString> {
 		const auto peer = _history ? _history->peer.get() : nullptr;
 		if (_editMsgId) {
 			return tr::lng_edit_message_text();
 		} else if (!peer) {
 			return tr::lng_message_ph();
+		} else if (Tele::ComposeDockedHasFiles(_teleDocked.get())) {
+			return tr::lng_photo_caption();
 		} else if ((_kbShown || _keyboard->forceReply())
 			&& !_keyboard->placeholder().isEmpty()) {
 			return rpl::single(_keyboard->placeholder());
@@ -8115,7 +8480,7 @@ void HistoryWidget::updateFieldPlaceholder() {
 		} else {
 			return tr::lng_message_ph();
 		}
-	}());
+	}()));
 	updateSendButtonType();
 }
 
@@ -8275,6 +8640,8 @@ bool HistoryWidget::confirmSendingFiles(
 		return false;
 	} else if (!_peer || showSendingFilesError(list)) {
 		return false;
+	} else if (Tele::ComposeDockedAdd(_teleDocked.get(), list)) {
+		return true;
 	}
 
 	const auto cursor = _field->textCursor();
@@ -8396,6 +8763,17 @@ bool HistoryWidget::confirmSendingFiles(
 		not_null<const QMimeData*> data,
 		std::optional<bool> overrideSendImagesAsPhotos,
 		const QString &insertTextOnCancel) {
+	if (_history && Tele::Scripting::InterceptDrop(
+			_history->peer,
+			data,
+			crl::guard(this, [=](not_null<const QMimeData*> copy) {
+				confirmSendingFiles(
+					copy,
+					overrideSendImagesAsPhotos,
+					insertTextOnCancel);
+			}))) {
+		return true;
+	}
 	if (!canWriteMessage()) {
 		if (_composeSearch) {
 			_composeSearch->hideAnimated();
@@ -8608,9 +8986,15 @@ void HistoryWidget::updateControlsGeometry() {
 	if (_businessBotStatus) {
 		_businessBotStatus->bar().move(tabsLeftSkip, businessBotTop);
 	}
-	const auto scrollAreaTop = _topBars->y()
-		+ businessBotTop
+	const auto scriptBannersTop = businessBotTop
 		+ (_businessBotStatus ? _businessBotStatus->bar().height() : 0);
+	if (_scriptBanners) {
+		_scriptBanners->move(0, scriptBannersTop);
+		_scriptBanners->resizeToWidth(innerWidth);
+	}
+	const auto scrollAreaTop = _topBars->y()
+		+ scriptBannersTop
+		+ (_scriptBanners ? _scriptBanners->height() : 0);
 	_topBars->resize(
 		innerWidth,
 		scrollAreaTop - _topBars->y() + st::lineWidth);
@@ -8651,6 +9035,7 @@ void HistoryWidget::updateControlsGeometry() {
 		_topBar->bottomNoMargins(),
 		width - topShadowLeft - topShadowRight,
 		st::lineWidth);
+	Tele::Scripting::ComposeSurfaceChanged(this);
 }
 
 void HistoryWidget::itemRemoved(not_null<const HistoryItem*> item) {
@@ -8726,7 +9111,10 @@ int HistoryWidget::countInitialScrollTop() {
 				if (const auto view = closestLoadedView(id)) {
 					return itemTopForHighlight(view);
 				}
-			} else {
+			} else if (!Tele::RecoverForwardedPost(
+					controller(),
+					_history,
+					_showAtMsgId)) {
 				controller()->showToast(
 					tr::lng_message_not_found(tr::now));
 			}
@@ -8905,6 +9293,9 @@ void HistoryWidget::updateHistoryGeometry(
 	if (_businessBotStatus) {
 		newScrollHeight -= _businessBotStatus->bar().height();
 	}
+	if (_scriptBanners) {
+		newScrollHeight -= _scriptBanners->height();
+	}
 	if (isChoosingTheme()) {
 		newScrollHeight -= _chooseTheme->height();
 	} else if (!editingMessage()
@@ -8928,6 +9319,8 @@ void HistoryWidget::updateHistoryGeometry(
 			|| _suggestOptions) {
 			newScrollHeight -= st::historyReplyHeight;
 		}
+		newScrollHeight -= Tele::ComposeDraftsBarHeight(_teleDrafts.get());
+		newScrollHeight -= Tele::ComposeDockedHeight(_teleDocked.get());
 		if (_kbShown) {
 			newScrollHeight -= _kbScroll->height();
 		}
@@ -9380,7 +9773,10 @@ void HistoryWidget::updateBotKeyboard(History *h, bool force) {
 			const auto kbheight = hasMarkup
 				? std::min(_keyboard->height(), maxheight - (maxheight / 2))
 				: 0;
-			_field->setMaxHeight(maxheight - kbheight);
+			Tele::FieldResizeSetMax(
+				_teleFieldResize.get(),
+				_field.data(),
+				maxheight - kbheight);
 			_kbShown = hasMarkup;
 			_kbReplyTo = (_peer->isChat()
 					|| _peer->isChannel()
@@ -9399,7 +9795,10 @@ void HistoryWidget::updateBotKeyboard(History *h, bool force) {
 				_botKeyboardShow->show();
 				_botCommandStart->hide();
 			}
-			_field->setMaxHeight(computeMaxFieldHeight());
+			Tele::FieldResizeSetMax(
+				_teleFieldResize.get(),
+				_field.data(),
+				computeMaxFieldHeight());
 			_kbShown = false;
 			_kbReplyTo = nullptr;
 			if (!readyToForward()
@@ -9418,7 +9817,10 @@ void HistoryWidget::updateBotKeyboard(History *h, bool force) {
 			_botKeyboardShow->hide();
 			_botCommandStart->setVisible(!_editMsgId);
 		}
-		_field->setMaxHeight(computeMaxFieldHeight());
+		Tele::FieldResizeSetMax(
+			_teleFieldResize.get(),
+			_field.data(),
+			computeMaxFieldHeight());
 		_kbShown = false;
 		_kbReplyTo = nullptr;
 		if (!readyToForward()
@@ -9467,6 +9869,7 @@ int HistoryWidget::computeMaxFieldHeight() const {
 		- (_paysStatus ? _paysStatus->bar().height() : 0)
 		- (_contactStatus ? _contactStatus->bar().height() : 0)
 		- (_businessBotStatus ? _businessBotStatus->bar().height() : 0)
+		- (_scriptBanners ? _scriptBanners->height() : 0)
 		- (_sponsoredMessageBar ? _sponsoredMessageBar->height() : 0)
 		- (pinnedBar ? pinnedBar->height() : 0)
 		- (_groupCallBar ? _groupCallBar->height() : 0)
@@ -9477,9 +9880,11 @@ int HistoryWidget::computeMaxFieldHeight() const {
 			|| _previewDrawPreview)
 			? st::historyReplyHeight
 			: 0)
+		- Tele::ComposeDraftsBarHeight(_teleDrafts.get())
+		- Tele::ComposeDockedHeight(_teleDocked.get())
 		- (2 * st::historySendPadding)
 		- st::historyReplyHeight; // at least this height for history.
-	return std::min(st::historyComposeFieldMaxHeight, available);
+	return std::min(Tele::FieldMaxHeight(this), available);
 }
 
 bool HistoryWidget::cornerButtonsIgnoreVisibility() {
@@ -9671,7 +10076,9 @@ void HistoryWidget::keyPressEvent(QKeyEvent *e) {
 			const auto last = _history->lastMessage();
 			if (last && last->isLocal()) {
 				if (last->media() && last->media()->allowsEdit()) {
-					if (const auto view = last->mainView()) {
+					if (Tele::EditUploadInComposer(last)) {
+						editMessage(last, {});
+					} else if (const auto view = last->mainView()) {
 						controller()->show(Box(Ui::EditCaptionBox, view));
 					}
 				} else {
@@ -9780,8 +10187,9 @@ bool HistoryWidget::replyToPreviousMessage() {
 	const auto skipLocal = [](HistoryView::Element *from) {
 		auto view = from;
 		while (view
-			&& view->data()->isLocal()
-			&& !CanReplyToEphemeral(view->data())) {
+			&& ((view->data()->isLocal()
+				&& !CanReplyToEphemeral(view->data()))
+				|| Tele::SkipReplyTo(view->data()))) {
 			view = view->previousDisplayedInBlocks();
 		}
 		return view;
@@ -9826,8 +10234,9 @@ bool HistoryWidget::replyToNextMessage() {
 		if (const auto view = item->mainView()) {
 			auto next = view->nextDisplayedInBlocks();
 			while (next
-				&& next->data()->isLocal()
-				&& !CanReplyToEphemeral(next->data())) {
+				&& ((next->data()->isLocal()
+					&& !CanReplyToEphemeral(next->data()))
+					|| Tele::SkipReplyTo(next->data()))) {
 				next = next->nextDisplayedInBlocks();
 			}
 			if (next) {
@@ -9907,7 +10316,7 @@ void HistoryWidget::sendInlineResult(InlineBots::ResultSelected result) {
 		result.messageSendingFrom);
 	session().api().sendInlineResult(
 		result.bot,
-		result.result.get(),
+		result.result,
 		action,
 		result.messageSendingFrom.localId);
 
@@ -10128,9 +10537,12 @@ void HistoryWidget::checkPinnedBarState() {
 	) | rpl::on_next([=] {
 		const auto id = _pinnedTracker->currentMessageId();
 		if (const auto item = session().data().message(id.message)) {
+			auto params = Window::SectionShow(
+				Window::SectionShow::Way::Forward);
+			Tele::AddReturnOrigin(params, _history);
 			controller()->showPeerHistory(
 				item->history()->peer,
-				Window::SectionShow::Way::Forward,
+				params,
 				item->id);
 			if (const auto group = session().data().groups().find(item)) {
 				// Hack for the case when a non-first item of an album
@@ -10350,7 +10762,9 @@ void HistoryWidget::setupGroupCallBar() {
 	) | rpl::on_next([=] {
 		const auto peer = _history->peer;
 		if (peer->groupCall()) {
-			controller()->startOrJoinGroupCall(peer, {});
+			Tele::ConfirmGroupCall(controller()->uiShow(), peer, [=] {
+				controller()->startOrJoinGroupCall(peer, {});
+			});
 		}
 	}, _groupCallBar->lifetime());
 
@@ -10564,12 +10978,22 @@ bool HistoryWidget::sendExistingDocument(
 		}
 	}
 
+	const auto teleCaption = Tele::TakeStickerCaption(
+		messageToSend,
+		document,
+		_field.data(),
+		bool(_editMsgId),
+		controller()->uiShow());
+	if (teleCaption == Tele::StickerCaptionTake::TooLong) {
+		return false;
+	}
 	Api::SendExistingDocument(
 		std::move(messageToSend),
 		document,
 		localId);
 
-	if (_autocomplete && _autocomplete->stickersShown()) {
+	if ((_autocomplete && _autocomplete->stickersShown())
+		|| (teleCaption == Tele::StickerCaptionTake::Taken)) {
 		clearFieldText();
 		//saveDraftWithTextNow();
 
@@ -10735,12 +11159,16 @@ void HistoryWidget::validateSubsectionTabs() {
 		_subsectionTabs = nullptr;
 		updateControlsGeometry();
 	}, _subsectionTabsLifetime);
+	const auto hideUserpics = [=] {
+		return (_subsectionTabs->leftSkip() > 0)
+			&& !(_history->peer->isMegagroup() && _history->peer->forum());
+	};
 	_subsectionTabs->layoutRequests() | rpl::on_next([=] {
-		_list->toggleRemoveFromUserpics(_subsectionTabs->leftSkip() > 0);
+		_list->toggleRemoveFromUserpics(hideUserpics());
 		updateControlsGeometry();
 		orderWidgets();
 	}, _subsectionTabsLifetime);
-	_list->toggleRemoveFromUserpics(_subsectionTabs->leftSkip() > 0);
+	_list->toggleRemoveFromUserpics(hideUserpics());
 	updateControlsGeometry();
 	orderWidgets();
 }
@@ -10847,7 +11275,19 @@ void HistoryWidget::restoreFieldText(
 
 void HistoryWidget::replyToMessage(FullReplyTo id) {
 	if (const auto item = session().data().message(id.messageId)) {
-		if (CanSendReply(item) && !base::IsCtrlPressed()) {
+		if (Tele::SkipReplyTo(item)) {
+			return;
+		} else if (_history && Tele::AppendQuote(_history, id, {
+				.current = _replyTo,
+				.editing = (_editMsgId != 0),
+				.editorOpen = isComposeBoxOpen(),
+				.rich = [=](std::shared_ptr<QMimeData> data) {
+					showRichEditorWithPaste(std::move(data));
+				},
+				.field = _field.data(),
+			})) {
+			return;
+		} else if (CanSendReply(item) && !base::IsCtrlPressed()) {
 			replyToMessage(item, id);
 		} else if (item->allowsForward()) {
 			const auto show = controller()->uiShow();
@@ -10904,6 +11344,8 @@ void HistoryWidget::processReply() {
 		return;
 	} else if (!_processingReplyItem->isRegular()
 		&& !CanReplyToEphemeral(_processingReplyItem)) {
+		return processCancel();
+	} else if (Tele::SkipReplyTo(_processingReplyItem)) {
 		return processCancel();
 	} else if (const auto forum = _peer->forum()
 		; forum && _processingReplyItem->history() == _history) {
@@ -10977,6 +11419,12 @@ void HistoryWidget::setReplyFieldsFromProcessing() {
 
 	saveDraftWithTextNow();
 	setInnerFocus();
+	Tele::ApplyRichQuote(_history, id, editingMessage(), {
+		.rich = [=](std::shared_ptr<QMimeData> data) {
+			showRichEditorWithPaste(std::move(data));
+		},
+		.field = _field.data(),
+	});
 }
 
 void HistoryWidget::editMessage(
@@ -11502,6 +11950,11 @@ void HistoryWidget::updateTopBarChooseForReport() {
 }
 
 void HistoryWidget::updateTopBarSelection(bool keepFocus) {
+	Tele::Scripting::ReportSelection(
+		this,
+		&session(),
+		_peer,
+		_list ? _list->getSelectedItems() : MessageIdsList());
 	if (!_list) {
 		_topBar->showSelected(HistoryView::TopBarWidget::SelectedState {});
 		return;
@@ -12031,6 +12484,7 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 		controller()->currentChatTheme(),
 		this,
 		e->rect());
+	Tele::PaintSnow(this, e->rect());
 
 	auto p = QPainter(this);
 	const auto clip = e->rect();

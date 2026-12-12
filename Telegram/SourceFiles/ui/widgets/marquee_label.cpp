@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/inactive_press.h"
 #include "ui/integration.h"
+#include "tele/tele_invisible.h"
 
 #include "styles/style_marquee_label.h"
 #include "styles/style_widgets.h"
@@ -96,7 +97,7 @@ QString MarqueeLabel::accessibilityName() {
 }
 
 void MarqueeLabel::setText(const QString &text) {
-	_text.setText(_st.style, text, NameTextOptions());
+	Tele::SetProfileNameText(_text, _st.style, text, NameTextOptions());
 	accessibilityNameChanged();
 	invalidateCache();
 	clearSelection();

@@ -54,11 +54,13 @@ void UnsupportedNoticeCard::setTexts(
 		kDefaultTextOptions,
 		st::msgMinWidth);
 	_button = Text::String(st::semiboldTextStyle, button);
-	_buttonSize = QSize(
-		(_button.maxWidth()
-			+ st::unsupportedNoticeButtonPadding.left()
-			+ st::unsupportedNoticeButtonPadding.right()),
-		st::unsupportedNoticeButtonHeight);
+	_buttonSize = button.isEmpty()
+		? QSize(0, 0)
+		: QSize(
+			(_button.maxWidth()
+				+ st::unsupportedNoticeButtonPadding.left()
+				+ st::unsupportedNoticeButtonPadding.right()),
+			st::unsupportedNoticeButtonHeight);
 }
 
 int UnsupportedNoticeCard::resizeGetHeight(int availableWidth) {
@@ -178,6 +180,10 @@ void UnsupportedNoticeCard::paintColored(
 			});
 	}
 
+	if (_buttonSize.isEmpty()) {
+		return;
+	}
+
 	const auto button = buttonRect().translated(cardRect.topLeft());
 	const auto buttonRadius = button.height() / 2.;
 	p.setPen(Qt::NoPen);
@@ -188,7 +194,7 @@ void UnsupportedNoticeCard::paintColored(
 		auto clip = QPainterPath();
 		clip.addRoundedRect(QRectF(button), buttonRadius, buttonRadius);
 		p.setClipPath(clip, Qt::IntersectClip);
-		p.setOpacity(st::historyPollRippleOpacity);
+		p.setOpacity(p.opacity() * st::historyPollRippleOpacity);
 		p.translate(button.topLeft());
 		ripple->paint(
 			p,

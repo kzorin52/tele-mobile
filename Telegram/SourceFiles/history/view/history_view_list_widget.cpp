@@ -103,6 +103,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_adaptive.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_chatui.h"
+#include "tele/scripting/tele_script_local.h"
+#include "tele/tele_ignored.h"
+#include "tele/tele_message_menu.h"
+#include "tele/tele_options.h"
+#include "tele/tele_upload_edit.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_full_preview.h"
+#include "tele/tele_edit_history_section.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_rmb_beside_bubble.h"
+#include "tele/tele_select_many.h"
+#include "tele/tele_select_service.h"
+#include "tele/tele_send_order.h"
 
 #include "styles/style_chat.h"
 
@@ -621,6 +635,7 @@ ListWidget::ListWidget(
 		[=](const QCursor &cursor) { setCursor(cursor); },
 		[=] { mouseActionUpdate(QCursor::pos()); setCursor(_cursor); },
 		[=] { return window()->isActiveWindow(); }) {
+	refreshPendingOrder();
 	setAttribute(Qt::WA_AcceptTouchEvents);
 	setMouseTracking(true);
 	setAccessibleName(tr::lng_sr_message_list(tr::now));
@@ -725,6 +740,11 @@ ListWidget::ListWidget(
 	}, lifetime());
 
 	_session->downloaderTaskFinished(
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
+	::Tele::StaticUserpicsChatsChanges(
 	) | rpl::on_next([=] {
 		update();
 	}, lifetime());
@@ -836,8 +856,25 @@ not_null<ListDelegate*> ListWidget::delegate() const {
 	return _delegate;
 }
 
+void ListWidget::refreshPendingOrder() {
+	const auto editable = (_context == Context::History)
+		|| (_context == Context::Replies)
+		|| (_context == Context::SavedSublist)
+		|| (_context == Context::Monoforum);
+	const auto history = editable ? _delegate->listTranslateHistory() : nullptr;
+	if (!history) {
+		_pendingOrder = nullptr;
+	} else if (!_pendingOrder || _pendingOrder->history() != history) {
+		_pendingOrder = std::make_unique<Tele::PendingMessageOrder>(
+			history,
+			&_slice,
+			_context == Context::History);
+	}
+}
+
 void ListWidget::refreshViewer() {
 	_viewerLifetime.destroy();
+	refreshPendingOrder();
 	_refreshingViewer = true;
 	const auto hold = _firstContentShown
 		? nullptr
@@ -863,6 +900,14 @@ void ListWidget::refreshViewer() {
 
 void ListWidget::applyViewerSlice(Data::MessagesSlice &&slice) {
 	_refreshingViewer = false;
+	if (_pendingOrder) {
+		_pendingOrder->apply(&slice);
+		if (!slice.ids.empty()
+			&& ((_aroundPosition == Data::MaxMessagePosition)
+				|| (_aroundPosition.fullId.msg == ShowAtTheEndMsgId))) {
+			slice.nearestToAround = slice.ids.back();
+		}
+	}
 	std::swap(_slice, slice);
 	refreshRows(slice);
 }
@@ -1979,6 +2024,11 @@ MessageIdsList ListWidget::collectSelectedIds() const {
 }
 
 void ListWidget::pushSelectedItems() {
+	Tele::Scripting::ReportSelection(
+		this,
+		_session,
+		nullptr,
+		collectSelectedIds());
 	_delegate->listSelectionChanged(collectSelectedItems());
 	Tgw::RefreshNativeCopy();
 }
@@ -2083,7 +2133,7 @@ bool ListWidget::isGoodForSelection(
 	if (!applyTo.contains(item->fullId())) {
 		++totalCount;
 	}
-	return (totalCount <= MaxSelectedItems);
+	return (totalCount <= Tele::MaxSelectedItems());
 }
 
 bool ListWidget::addToSelection(
@@ -2097,7 +2147,7 @@ bool ListWidget::addToSelection(
 		return false;
 	}
 	iterator->second.canDelete = item->canDelete() || item->isEphemeral();
-	iterator->second.canForward = item->allowsForward();
+	iterator->second.canForward = Tele::AllowsForward(item);
 	iterator->second.canSendNow = item->allowsSendNow();
 	iterator->second.canReschedule = item->allowsReschedule();
 	iterator->second.ephemeral = item->isEphemeral();
@@ -2328,7 +2378,7 @@ std::vector<not_null<HistoryItem*>> ListWidget::selectionUpTo(
 	}
 	const auto startItem = topToBottom ? nearestItem : toItem.get();
 	const auto endItem = topToBottom ? toItem.get() : nearestItem;
-	const auto left = MaxSelectedItems
+	const auto left = Tele::MaxSelectedItems()
 		- int(_selected.size())
 		+ (topToBottom ? 0 : 1);
 	return collectBetween(startItem, endItem, left);
@@ -2355,7 +2405,9 @@ void ListWidget::selectItemsUpTo(not_null<HistoryItem*> item) {
 }
 
 void ListWidget::showEditCaptionUploadLayer(not_null<HistoryItem*> item) {
-	if (const auto view = viewForItem(item)) {
+	if (Tele::EditUploadInComposer(item)) {
+		editMessageRequestNotify(item->fullId());
+	} else if (const auto view = viewForItem(item)) {
 		if (item->isUploading()) {
 			controller()->show(Box(Ui::EditCaptionBox, view));
 		}
@@ -2478,14 +2530,15 @@ bool ListWidget::hasCopyRestrictionForSelected() const {
 		return true;
 	}
 	if (_selected.empty()) {
-		if ((_selectedTextItem && _selectedTextItem->forbidsForward())
-			|| _widgetSelection->copyRestricted()) {
+		if ((_selectedTextItem && Tele::ForbidsForward(_selectedTextItem))
+			|| (_widgetSelection->item()
+				&& Tele::ForbidsForward(_widgetSelection->item()))) {
 			return true;
 		}
 	}
 	for (const auto &[itemId, selection] : _selected) {
 		if (const auto item = session().data().message(itemId)) {
-			if (item->forbidsForward()) {
+			if (Tele::ForbidsForward(item)) {
 				return true;
 			}
 		}
@@ -3661,7 +3714,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.fullMessageSelected = selection.fullMessageSelected;
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
-			view->draw(p, context);
+			Tele::Scripting::DrawElement(p, view, context);
 			if (view == keptToPaint) {
 				markKeptPainted();
 			}
@@ -3774,6 +3827,7 @@ void ListWidget::paintUserpics(
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
 			const auto item = view->data();
+			const auto fade = Tele::IgnoredFade(p, view);
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
 				item->id.bare);
 			if (shift) {
@@ -3832,7 +3886,8 @@ ListWidget::VideoUserpic *ListWidget::validateVideoUserpic(
 		not_null<PeerData*> peer) {
 	if (!peer->isPremium()
 		|| peer->userpicPhotoUnknown()
-		|| !peer->userpicHasVideo()) {
+		|| !peer->userpicHasVideo()
+		|| ::Tele::StaticUserpicsChats()) {
 		_videoUserpics.remove(peer);
 		return nullptr;
 	}
@@ -4006,7 +4061,7 @@ void ListWidget::applyDragSelection(SelectedMap &applyTo) const {
 	if (_dragSelectAction == DragSelectAction::Selecting) {
 		auto already = int(applyTo.size());
 		for (const auto &itemId : _dragSelected) {
-			if (applyTo.size() >= MaxSelectedItems) {
+			if (int(applyTo.size()) >= Tele::MaxSelectedItems()) {
 				break;
 			} else if (!applyTo.contains(itemId)) {
 				if (const auto item = session().data().message(itemId)) {
@@ -4033,6 +4088,7 @@ HistorySelectedTextParts ListWidget::getSelectedTextParts() const {
 	if (_mouseAction == MouseAction::Selecting && !_dragSelected.empty()) {
 		applyDragSelection(selected);
 	}
+	Tele::DropSelectedService(&session(), selected);
 
 	if (selected.empty()) {
 		if (const auto view = viewForItem(_selectedTextItem)) {
@@ -4617,6 +4673,9 @@ void ListWidget::showContextMenu(
 			_overElement = view;
 		}
 	}
+	if (Tele::FullPreviewMenu(this, e) || Tele::EditHistoryMenu(this, e)) {
+		return;
+	}
 
 	const auto link = highlighted ? nullptr : ClickHandler::getActive();
 	if (controller()->showFrozenError()) {
@@ -4716,6 +4775,11 @@ void ListWidget::showContextMenu(
 		return;
 	} else if (linkUserpicPeerId) {
 		_menu = _delegate->listFillSenderUserpicMenu(linkUserpicPeerId);
+		if (!_menu) {
+			_menu = Tele::IgnoreMenu(
+				this,
+				session().data().peer(linkUserpicPeerId));
+		}
 		if (_menu) {
 			Window::AddSenderUserpicModerateAction(
 				controller(),
@@ -4738,7 +4802,12 @@ void ListWidget::showContextMenu(
 		request.link = link;
 		request.view = _overElement;
 		request.item = overItem;
-		request.pointState = _overState.pointState;
+		request.pointState = Tele::MenuPointState(
+			_overElement,
+			_overState.point,
+			_overState.pointState,
+			(link != nullptr));
+		request.point = _overState.point;
 		request.quote = (_overElement
 			&& _selectedTextItem == _overElement->data())
 			? _overElement->selectedReplyQuote(_selectedTextSelection)
@@ -4760,8 +4829,10 @@ void ListWidget::showContextMenu(
 
 	using namespace HistoryView::Reactions;
 	const auto desiredPosition = e->globalPos();
-	const auto reactItem = highlighted ? overItem : (_overElement
-		&& _overState.pointState != PointState::Outside)
+	const auto reactItem = !Tele::MessageMenuReactions()
+		? nullptr
+		: highlighted ? overItem : (_overElement
+		&& request.pointState != PointState::Outside)
 		? _overElement->data().get()
 		: nullptr;
 	auto reactionTop = std::optional<int>();
@@ -6108,22 +6179,23 @@ std::unique_ptr<QMimeData> ListWidget::prepareDrag() {
 		const auto exactItem = _pressItemExact
 			? _pressItemExact
 			: pressedItem;
-		if (hasCopyRestriction(exactItem)) {
+		if (hasCopyRestriction(exactItem)
+			&& !Tele::AllowsForward(exactItem)) {
 			return nullptr;
 		}
 		if (forwardSelection) {
 			forwardIds = collectSelectedIds();
 		} else if (_mouseCursorState == CursorState::Date) {
-			if (_overElement->data()->allowsForward()) {
+			if (Tele::AllowsForward(_overElement->data())) {
 				forwardIds = session().data().itemOrItsGroup(
 					_overElement->data());
 			}
 		} else if (_pressState.pointState == PointState::GroupPart) {
-			if (exactItem->allowsForward()) {
+			if (Tele::AllowsForward(exactItem)) {
 				forwardIds = MessageIdsList(1, exactItem->fullId());
 			}
 		} else if (const auto media = pressedView->media()) {
-			if (pressedView->data()->allowsForward()
+			if (Tele::AllowsForward(pressedView->data())
 				&& media->dragItemByHandler(pressedHandler)) {
 				forwardIds = MessageIdsList(1, exactItem->fullId());
 			}
@@ -6453,7 +6525,7 @@ void ListWidget::viewHeightAdjusted(not_null<Element*> view) {
 	auto next = i + 1;
 	const auto was = (next != end(_items))
 		? (*next)->y()
-		: _itemsHeight;
+		: (_itemsHeight + _itemsRevealHeight);
 	const auto now = view->y() + view->height();
 	const auto delta = now - was;
 	for (; next != end(_items); ++next) {
@@ -6654,6 +6726,10 @@ bool ListWidget::lastMessageEditRequestNotify() const {
 	if (notSponsored != end(list) && (*notSponsored)->data()->isLocal()) {
 		const auto last = (*notSponsored)->data();
 		if (last->media() && last->media()->allowsEdit()) {
+			if (Tele::EditUploadInComposer(last)) {
+				editMessageRequestNotify(last->fullId());
+				return true;
+			}
 			controller()->show(Box(Ui::EditCaptionBox, *notSponsored));
 			return true;
 		}
@@ -6710,8 +6786,9 @@ void ListWidget::replyNextMessage(FullMsgId fullId, bool next) {
 	const auto reply = [&](Element *view) {
 		if (view) {
 			const auto newFullId = view->data()->fullId();
-			if (!view->data()->isRegular()
-				&& !CanReplyToEphemeral(view->data())) {
+			if ((!view->data()->isRegular()
+				&& !CanReplyToEphemeral(view->data()))
+				|| Tele::SkipReplyTo(view->data())) {
 				return replyNextMessage(newFullId, next);
 			}
 			replyToMessageRequestNotify({ newFullId });
@@ -6741,15 +6818,14 @@ void ListWidget::replyNextMessage(FullMsgId fullId, bool next) {
 	if (it == end(list)) {
 		replyFirst();
 		return;
+	} else if (next && (it == begin(list))) {
+		reply(nullptr);
 	} else {
 		const auto nextIt = it + (next ? -1 : 1);
 		if (nextIt == end(list)) {
 			return;
-		} else if (next && (it == begin(list))) {
-			reply(nullptr);
-		} else {
-			reply(nextIt->get());
 		}
+		reply(nextIt->get());
 	}
 }
 
@@ -7539,7 +7615,8 @@ void ConfirmSendNowSelectedItems(not_null<ListWidget*> widget) {
 CopyRestrictionType CopyRestrictionTypeFor(
 		not_null<PeerData*> peer,
 		HistoryItem *item) {
-	return (peer->allowsForwarding() && (!item || !item->forbidsForward()))
+	return (Tele::AllowsForwarding(peer)
+		&& (!item || !Tele::ForbidsForward(item)))
 		? CopyRestrictionType::None
 		: peer->isUser()
 		? CopyRestrictionType::User
@@ -7555,7 +7632,7 @@ CopyRestrictionType CopyMediaRestrictionTypeFor(
 		; all != CopyRestrictionType::None) {
 		return all;
 	}
-	return !item->forbidsSaving()
+	return !Tele::ForbidsSaving(item)
 		? CopyRestrictionType::None
 		: peer->isUser()
 		? CopyRestrictionType::User

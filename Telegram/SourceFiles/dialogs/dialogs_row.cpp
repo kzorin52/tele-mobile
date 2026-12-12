@@ -32,6 +32,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_options.h"
 #include "ui/color_contrast.h"
 #include "ui/painter.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_list_previews.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_dialogs.h"
 
@@ -404,6 +408,9 @@ Row::~Row() {
 const style::DialogRow &Row::ComputeSt(
 		not_null<const Entry*> entry,
 		FilterId filterId) {
+	if (const auto compact = ::Tele::CompactListRowSt(entry)) {
+		return *compact;
+	}
 	if (const auto history = entry->asHistory()) {
 		const auto hasTags = entry->hasChatsFilterTags(filterId);
 		const auto wideRow = history->peer->displayAsForum()
@@ -421,6 +428,13 @@ const style::DialogRow &Row::ComputeSt(
 
 void Row::recountHeight(float64 narrowRatio, FilterId filterId) {
 	const auto &st = ComputeSt(_id.entry(), filterId);
+	if (::Tele::CompactListRow(st)) {
+		_height = anim::interpolate(
+			st.height,
+			st::defaultDialogRow.height,
+			narrowRatio);
+		return;
+	}
 	_height = ((&st == &st::defaultDialogRow) || !_id.history())
 		? st::defaultDialogRow.height
 		: anim::interpolate(
@@ -471,12 +485,12 @@ void Row::updateCornerBadgeShown(
 			return kNoneLayer;
 		} else if (user
 			&& (Data::IsUserOnline(user, now)
-				|| (!insideCommunity && user->linkedCommunityId()))) {
+				|| (!insideCommunity && Tele::LinkedCommunityId(user)))) {
 			return kTopLayer;
 		} else if (channel
 			&& (Data::ChannelHasActiveCall(channel)
 				|| Data::ChannelHasSubscriptionUntilDate(channel)
-				|| (!insideCommunity && channel->linkedCommunityId()))) {
+				|| (!insideCommunity && Tele::LinkedCommunityId(channel)))) {
 			return kTopLayer;
 		} else if (hidden) {
 			return kHiddenLayer;
@@ -675,9 +689,9 @@ void Row::PaintCornerBadgeFrame(
 		? st::dialogsOnlineBadgeSize
 		: st::dialogsCallBadgeSize;
 	const auto stroke = st::dialogsOnlineBadgeStroke;
-	const auto skip = online
+	const auto skip = Tele::AvatarBadgeSkip(online
 		? st::dialogsOnlineBadgeSkip
-		: st::dialogsCallBadgeSkip;
+		: st::dialogsCallBadgeSkip);
 	const auto shrink = (size / 2) * (1. - topLayerProgress);
 
 	auto pen = QPen(Qt::transparent);
@@ -783,7 +797,8 @@ void Row::paintUserpic(
 	const auto limit = Ui::kOutlineSegmentsMax;
 	const auto storiesCount = std::min(storiesCountReal, limit);
 	const auto storiesUnreadCount = std::min(storiesUnreadCountReal, limit);
-	if (_cornerBadgeUserpic->frame.size() != frameSize) {
+	const auto resized = (_cornerBadgeUserpic->frame.size() != frameSize);
+	if (resized) {
 		_cornerBadgeUserpic->frame = QImage(
 			frameSize,
 			QImage::Format_ARGB32_Premultiplied);
@@ -795,7 +810,8 @@ void Row::paintUserpic(
 	const auto paletteVersionReal = style::PaletteVersion();
 	const auto paletteVersion = (paletteVersionReal & ((1 << 17) - 1));
 	const auto active = context.active ? 1 : 0;
-	const auto keyChanged = (_cornerBadgeUserpic->key != key)
+	const auto keyChanged = resized
+		|| (_cornerBadgeUserpic->key != key)
 		|| (_cornerBadgeUserpic->paletteVersion != paletteVersion);
 	if (keyChanged) {
 		_cornerBadgeUserpic->cacheTTL = QImage();
@@ -806,7 +822,7 @@ void Row::paintUserpic(
 	const auto subscribed = Data::ChannelHasSubscriptionUntilDate(
 		badgeChannel);
 	const auto communityMember = peer
-		&& Data::PeerLinkedCommunityId(peer)
+		&& Tele::LinkedCommunityId(peer)
 		&& !(badgeChannel && Data::ChannelHasActiveCall(badgeChannel))
 		&& !(badgeUser && Data::IsUserOnline(badgeUser))
 		&& !subscribed
@@ -880,7 +896,9 @@ void Row::paintUserpic(
 
 bool Row::lookupIsInTopicJump(int x, int y) const {
 	const auto history = this->history();
-	return history && history->lastItemDialogsView().isInTopicJump(x, y);
+	return history
+		&& !::Tele::HideListPreviews()
+		&& history->lastItemDialogsView().isInTopicJump(x, y);
 }
 
 bool Row::lookupIsInCommunityBadge(

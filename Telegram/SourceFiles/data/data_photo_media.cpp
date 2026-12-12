@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "platform/platform_file_utilities.h"
 #include "storage/file_download.h"
+#include "tele/tele_download_cleanup.h"
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
@@ -221,6 +222,7 @@ bool PhotoMedia::saveToFile(const QString &path) {
 	}
 	Platform::File::PostprocessDownloaded(
 		QFileInfo(path).absoluteFilePath());
+	Tele::NoteDownloaded(&_owner->session(), path);
 	return true;
 }
 

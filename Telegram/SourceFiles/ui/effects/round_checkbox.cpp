@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "ui/effects/outline_segments.h"
 #include "ui/painter.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/rp_widget.h"
 #include "ui/ui_utility.h"
 
@@ -461,7 +462,7 @@ void RoundImageCheckbox::paintFrame(
 				segments ? _segments.front().width : _st.selectWidth);
 			p.setPen(pen);
 			if (!radius) {
-				p.drawEllipse(outline);
+				Tele::DrawAvatarShape(p, outline);
 			} else {
 				p.drawRoundedRect(outline, *radius, *radius);
 			}

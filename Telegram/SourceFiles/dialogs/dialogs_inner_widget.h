@@ -758,6 +758,7 @@ private:
 	object_ptr<Ui::RpWidget> _loadingAnimation = { nullptr };
 	object_ptr<SearchEmpty> _searchEmpty = { nullptr };
 	SearchState _searchEmptyState;
+	bool _searchEmptyTyped = false;
 	object_ptr<Ui::FlatLabel> _empty = { nullptr };
 	object_ptr<Ui::VerticalLayout> _emptyList = { nullptr };
 	object_ptr<Ui::RoundButton> _emptyButton = { nullptr };

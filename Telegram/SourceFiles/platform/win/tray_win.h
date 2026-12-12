@@ -19,6 +19,10 @@ namespace Ui {
 class PopupMenu;
 } // namespace Ui
 
+namespace Tele {
+class MenuIcon;
+} // namespace Tele
+
 class QPlatformSystemTrayIcon;
 
 namespace Platform {
@@ -43,6 +47,17 @@ public:
 	void destroyMenu();
 
 	void addAction(rpl::producer<QString> text, Fn<void()> &&callback);
+	void addCheckableAction(
+		rpl::producer<QString> text,
+		rpl::producer<bool> checked,
+		Fn<void()> &&callback);
+	void addIconAction(
+		rpl::producer<QString> text,
+		Fn<void()> &&callback,
+		std::shared_ptr<const Tele::MenuIcon> icon,
+		std::optional<rpl::producer<bool>> checked);
+	void addSeparator();
+	void setMenuIcons(bool icons);
 
 	void showTrayMessage() const;
 	[[nodiscard]] bool hasTrayMessageSupport() const;
@@ -62,6 +77,8 @@ public:
 	[[nodiscard]] static QString QuitJumpListIconPath();
 
 private:
+	[[nodiscard]] Fn<void()> callbackAfterMenu(Fn<void()> callback);
+
 	base::unique_qptr<QPlatformSystemTrayIcon> _icon;
 	base::unique_qptr<Ui::PopupMenu> _menu;
 

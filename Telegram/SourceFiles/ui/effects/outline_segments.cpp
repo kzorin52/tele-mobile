@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/effects/outline_segments.h"
 
+#include "tele/tele_avatar_shape.h"
+
 namespace Ui {
 
 void PaintOutlineSegments(
@@ -16,6 +18,9 @@ void PaintOutlineSegments(
 		float64 fromFullProgress) {
 	Expects(!segments.empty());
 
+	if (Tele::PaintAvatarOutline(p, ellipse, segments, fromFullProgress)) {
+		return;
+	}
 	p.setBrush(Qt::NoBrush);
 	const auto count = std::min(int(segments.size()), kOutlineSegmentsMax);
 	if (count == 1) {

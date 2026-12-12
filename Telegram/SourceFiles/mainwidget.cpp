@@ -89,6 +89,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_slide_animation.h"
 #include "window/window_text_drop.h"
 #include "window/window_top_bar_wrap.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -1526,6 +1528,10 @@ void MainWidget::showHistory(
 		}
 		return;
 	} else if (showHistoryInDifferentWindow(peerId, params, showAtMsgId)) {
+		return;
+	} else if (Tele::ShowChangelogChat(_controller, peerId, params)) {
+		return;
+	} else if (Tele::Secret::ShowChat(_controller, peerId, params)) {
 		return;
 	}
 
@@ -3193,6 +3199,11 @@ auto MainWidget::thirdSectionForCurrentMainSection(
 void MainWidget::updateThirdColumnToCurrentChat(
 		Dialogs::Key key,
 		bool canWrite) {
+	if (Tele::IsChangelogPeer(key.peer())) {
+		key = Dialogs::Key();
+	} else if (Tele::Secret::IsSecretPeer(key.peer())) {
+		key = Dialogs::Key();
+	}
 	auto saveOldThirdSection = [&] {
 		if (saveThirdSectionToStackBack()) {
 			_stack.back()->setThirdSectionMemento(

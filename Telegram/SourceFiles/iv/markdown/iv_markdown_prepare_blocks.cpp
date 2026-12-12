@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "iv/markdown/iv_markdown_prepare_inline.h"
 #include "iv/markdown/iv_markdown_prepare_links.h"
+#include "tele/tele_code_lines.h"
 
 #include <QtCore/QString>
 
@@ -321,7 +322,10 @@ void AppendRichBlock(
 	auto block = PreparedBlock();
 	block.kind = PreparedBlockKind::CodeBlock;
 	block.text.text = StripOneTrailingNewline(node.text);
-	block.codeLanguage = FirstInfoToken(node.info);
+	block.codeLanguage = FirstInfoToken(Tele::TakeCodeLines(
+		node.info,
+		&block.codeLineStart,
+		&block.codeLineTotal));
 	return block;
 }
 

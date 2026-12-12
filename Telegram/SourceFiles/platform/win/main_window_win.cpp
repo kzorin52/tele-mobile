@@ -651,7 +651,10 @@ void MainWindow::updateTaskbarAndIconCounters() {
 			: std::wstring();
 		taskbarList->SetOverlayIcon(_hWnd, _iconOverlay, description.c_str());
 	}
-	SetWindowPos(_hWnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	auto regionBox = RECT();
+	if (GetWindowRgnBox(_hWnd, &regionBox) == ERROR) {
+		SetWindowPos(_hWnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
 }
 
 void MainWindow::initHook() {

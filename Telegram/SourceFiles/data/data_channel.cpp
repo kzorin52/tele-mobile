@@ -39,6 +39,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 #include "tgw/tgw_storage.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/tele_badges.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_invisible.h"
 #include "ui/unread_badge.h"
 #include "window/notifications_manager.h"
 
@@ -135,7 +139,13 @@ void ChannelData::setPhoto(const MTPChatPhoto &photo) {
 void ChannelData::setName(
 		const QString &newName,
 		const QString &newUsername) {
-	updateNameDelayed(newName.isEmpty() ? name() : newName, {}, newUsername);
+	const auto shown = Tele::ApplyInvisibleName(
+		this,
+		Tele::Scripting::OverrideName(
+			this,
+			newName.isEmpty() ? name() : newName),
+		newUsername);
+	updateNameDelayed(shown, {}, newUsername);
 }
 
 void ChannelData::setUsername(const QString &username) {
@@ -882,6 +892,8 @@ bool ChannelData::canRestrictParticipant(
 }
 
 void ChannelData::setBotVerifyDetails(Ui::BotVerifyDetails details) {
+	Tele::OverrideVerifyDetails(this, details);
+	Tele::Scripting::OverrideBotVerify(this, details);
 	if (!details) {
 		if (_botVerifyDetails) {
 			_botVerifyDetails = nullptr;
@@ -1349,8 +1361,17 @@ void ApplyChannelUpdate(
 				&MTPstring::v));
 	}
 
+	const auto wasAvailableMinId = channel->availableMinId();
 	channel->setAvailableMinId(update.vavailable_min_id().value_or_empty());
-	Tgw::ClearHistoryStorage(session, channel->id, channel->availableMinId());
+	const auto spareKept = Tele::SparesKeptOnMinId(
+		wasAvailableMinId,
+		channel->availableMinId());
+	if (!spareKept) {
+		Tgw::ClearHistoryStorage(
+			session,
+			channel->id,
+			channel->availableMinId());
+	}
 	auto canViewAdmins = channel->canViewAdmins();
 	auto canViewMembers = channel->canViewMembers();
 	auto canEditStickers = channel->canEditStickers();
@@ -1460,7 +1481,7 @@ void ApplyChannelUpdate(
 	}
 	if (const auto history = channel->owner().historyLoaded(channel)) {
 		if (const auto available = update.vavailable_min_id()) {
-			history->clearUpTill(available->v);
+			Tele::ClearUpTillFromServer(history, available->v, spareKept);
 		}
 		const auto folderId = update.vfolder_id().value_or_empty();
 		const auto folder = folderId

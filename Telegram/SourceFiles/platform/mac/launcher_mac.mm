@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/base_file_utilities.h"
 #include "base/platform/base_platform_file_utilities.h"
 #include "base/platform/mac/base_utilities_mac.h"
+#include "tele/tele_launch_flags.h"
 
 #include <Cocoa/Cocoa.h>
 #include <CoreFoundation/CFURL.h>
@@ -40,7 +41,7 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 	}
 	@autoreleasepool {
 
-#ifdef OS_MAC_STORE
+#if defined OS_MAC_STORE || defined TDESKTOP_DISABLE_AUTOUPDATE
 	// In AppStore version we don't have Updater.
 	// We just relaunch our app.
 	if (action == UpdaterLaunch::JustRelaunch) {
@@ -77,6 +78,7 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 		if (customWorkingDir()) {
 			[args addObject:@"-workdir_custom"];
 		}
+		for (const auto &flag : Tele::LaunchFlagArguments()) [args addObject:Q2NSString(flag)];
 
 		DEBUG_LOG(("Application Info: executing %1 %2").arg(NS2QString(path)).arg(NS2QString([args componentsJoinedByString:@" "])));
 		Logs::closeMain();

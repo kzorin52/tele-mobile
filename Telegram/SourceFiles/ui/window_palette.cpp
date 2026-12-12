@@ -21,14 +21,11 @@ base::flat_map<
 	Fn<const style::palette*(bool child)>> Registry;
 
 [[nodiscard]] auto FindRegistered(not_null<const QWidget*> widget) {
-	auto w = widget->window();
-	while (w) {
+	for (auto w = widget.get(); w; w = w->parentWidget()) {
 		const auto i = Registry.find(w);
 		if (i != end(Registry)) {
 			return i;
 		}
-		const auto parent = w->parentWidget();
-		w = parent ? parent->window() : nullptr;
 	}
 	return end(Registry);
 }
@@ -43,6 +40,18 @@ void SetWindowPalette(
 	window->lifetime().add([=] {
 		Registry.remove(key);
 	});
+}
+
+void SetWidgetPalette(
+		not_null<const QWidget*> widget,
+		Fn<const style::palette*()> resolve) {
+	Registry[widget.get()] = [=](bool) {
+		return resolve();
+	};
+}
+
+void RemoveWidgetPalette(not_null<const QWidget*> widget) {
+	Registry.remove(widget.get());
 }
 
 bool HasWindowPalettes() {

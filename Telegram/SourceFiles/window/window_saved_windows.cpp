@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings.h"
 #include "storage/storage_account.h"
 #include "storage/storage_shared_media.h"
+#include "tele/tele_options.h"
 #include "ui/layers/layer_widget.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/ui_utility.h"
@@ -140,7 +141,9 @@ constexpr auto kAskedKey = std::string_view("windows_state.asked");
 		const auto channel = windowThread
 			? windowThread->peer()->asChannel()
 			: nullptr;
-		return (channel && channel->communityInfo())
+		return (channel
+			&& channel->communityInfo()
+			&& !Tele::HideCommunities())
 			? SeparateId(SeparateType::Community, windowThread)
 			: SeparateId(nullptr);
 	}
@@ -1107,7 +1110,7 @@ QString SavedWindows::shellTitle(
 		? st::wrap_rtl(session->user()->name())
 		: QString();
 	return name.isEmpty()
-		? (user.isEmpty() ? u"Telegram"_q : user)
+		? (user.isEmpty() ? u"tele"_q : user)
 		: user.isEmpty()
 		? name
 		: (name + u" @ "_q + user);

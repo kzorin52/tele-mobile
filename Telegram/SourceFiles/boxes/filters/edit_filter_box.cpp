@@ -53,6 +53,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_unsorted_folder.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -141,9 +143,9 @@ void EditExceptions(
 	const auto include = (options & Flag::Contacts) != Flags(0);
 	const auto rules = data->current();
 	const auto session = &window->session();
-	const auto limit = Data::PremiumLimits(
+	const auto limit = Tele::FolderChatsLimit(Data::PremiumLimits(
 		session
-	).dialogFiltersChatsCurrent();
+	).dialogFiltersChatsCurrent());
 	const auto showLimitReached = [=] {
 		window->show(Box(FilterChatsLimitBox, session, limit, include));
 	};
@@ -1058,8 +1060,9 @@ void EditFilterBox(
 		).withColorIndex(colorIndex);
 	};
 
+	const auto links = Tele::FolderLinksContainer(content, filter.id());
 	Ui::AddSubsectionTitle(
-		content,
+		links,
 		rpl::conditional(
 			state->hasLinks.value(),
 			tr::lng_filters_link_has(),
@@ -1075,20 +1078,20 @@ void EditFilterBox(
 	}
 
 	const auto createLink = AddToggledButton(
-		content,
+		links,
 		state->hasLinks.value() | rpl::map(!rpl::mappers::_1),
 		tr::lng_filters_link_create(),
 		st::settingsButtonActive,
 		{ &st::settingsFolderShareIcon, IconType::Simple });
 	const auto addLink = AddToggledButton(
-		content,
+		links,
 		state->hasLinks.value(),
 		tr::lng_group_invite_add(),
 		st::settingsButtonActive,
 		{ &st::settingsIconAdd, IconType::Round, &st::windowBgActive });
 
 	SetupFilterLinks(
-		content,
+		links,
 		window,
 		state->links.value(),
 		[=] { return collect().value_or(Data::ChatFilter()); });
@@ -1138,9 +1141,9 @@ void EditFilterBox(
 			}));
 		}));
 	}, createLink->lifetime());
-	Ui::AddSkip(content);
+	Ui::AddSkip(links);
 	Ui::AddDividerText(
-		content,
+		links,
 		rpl::conditional(
 			state->hasLinks.value(),
 			tr::lng_filters_link_about_many(),
@@ -1195,6 +1198,9 @@ void EditExistingFilter(
 		FilterId id) {
 	Expects(id != 0);
 
+	if (Tele::IsUnsortedFolder(id)) {
+		return;
+	}
 	const auto session = &window->session();
 	const auto &list = session->data().chatsFilters().list();
 	const auto i = ranges::find(list, id, &Data::ChatFilter::id);
@@ -1209,6 +1215,9 @@ void EditExistingFilter(
 			MTP_flags(MTPDupdateDialogFilter::Flag::f_filter),
 			MTP_int(id),
 			tl));
+		if (Tele::IsLocalFolder(id)) {
+			return;
+		}
 		session->api().request(MTPmessages_UpdateDialogFilter(
 			MTP_flags(MTPmessages_UpdateDialogFilter::Flag::f_filter),
 			MTP_int(id),

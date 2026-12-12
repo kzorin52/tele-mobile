@@ -444,6 +444,12 @@ public:
 		std::vector<NotificationAction> actions;
 	};
 
+	void showCustomNotification(
+			NotificationInfo &&info,
+			Ui::PeerUserpicView &userpicView) {
+		doShowNativeNotification(std::move(info), userpicView);
+	}
+
 protected:
 	using Manager::Manager;
 

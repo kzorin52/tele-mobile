@@ -20,6 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_rich_length.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -75,13 +77,17 @@ namespace {
 			: nullptr;
 		if (!controller || !item) {
 			return;
+		} else if (Tele::HandleRichShowMore(not_null{ item })) {
+			return;
 		}
 		Core::App().iv().showRichMessage(controller, not_null{ item });
 	});
 }
 
-[[nodiscard]] QString MakeRichMessageButtonText() {
-	return tr::lng_view_button_full_article(tr::now);
+[[nodiscard]] QString MakeRichMessageButtonText(bool less) {
+	return less
+		? tr::lng_channels_your_less(tr::now)
+		: tr::lng_view_button_full_article(tr::now);
 }
 
 } // namespace
@@ -94,7 +100,8 @@ struct ViewButton::Inner {
 	Inner(
 		FullMsgId itemId,
 		uint8 colorIndex,
-		Fn<void()> updateCallback);
+		Fn<void()> updateCallback,
+		bool less);
 
 	void createRipple(int height);
 	void toggleRipple(bool pressed, int height);
@@ -109,6 +116,7 @@ struct ViewButton::Inner {
 	uint32 colorIndex : 6 = 0;
 	uint32 aboveInfo : 1 = 0;
 	uint32 externalLink : 1 = 0;
+	bool less = false;
 	QPoint lastPoint;
 	std::unique_ptr<Ui::RippleAnimation> ripple;
 	Ui::Text::String text;
@@ -135,7 +143,8 @@ ViewButton::Inner::Inner(
 ViewButton::Inner::Inner(
 	FullMsgId itemId,
 	uint8 colorIndex,
-	Fn<void()> updateCallback)
+	Fn<void()> updateCallback,
+	bool less)
 : kind(Kind::RichMessage)
 , margins(st::historyViewButtonMargins)
 , link(MakeRichMessageButtonClickHandler(itemId))
@@ -143,7 +152,8 @@ ViewButton::Inner::Inner(
 , itemId(itemId)
 , colorIndex(colorIndex)
 , aboveInfo(1)
-, text(st::historyViewButtonTextStyle, MakeRichMessageButtonText()) {
+, less(less)
+, text(st::historyViewButtonTextStyle, MakeRichMessageButtonText(less)) {
 }
 
 void ViewButton::Inner::createRipple(int height) {
@@ -182,11 +192,13 @@ ViewButton::ViewButton(
 ViewButton::ViewButton(
 		FullMsgId itemId,
 		uint8 colorIndex,
-		Fn<void()> updateCallback)
+		Fn<void()> updateCallback,
+		bool less)
 : _inner(std::make_unique<Inner>(
 	itemId,
 	colorIndex,
-	std::move(updateCallback))) {
+	std::move(updateCallback),
+	less)) {
 }
 
 ViewButton::~ViewButton() {
@@ -196,8 +208,10 @@ bool ViewButton::matches(not_null<Data::Media*> media) const {
 	return (_inner->kind == Kind::Giveaway) && (_inner->media == media);
 }
 
-bool ViewButton::matches(FullMsgId itemId) const {
-	return (_inner->kind == Kind::RichMessage) && (_inner->itemId == itemId);
+bool ViewButton::matches(FullMsgId itemId, bool less) const {
+	return (_inner->kind == Kind::RichMessage)
+		&& (_inner->itemId == itemId)
+		&& (_inner->less == less);
 }
 
 void ViewButton::resized() const {
@@ -229,7 +243,7 @@ void ViewButton::draw(
 		? stm->replyCache[st->colorPatternIndex(_inner->colorIndex)].get()
 		: st->coloredReplyCache(selected, _inner->colorIndex).get();
 	if (_inner->kind == Kind::RichMessage) {
-		Ui::Text::ValidateQuotePaintCache(*cache, st::historyPagePreview);
+		Tele::ValidateShotQuotePaintCache(*cache, st::historyPagePreview);
 		Ui::Text::FillQuotePaint(p, r, *cache, st::historyPagePreview);
 		if (_inner->ripple) {
 			_inner->ripple->paint(p, r.left(), r.top(), r.width(), &cache->bg);

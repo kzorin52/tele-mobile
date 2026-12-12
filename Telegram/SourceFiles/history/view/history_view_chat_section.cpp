@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_chat_section.h"
+#include "tele/tele_bookmarks.h"
 
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
@@ -128,6 +129,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
+#include "tele/scripting/tele_script_chatui.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_shortcuts.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_rich_quote.h"
+#include "tele/tele_field_resize.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_merge_messages.h"
+#include "tele/tele_silent.h"
+#include "tele/tele_sticker_captions.h"
+#include "tele/tele_options.h"
+#include "tele/tele_save_selected.h"
+#include "tele/tele_snow.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_info.h"
@@ -403,7 +418,12 @@ ChatWidget::ChatWidget(
 					controller,
 					PremiumFeature::QuickReplies);
 			} else if (shortcutId) {
-				session().api().sendShortcutMessages(_peer, shortcutId);
+				if (Tele::SendShortcut(
+						controller->uiShow(),
+						prepareSendAction({}),
+						shortcutId)) {
+					_composeControls->cancelReplyMessage();
+				}
 				session().api().finishForwarding(prepareSendAction({}));
 				if (const auto field = _composeControls->fieldForMention()) {
 					_composeControls->setText(field->getTextWithTagsPart(
@@ -498,6 +518,14 @@ ChatWidget::ChatWidget(
 	) | rpl::on_next([=] {
 		confirmForwardSelected();
 	}, _topBar->lifetime());
+	_topBar->teleSaveSelectionRequest(
+	) | rpl::on_next([=](not_null<QWidget*> button) {
+		Tele::ShowSaveSelectedMenu(
+			button,
+			this->controller(),
+			_inner->getSelectedIds(),
+			crl::guard(this, [=] { clearSelected(); }));
+	}, _topBar->lifetime());
 	_topBar->clearSelectionRequest(
 	) | rpl::on_next([=] {
 		clearSelected();
@@ -560,15 +588,37 @@ ChatWidget::ChatWidget(
 				showAtStart();
 			},
 			.showAtPosition = [=](Data::MessagePosition position) {
-				showAtPosition(position);
+				const auto thread = cornerButtonsThread();
+				showAtPosition(
+					position,
+					thread
+						? Tele::ReturnOriginBeforeJump(thread)
+						: FullMsgId());
 			},
 			.preparePinnedClickContext = [=](FullMsgId itemId) {
 				return _inner->prepareClickHandlerContext(itemId);
 			},
 		});
+	_scriptBanners = Tele::Scripting::MakeChatBanners(
+		this,
+		_history->peer,
+		[=] { updateControlsGeometry(); });
+	Tele::Scripting::TrackComposeSurface(this, &controller->session(), {
+		.peer = [=] { return _history->peer.get(); },
+		.attach = [=](Ui::PreparedList &&list) {
+			return confirmSendingFiles(std::move(list));
+		},
+	});
 	_scroll->move(0, _topBar->height());
 	_scroll->show();
 	_scroll->setOverscrollBg(QColor(0, 0, 0, 0));
+	Tele::SetupSnow({
+		.widget = this,
+		.area = [=] {
+			return _scroll->isHidden() ? QRect() : _scroll->geometry();
+		},
+		.theme = [=] { return _theme.get(); },
+	});
 	_scroll->setOverscrollEdges([=] {
 		return _inner->loadedAtTopKnown() && _inner->loadedAtTop();
 	}, [=] {
@@ -777,7 +827,8 @@ ChatWidget::ChatWidget(
 					cancelledSuggest = cancelSuggestPost();
 				}
 			}
-			if (action.options.scheduled) {
+			if (action.options.scheduled
+				&& !Tele::IsGhostScheduled(action)) {
 				if (_topic) {
 					crl::on_main(this, [=, t = _topic] {
 						controller->showSection(
@@ -834,6 +885,8 @@ ChatWidget::ChatWidget(
 	setupComposeControls();
 	setupComposeStash();
 	setupShortcuts();
+	_composeControls->setupTeleDrafts();
+	_composeControls->setupTeleDocked();
 	setupSwipeReplyAndBack();
 
 	if (mode() != Mode::Sublist) {
@@ -1609,6 +1662,12 @@ void ChatWidget::setupComposeControls() {
 		const auto allWithoutPolls = Data::AllSendRestrictions()
 			& ~ChatRestriction::SendPolls;
 		const auto topic = resolvedTopic();
+		if (const auto kept = Tele::KeptThreadError(topic); !kept.isEmpty()) {
+			return Controls::WriteRestriction{
+				.text = kept,
+				.type = Controls::WriteRestrictionType::Rights,
+			};
+		}
 		const auto canSendAnything = topic
 			? Data::CanSendAnyOf(topic, allWithoutPolls)
 			: Data::CanSendAnyOf(_peer, allWithoutPolls);
@@ -1925,6 +1984,9 @@ void ChatWidget::setupComposeControls() {
 
 void ChatWidget::setupSwipeReplyAndBack() {
 	const auto can = [=](not_null<HistoryItem*> still) {
+		if (Tele::SkipReplyTo(still)) {
+			return false;
+		}
 		const auto canSendReply = CanSendResolved(
 			_peer,
 			resolvedTopic(),
@@ -1995,6 +2057,9 @@ void ChatWidget::setupSwipeReplyAndBack() {
 		if (_inner->elementInSelectionMode(nullptr).inSelectionMode) {
 			return result;
 		}
+		if (Tele::NoSwipeReply()) {
+			return result;
+		}
 		const auto view = _inner->lookupItemByY(data.cursorPosition.y());
 		if (!view
 			|| (!view->data()->isRegular()
@@ -2021,16 +2086,23 @@ void ChatWidget::setupSwipeReplyAndBack() {
 			const auto view = still
 				? _inner->viewByPosition(still->position())
 				: nullptr;
-			const auto selected = (still && view)
+			auto selected = (still && view)
 				? view->selectedReplyQuote(
 					_inner->getSelectedTextSelection(still))
 				: SelectedQuote();
+			const auto rich = Tele::TakeRichQuote(
+				selected,
+				view,
+				still
+					? _inner->getSelectedTextSelection(still)
+					: MessageSelection());
 			const auto exact = selected.item
 				? selected.item
 				: show->session().data().message(itemId);
 			if (!exact) {
 				return;
 			}
+			Tele::RequestRichQuote(exact->fullId(), rich);
 			Window::ActivateWindow(controller());
 			_inner->replyToMessageRequestNotify({
 				.messageId = exact->fullId(),
@@ -2116,6 +2188,17 @@ bool ChatWidget::confirmSendingFiles(
 		not_null<const QMimeData*> data,
 		std::optional<bool> overrideSendImagesAsPhotos,
 		const QString &insertTextOnCancel) {
+	if (_history && Tele::Scripting::InterceptDrop(
+			_history->peer,
+			data,
+			crl::guard(this, [=](not_null<const QMimeData*> copy) {
+				confirmSendingFiles(
+					copy,
+					overrideSendImagesAsPhotos,
+					insertTextOnCancel);
+			}))) {
+		return true;
+	}
 	if (_composeSearch) {
 		_composeSearch->hideAnimated();
 	}
@@ -2175,6 +2258,8 @@ bool ChatWidget::confirmSendingFiles(
 		return true;
 	} else if (monoforumReplyMissing() || showSendingFilesError(list)) {
 		return false;
+	} else if (_composeControls->teleDockFiles(list)) {
+		return true;
 	}
 
 	auto box = Box<SendFilesBox>(
@@ -2500,6 +2585,11 @@ void ChatWidget::send(Api::SendOptions options) {
 	} else if (const auto page = _composeControls->shownRichMessage()) {
 		sendRichDraft(page, options);
 		return;
+	} else if (Tele::SendShortcutByName(
+			_composeControls->fieldForMention(),
+			_peer,
+			options)) {
+		return;
 	}
 	if (!options.scheduled) {
 		auto message = Api::MessageToSend(prepareSendAction(options));
@@ -2755,6 +2845,7 @@ void ChatWidget::sendTextWithTags(
 	}
 
 	auto message = Api::MessageToSend(prepareSendAction(options));
+	message.action.options.teleMerge = true;
 	message.textWithTags = textWithTags;
 	if (useCurrentWebPageDraft) {
 		message.webPage = _composeControls->webPageDraft();
@@ -2805,7 +2896,10 @@ void ChatWidget::sendTextWithTags(
 
 	const auto field = _composeControls->fieldForMention();
 	auto wasScrollBottom = std::optional<int>();
-	if (field && hasText && message.webPage.url.isEmpty()) {
+	if (field
+		&& hasText
+		&& message.webPage.url.isEmpty()
+		&& !Tele::WouldMerge(message)) {
 		auto from = Ui::PrepareTextSending(
 			field,
 			textWithTags,
@@ -3081,17 +3175,21 @@ void ChatWidget::validateSubsectionTabs() {
 		_subsectionTabs = nullptr;
 		updateControlsGeometry();
 	}, _subsectionTabsLifetime);
+	const auto sidebarMode = [=]() -> std::optional<ElementChatMode> {
+		if (!_subsectionTabs->leftSkip()) {
+			return std::nullopt;
+		}
+		return (_peer->isMegagroup() && _peer->forum())
+			? ElementChatMode::Default
+			: ElementChatMode::Narrow;
+	};
 	_subsectionTabs->layoutRequests() | rpl::on_next([=] {
-		_inner->overrideChatMode((_subsectionTabs->leftSkip() > 0)
-			? ElementChatMode::Narrow
-			: std::optional<ElementChatMode>());
+		_inner->overrideChatMode(sidebarMode());
 		updateControlsGeometry();
 		updateSubsectionTabsGeometry();
 		orderWidgets();
 	}, _subsectionTabsLifetime);
-	_inner->overrideChatMode((_subsectionTabs->leftSkip() > 0)
-		? ElementChatMode::Narrow
-		: std::optional<ElementChatMode>());
+	_inner->overrideChatMode(sidebarMode());
 	updateControlsGeometry();
 	updateSubsectionTabsGeometry();
 	orderWidgets();
@@ -3386,12 +3484,24 @@ bool ChatWidget::sendExistingDocument(
 		}
 	}
 
+	const auto teleCaption = Tele::TakeStickerCaption(
+		messageToSend,
+		document,
+		_composeControls->fieldForMention(),
+		_composeControls->isEditingMessage(),
+		controller()->uiShow());
+	if (teleCaption == Tele::StickerCaptionTake::TooLong) {
+		return false;
+	}
 	const auto options = messageToSend.action.options;
 	Api::SendExistingDocument(
 		std::move(messageToSend),
 		document,
 		localId);
 
+	if (teleCaption == Tele::StickerCaptionTake::Taken) {
+		_composeControls->clear();
+	}
 	_composeControls->clearFieldAfterStickerSend();
 	_composeControls->cancelReplyMessage();
 	finishSending(options);
@@ -3494,7 +3604,7 @@ void ChatWidget::sendInlineResult(
 
 	session().api().sendInlineResult(
 		bot,
-		result.get(),
+		result,
 		action,
 		localMessageId);
 
@@ -3531,6 +3641,7 @@ SendMenu::Details ChatWidget::sendMenuDetails() const {
 			: _history)->peer->id.value,
 		.bareTopicRootId = _topic ? _topic->rootId().bare : 0,
 		.effectAllowed = _peer->isUser(),
+		.silentByDefault = Tele::SilentChatChoice(_peer),
 	};
 }
 
@@ -3762,7 +3873,7 @@ int ChatWidget::computeMaxFieldHeightForKeyboard(
 		- (2 * st::historySendPadding)
 		- st::historyReplyHeight;
 	return std::min(
-		st::historyComposeFieldMaxHeight,
+		Tele::FieldMaxHeight(this),
 		std::max(0, available));
 }
 
@@ -3928,7 +4039,10 @@ void ChatWidget::refreshUnreadCountBadge(std::optional<int> count) {
 
 void ChatWidget::cornerButtonsShowAtPosition(
 		Data::MessagePosition position) {
-	showAtPosition(position);
+	showAtPosition((position == Data::UnreadMessagePosition
+		&& Tele::HideRead(_history->peer))
+		? Data::MaxMessagePosition
+		: position);
 }
 
 Data::Thread *ChatWidget::cornerButtonsThread() {
@@ -4735,7 +4849,12 @@ void ChatWidget::updateControlsGeometry() {
 		+ (_subsectionTabs ? _subsectionTabs->topSkip() : 0);
 	_topControls->move(tabsLeftSkip, topControlsTop);
 	_topControls->resizeToWidth(innerWidth);
-	const auto top = topControlsTop + _topControls->height();
+	auto top = topControlsTop + _topControls->height();
+	if (_scriptBanners) {
+		_scriptBanners->move(tabsLeftSkip, top);
+		_scriptBanners->resizeToWidth(innerWidth);
+		top += _scriptBanners->height();
+	}
 
 	auto bottom = height();
 	const auto bottomHeight = _bottom->contentHeight();
@@ -4773,7 +4892,7 @@ void ChatWidget::updateControlsGeometry() {
 			bottom -= kbHeight;
 		} else {
 			_composeControls->setFieldMaxHeight(
-				st::historyComposeFieldMaxHeight);
+				Tele::FieldMaxHeight(this));
 		}
 		if (!bottomHeight) {
 			bottom -= _composeControls->heightCurrent();
@@ -4861,6 +4980,7 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 	const auto bg = e->rect().intersected(
 		QRect(0, aboveHeight, width(), height() - aboveHeight));
 	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);
+	Tele::PaintSnow(this, bg);
 
 	if (_suggestOptions && !_bottom->isButtonActive()) {
 		auto p = QPainter(this);
@@ -5535,6 +5655,7 @@ void ChatWidget::listSelectionChanged(SelectedItems &&items) {
 			++state.canForwardCount;
 		}
 	}
+	state.teleSaveCount = Tele::CountSaveSelected(&session(), items);
 	_topBar->showSelected(state);
 	if (_chooseForReport && _chooseForReport->active) {
 		_bottom->updateReportMessagesText(state.count);
@@ -6669,7 +6790,13 @@ void ChatWidget::searchInTopic() {
 		) | rpl::on_next([=](Activation activation) {
 			auto params = Window::SectionShow();
 			params.highlight = Window::SearchHighlightId(activation.query);
-			showAtPosition(activation.item->position(), {}, params);
+			const auto thread = cornerButtonsThread();
+			showAtPosition(
+				activation.item->position(),
+				thread
+					? Tele::ReturnOriginBeforeJump(thread)
+					: FullMsgId(),
+				params);
 		}, _composeSearch->lifetime());
 
 		_composeSearch->destroyRequests(
@@ -6724,7 +6851,13 @@ bool ChatWidget::searchInChatEmbedded(
 					anim::type::instant);
 				params.highlight = Window::SearchHighlightId(
 					activation.query);
-				showAtPosition(activation.item->position(), {}, params);
+				const auto thread = cornerButtonsThread();
+				showAtPosition(
+					activation.item->position(),
+					thread
+						? Tele::ReturnOriginBeforeJump(thread)
+						: FullMsgId(),
+					params);
 			}, _composeSearch->lifetime());
 
 			_composeSearch->destroyRequests(

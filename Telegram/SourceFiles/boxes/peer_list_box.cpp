@@ -23,6 +23,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mainwidget.h"
 #include "storage/file_download.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_search_translit.h"
+#include "tele/tele_username_aliases.h"
 #include "ui/effects/outline_segments.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/effects/round_checkbox.h"
@@ -84,7 +87,7 @@ PaintRoundImageCallback ForceRoundUserpicCallback(not_null<PeerData*> peer) {
 		peer->paintUserpicLeft(q, userpic, 0, 0, outerWidth, size);
 		q.end();
 
-		*cache = Images::Circle(std::move(*cache));
+		*cache = Tele::ShapeAvatar(std::move(*cache));
 		p.drawImage(x, y, *cache);
 	};
 }
@@ -1111,7 +1114,7 @@ void PeerListRow::paintDisabledCheckUserpic(
 				* Ui::ForumUserpicRadiusMultiplier();
 			p.drawRoundedRect(userpicEllipse, radius, radius);
 		} else {
-			p.drawEllipse(userpicEllipse);
+			Tele::DrawAvatarShape(p, userpicEllipse);
 		}
 
 		p.setPen(iconBorderPen);
@@ -1209,12 +1212,15 @@ PeerListContent::PeerListContent(
 		| UpdateFlag::Photo
 		| UpdateFlag::EmojiStatus
 		| UpdateFlag::BarSettings
+		| UpdateFlag::VerifyInfo
 	) | rpl::on_next([=](const Data::PeerUpdate &update) {
 		if (update.flags & UpdateFlag::Name) {
 			handleNameChanged(update.peer);
 		}
 		if (update.flags & UpdateFlag::Photo) {
 			invalidateLoadedUserpics();
+			this->update();
+		} else if (update.flags & UpdateFlag::VerifyInfo) {
 			this->update();
 		}
 		if (update.flags & UpdateFlag::BarSettings) {
@@ -2527,37 +2533,52 @@ void PeerListContent::searchQueryChanged(QString query) {
 		if (_controller->searchInLocal() && !searchWordsList.isEmpty()) {
 			Assert(_hiddenRows.empty());
 
+			const auto searchQuery = ::Tele::PrepareSearchQuery(
+				searchWordsList);
 			auto minimalList = (const std::vector<not_null<PeerListRow*>>*)nullptr;
-			for (const auto &searchWord : searchWordsList) {
-				auto searchWordStart = searchWord[0].toLower();
-				auto it = _searchIndex.find(searchWordStart);
-				if (it == _searchIndex.cend()) {
+			auto combined = std::vector<not_null<PeerListRow*>>();
+			auto smallest = size_t();
+			for (const auto &forms : searchQuery) {
+				auto lists = std::vector<const std::vector<not_null<PeerListRow*>>*>();
+				auto size = size_t();
+				for (const auto letter : ::Tele::SearchFirstLetters(forms)) {
+					const auto it = _searchIndex.find(letter.toLower());
+					if (it != _searchIndex.cend()) {
+						lists.push_back(&it->second);
+						size += it->second.size();
+					}
+				}
+				if (lists.empty()) {
 					// Some word can't be found in any row.
 					minimalList = nullptr;
 					break;
-				} else if (!minimalList || minimalList->size() > it->second.size()) {
-					minimalList = &it->second;
+				} else if (!minimalList || smallest > size) {
+					smallest = size;
+					if (lists.size() == 1) {
+						minimalList = lists.front();
+					} else {
+						auto candidates = base::flat_set<not_null<PeerListRow*>>();
+						for (const auto list : lists) {
+							for (const auto &row : *list) {
+								candidates.emplace(row);
+							}
+						}
+						combined.clear();
+						for (const auto &row : _rows) {
+							if (candidates.contains(row.get())) {
+								combined.push_back(row.get());
+							}
+						}
+						minimalList = &combined;
+					}
 				}
 			}
 			if (minimalList) {
-				auto searchWordInNames = [](
-						not_null<PeerListRow*> row,
-						const QString &searchWord) {
-					for (auto &nameWord : row->generateNameWords()) {
-						if (nameWord.startsWith(searchWord)) {
-							return true;
-						}
-					}
-					return false;
-				};
 				auto allSearchWordsInNames = [&](
 						not_null<PeerListRow*> row) {
-					for (const auto &searchWord : searchWordsList) {
-						if (!searchWordInNames(row, searchWord)) {
-							return false;
-						}
-					}
-					return true;
+					return ::Tele::MatchesSearchQuery(
+						row->generateNameWords(),
+						searchQuery);
 				};
 
 				_filterResults.reserve(minimalList->size());
@@ -2566,6 +2587,19 @@ void PeerListContent::searchQueryChanged(QString query) {
 						_filterResults.push_back(row);
 					}
 				}
+			}
+			const auto aliased = ::Tele::UsernameAliasPeers(
+				&_controller->session(),
+				query);
+			for (const auto &peer : aliased | ranges::views::reverse) {
+				const auto row = findRow(peer->id.value);
+				if (!row || row->special() || row->peer() != peer) {
+					continue;
+				}
+				_filterResults.erase(
+					ranges::remove(_filterResults, not_null(row)),
+					end(_filterResults));
+				_filterResults.insert(begin(_filterResults), row);
 			}
 		}
 		if (_controller->hasComplexSearch()) {

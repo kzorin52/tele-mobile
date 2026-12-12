@@ -10,6 +10,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/algorithm.h"
 #include "base/weak_ptr.h"
 #include "boxes/translate_box.h"
+#include "data/data_peer.h"
+#include "history/history.h"
 #include "lang/lang_keys.h"
 #include "lang/translate_provider.h"
 #include "ui/painter.h"
@@ -106,6 +108,7 @@ void RecognitionTranslation::translate(
 				length = 0;
 			}
 			batches.back().requests.push_back({
+				.peerId = history ? uint64(history->peer->id.value) : 0,
 				.text = { line.mid(offset, count) },
 			});
 			parts.push_back({ .row = row });

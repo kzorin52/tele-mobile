@@ -79,6 +79,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/toast/toast.h"
 #include "ui/emoji_config.h"
 #include "window/window_session_controller.h" // SessionController::uiShow.
+#include "tele/tele_options.h"
+#include "tele/tele_spoilers.h"
+#include "tele/tele_sticker_captions.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -957,7 +960,8 @@ ItemPreview MediaPhoto::toPreview(ToPreviewOptions options) const {
 	const auto radius = _chat
 		? ImageRoundRadius::Ellipse
 		: ImageRoundRadius::Small;
-	const auto spoilered = hasSpoilerForPreview();
+	const auto spoilered = hasSpoilerForPreview()
+		&& !::Tele::RevealPreviewSpoiler(this, options);
 	if (auto found = FindCachedPreview(
 			options.existing,
 			_photo,
@@ -1215,12 +1219,13 @@ ItemPreview MediaFile::toPreview(ToPreviewOptions options) const {
 		}
 	}
 	if (_document->sticker()) {
-		return Media::toPreview(options);
+		return ::Tele::StickerPreview(this, options);
 	}
 	auto images = std::vector<ItemPreviewImage>();
 	auto context = std::any();
 	const auto existing = options.existing;
-	const auto spoilered = hasSpoilerForPreview();
+	const auto spoilered = hasSpoilerForPreview()
+		&& !::Tele::RevealPreviewSpoiler(this, options);
 	const auto radius = _document->isVideoMessage()
 		? ImageRoundRadius::Ellipse
 		: ImageRoundRadius::Small;
@@ -1237,7 +1242,7 @@ ItemPreview MediaFile::toPreview(ToPreviewOptions options) const {
 					parent(),
 					media,
 					radius,
-					_spoiler)
+					_spoiler && !::Tele::RevealPreviewSpoiler(this, options))
 				; prepared || !prepared.cacheKey) {
 				images.push_back(std::move(prepared));
 				if (!prepared.cacheKey) {
@@ -1326,7 +1331,9 @@ TextWithEntities MediaFile::notificationText() const {
 		const auto text = _emoji.isEmpty()
 			? tr::lng_in_dlg_sticker(tr::now)
 			: tr::lng_in_dlg_sticker_emoji(tr::now, lt_emoji, _emoji);
-		return Ui::Text::Colorized(text);
+		return WithCaptionNotificationText(
+			text,
+			::Tele::StickerCaptionText(parent()));
 	}
 	const auto type = [&] {
 		if (_document->isVideoMessage()) {
@@ -1408,7 +1415,8 @@ TextForMimeData MediaFile::clipboardText() const {
 }
 
 bool MediaFile::allowsEditCaption() const {
-	return !_document->isVideoMessage() && !_document->sticker();
+	return (!_document->isVideoMessage() && !_document->sticker())
+		|| ::Tele::StickerCaptionEditable(_document);
 }
 
 bool MediaFile::allowsEditMedia() const {
@@ -1475,11 +1483,12 @@ bool MediaFile::updateSentMedia(const MTPMessageMedia &media) {
 		return false;
 	}
 	const auto owner = &parent()->history()->owner();
+	const auto sticker = (_document->sticker() != nullptr);
 	owner->documentConvert(_document, *content);
 	if (const auto cover = _videoCover ? data.vvideo_cover() : nullptr) {
 		owner->photoConvert(_videoCover, *cover);
 	}
-	return true;
+	return (_document->sticker() != nullptr) == sticker;
 }
 
 std::unique_ptr<HistoryView::Media> MediaFile::createView(
@@ -3060,6 +3069,9 @@ FullStoryId MediaStory::storyId() const {
 }
 
 bool MediaStory::storyExpired(bool revalidate) {
+	if (Tele::HideStories()) {
+		return true;
+	}
 	if (revalidate) {
 		const auto stories = &parent()->history()->owner().stories();
 		if (const auto maybeStory = stories->lookup(_storyId)) {
@@ -3137,6 +3149,13 @@ std::unique_ptr<HistoryView::Media> MediaStory::createView(
 		not_null<HistoryView::Element*> message,
 		not_null<HistoryItem*> realParent,
 		HistoryView::Element *replacing) {
+	if (Tele::HideStories()) {
+		if (!_mention) {
+			realParent->setText(TextWithEntities());
+		}
+		_expired = true;
+		return nullptr;
+	}
 	const auto spoiler = false;
 	const auto stories = &parent()->history()->owner().stories();
 	const auto maybeStory = stories->lookup(_storyId);

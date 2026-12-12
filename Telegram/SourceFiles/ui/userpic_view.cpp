@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/userpic_view.h"
 
+#include "tele/tele_avatar_shape.h"
 #include "ui/image/image_prepare.h"
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
@@ -32,7 +33,7 @@ constexpr auto kGap = 0.02; // Tunable.
 } // namespace
 
 float64 ForumUserpicRadiusMultiplier() {
-	return 0.3;
+	return Tele::ForumAvatarRadiusMultiplier(0.3);
 }
 
 void PaintCommunityUserpicEffect(
@@ -139,6 +140,7 @@ void ValidateUserpicCache(
 		PeerUserpicShape shape) {
 	Expects(cloud != nullptr || empty != nullptr);
 
+	shape = Tele::AvatarUserpicShape(shape);
 	const auto full = QSize(size, size);
 	const auto version = style::PaletteVersion();
 	const auto shapeValue = static_cast<uint32>(shape) & 3;
@@ -162,11 +164,11 @@ void ValidateUserpicCache(
 		if (shape == PeerUserpicShape::Monoforum) {
 			view.cached = Ui::ApplyMonoforumShape(std::move(view.cached));
 		} else if (shape == PeerUserpicShape::Forum) {
-			view.cached = Images::Round(
+			view.cached = Tele::RoundAvatar(
 				std::move(view.cached),
-				Images::CornersMask(size
+				size
 					* Ui::ForumUserpicRadiusMultiplier()
-					/ style::DevicePixelRatio()));
+					/ style::DevicePixelRatio());
 		} else {
 			view.cached = Images::Circle(std::move(view.cached));
 		}

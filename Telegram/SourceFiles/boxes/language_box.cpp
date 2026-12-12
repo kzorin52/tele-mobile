@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_ai.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -1608,7 +1609,9 @@ void LanguageBox::setupTop(not_null<Ui::VerticalLayout*> container) {
 	}
 
 	using namespace rpl::mappers;
-	auto premium = Data::AmPremiumValue(&_controller->session());
+	auto premium = Tele::Scripting::AiPremiumValue(
+		&_controller->session(),
+		Tele::Scripting::AiCapability::Translate);
 	const auto translateChat = container->add(object_ptr<Ui::SettingsButton>(
 		container,
 		tr::lng_translate_settings_chat(),
@@ -1626,7 +1629,9 @@ void LanguageBox::setupTop(not_null<Ui::VerticalLayout*> container) {
 
 	translateChat->toggledValue(
 	) | rpl::filter([=](bool checked) {
-		const auto premium = _controller->session().premium();
+		const auto premium = Tele::Scripting::AiPremium(
+			&_controller->session(),
+			Tele::Scripting::AiCapability::Translate);
 		if (checked && !premium) {
 			ShowPremiumPreviewToBuy(
 				_controller,

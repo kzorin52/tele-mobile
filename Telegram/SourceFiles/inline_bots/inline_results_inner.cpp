@@ -32,6 +32,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/scripting/tele_script_inline.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -228,7 +230,7 @@ void Inner::paintInlineItems(QPainter &p, const QRect &r) {
 	if (_mosaic.empty() && !_switchPmButton) {
 		p.setFont(st::normalFont);
 		p.setPen(st::noContactsColor);
-		p.drawText(QRect(0, 0, width(), (height() / 3) * 2 + st::normalFont->height), tr::lng_inline_bot_no_results(tr::now), style::al_center);
+		p.drawText(QRect(0, 0, width(), (height() / 3) * 2 + st::normalFont->height), Tele::Scripting::InlineEmptyText(this, tr::lng_inline_bot_no_results(tr::now)), style::al_center);
 		return;
 	}
 	const auto gifPaused = _controller->isGifPausedAtLeastFor(
@@ -244,6 +246,11 @@ void Inner::paintInlineItems(QPainter &p, const QRect &r) {
 			p,
 			r.translated(-point),
 			&context);
+		Tele::PaintSendSelection(
+			p,
+			this,
+			item,
+			QRect(0, 0, item->width(), item->height()));
 		p.translate(-point.x(), -point.y());
 	};
 	_mosaic.paint(std::move(paintItem), r);
@@ -277,6 +284,11 @@ void Inner::mouseReleaseEvent(QMouseEvent *e) {
 
 	if (_selected < 0 || _selected != pressed || !activated) {
 		return;
+	} else if (!Tele::InlineResultClickConfirmed(
+			this,
+			_mosaic.maybeItemAt(_selected),
+			activated)) {
+		return;
 	}
 
 	using namespace InlineBots::Layout;
@@ -299,6 +311,11 @@ void Inner::selectInlineResult(
 		bool open) {
 	const auto item = _mosaic.maybeItemAt(index);
 	if (!item) {
+		return;
+	} else if (Tele::Scripting::ChooseInlineScriptResult(
+			this,
+			item->getResult(),
+			options)) {
 		return;
 	}
 	const auto messageSendingFrom = [&]() -> Ui::MessageSendingAnimationFrom {
@@ -553,7 +570,7 @@ int Inner::refreshInlineRows(PeerData *queryPeer, UserData *bot, const CacheEntr
 
 	clearSelection();
 
-	Assert(_inlineBot != 0);
+	Assert(_inlineBot != 0 || Tele::Scripting::IsInlineScriptPanel(this));
 
 	_gallery = entry->gallery;
 

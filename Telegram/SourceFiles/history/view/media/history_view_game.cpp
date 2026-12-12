@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/item_text_options.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -239,7 +240,7 @@ void Game::draw(QPainter &p, const PaintContext &context) const {
 		: useColorIndex
 		? st->coloredReplyCache(selected, colorIndex).get()
 		: stm->replyCache[colorPattern].get();
-	Ui::Text::ValidateQuotePaintCache(*cache, _st);
+	Tele::ValidateShotQuotePaintCache(*cache, _st);
 	Ui::Text::FillQuotePaint(p, outer, *cache, _st);
 
 	if (_ripple) {

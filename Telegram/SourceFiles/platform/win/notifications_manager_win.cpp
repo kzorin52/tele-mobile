@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
+#include "tele/tele_avatar_shape.h"
 #include "windows_quiethours_h.h"
 #include "styles/style_chat_helpers.h"
 
@@ -90,7 +91,9 @@ crl::time LastSettingsQueryMs/* = 0*/;
 <toast launch="action=open&amp;)" + wid + LR"(">
 	<visual>
 		<binding template="ToastGeneric">
-			<image placement="appLogoOverride" hint-crop="circle" src=""/>
+			<image placement="appLogoOverride")"
+	+ std::wstring(Tele::CircleAvatars() ? LR"( hint-crop="circle")" : L"")
+	+ LR"( src=""/>
 			<text hint-maxLines="1"></text>
 			<text></text>
 			<text></text>

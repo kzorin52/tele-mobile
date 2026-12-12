@@ -54,9 +54,12 @@ private:
         bool requested = false;
         bool peersReady = false;
         bool sponsoredReady = false;
+        PeerSearchResult translit;
+        int peersPending = 0;
     };
 
     void requestPeers();
+    void requestPeers(const QString &query, bool translit);
     void requestSponsored();
 
 	void finish(PeerSearchResult result);
@@ -71,6 +74,7 @@ private:
 
 	base::flat_map<QString, CacheEntry> _cache;
 	base::flat_map<mtpRequestId, QString> _peerRequests;
+	base::flat_set<mtpRequestId> _translitRequests;
 	base::flat_map<mtpRequestId, QString> _sponsoredRequests;
 
 };

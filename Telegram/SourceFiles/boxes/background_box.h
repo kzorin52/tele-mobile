@@ -24,7 +24,8 @@ public:
 	BackgroundBox(
 		QWidget*,
 		not_null<Window::SessionController*> controller,
-		PeerData *forPeer = nullptr);
+		PeerData *forPeer = nullptr,
+		Fn<bool(const Data::WallPaper &, const QImage &)> teleApply = nullptr);
 
 protected:
 	void prepare() override;
@@ -46,5 +47,6 @@ private:
 
 	QPointer<Inner> _inner;
 	PeerData *_forPeer = nullptr;
+	Fn<bool(const Data::WallPaper &, const QImage &)> _teleApply;
 
 };

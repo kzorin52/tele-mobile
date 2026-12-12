@@ -58,6 +58,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
+#include "tele/tele_spoilers.h"
+#include "tele/tele_drafts.h"
+#include "tele/tele_round_videos.h"
+#include "tele/scripting/tele_script_ai.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -231,6 +236,7 @@ Gif::Gif(
 
 	if (_spoiler) {
 		createSpoilerLink(_spoiler.get());
+		::Tele::RevealMediaSpoiler(this, realParent, _spoiler.get());
 	}
 
 	if ((_dataMedia = _data->activeMediaView())) {
@@ -340,11 +346,18 @@ QSize Gif::countThumbSize(int &inOutWidthMax) const {
 		} else if (_data->isVideoFile()) {
 			return st::maxMediaSize;
 		} else if (_data->isVideoMessage()) {
-			return st::maxVideoMessageSize;
+			return Tele::RoundVideoSize(
+				_parent,
+				this,
+				st::maxVideoMessageSize);
 		}
 		return st::maxGifSize;
 	}();
-	const auto size = style::ConvertScale(videoSize());
+	const auto size = Tele::RoundVideoSource(
+		_parent,
+		this,
+		style::ConvertScale(videoSize()),
+		maxSize);
 	if (hostedInstantView) {
 		inOutWidthMax = std::max(inOutWidthMax, 1);
 	} else {
@@ -418,6 +431,21 @@ QSize Gif::countCurrentSize(int newWidth) {
 
 	const auto hostedInstantView = IsHostedInstantViewMedia(_parent);
 	auto thumbMaxWidth = newWidth;
+	if (Tele::RoundVideoResized(_parent, this)) {
+		const auto additional = additionalWidth();
+		thumbMaxWidth = Tele::RoundVideoFit(
+			_parent,
+			this,
+			st::maxVideoMessageSize,
+			newWidth,
+			additional);
+		setOptimalSize({
+			std::max(
+				thumbMaxWidth + additional,
+				_parent->reactionsOptimalWidth()),
+			std::max(thumbMaxWidth, int(st::minPhotoSize)),
+		});
+	}
 	const auto scaled = countThumbSize(thumbMaxWidth);
 	const auto minWidthByInfo = hostedInstantView
 		? _parent->minWidthForMedia()
@@ -556,7 +584,8 @@ bool Gif::underCursor(bool fullFeatured) const {
 }
 
 bool Gif::autoplayEnabled() const {
-	if (_parent->context() == Context::MediaEditor) {
+	if (_parent->context() == Context::MediaEditor
+		|| Tele::DraftVideoStill(_data)) {
 		return false;
 	} else if (_realParent->isSponsored()) {
 		return true;
@@ -612,7 +641,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
 	const auto cornerDownload = downloadInCorner();
-	const auto autoplay = autoplayEligible(true);
+	const auto autoplay = !context.passiveMedia && autoplayEligible(true);
 	const auto mediaEditor = (_parent->context() == Context::MediaEditor);
 	const auto activeRoundPlaying = activeRoundStreamed();
 
@@ -718,13 +747,15 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 			_seekLastFrame = QImage();
 		}
 		auto paused = context.paused || !shouldBePlaying;
+		const auto sharp = Tele::ShotSharpRatio();
 		auto request = ::Media::Streaming::FrameRequest{
 			.outer = (ScaledInstantViewMediaSize(
 				QSize(usew, painth),
 				HostedInstantViewMediaPixelScale(_parent))
-				* style::DevicePixelRatio()),
+				* (sharp ? sharp : style::DevicePixelRatio())),
 			.blurredBackground = true,
 		};
+		auto shotRounding = Images::CornersMaskRef();
 		if (isRound) {
 			if (activeRoundStreamed()) {
 				paused = false;
@@ -733,9 +764,16 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 			}
 			validateRoundingMask(request.outer);
 			request.mask = _roundingMask;
+		} else if (sharp) {
+			shotRounding = MediaRoundingMask(rounding);
 		} else {
 			request.rounding = MediaRoundingMask(rounding);
 		}
+		const auto shotRound = [&](QImage image) {
+			return (sharp && !isRound)
+				? Images::Round(std::move(image), shotRounding)
+				: image;
+		};
 		if (!activeRoundPlaying && activeOwnPlaying->instance.playerLocked()) {
 			if (activeOwnPlaying->frozenFrame.isNull()) {
 				activeOwnPlaying->frozenRequest = request;
@@ -745,7 +783,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 				activeOwnPlaying->frozenRequest = request;
 				activeOwnPlaying->frozenFrame = streamed->frame(request);
 			}
-			p.drawImage(rthumb, activeOwnPlaying->frozenFrame);
+			p.drawImage(rthumb, shotRound(activeOwnPlaying->frozenFrame));
 		} else {
 			if (activeOwnPlaying
 				&& !activeOwnPlaying->frozenFrame.isNull()) {
@@ -754,7 +792,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 			}
 
 			const auto frame = streamed->frameWithInfo(request);
-			p.drawImage(rthumb, frame.image);
+			p.drawImage(rthumb, shotRound(frame.image));
 			if (_seeking) {
 				_seekLastFrame = frame.image;
 			}
@@ -779,7 +817,8 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 	}
 
 	if (revealed < 1.) {
-		p.setOpacity(1. - revealed);
+		const auto o = p.opacity();
+		p.setOpacity(o * (1. - revealed));
 		if (!isRound) {
 			p.drawImage(rthumb, _spoiler->background);
 			fillImageSpoiler(p, _spoiler.get(), rthumb, context);
@@ -791,7 +830,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 			}
 			p.drawImage(rthumb.topLeft(), Images::Circle(std::move(frame)));
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 	if (context.selected()) {
 		if (isRound) {
@@ -835,14 +874,15 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 				(_data->loading() || _data->uploading()) ? _cancell : _savel);
 			p.setBrush(over ? st->msgDateImgBgOver() : st->msgDateImgBg());
 		}
-		p.setOpacity(radialOpacity * p.opacity());
+		const auto o = p.opacity();
+		p.setOpacity(o * radialOpacity);
 
 		{
 			auto hq = PainterHighQualityEnabler(p);
 			p.drawEllipse(inner);
 		}
 
-		p.setOpacity(radialOpacity);
+		p.setOpacity(o * radialOpacity);
 		const auto icon = [&]() -> const style::icon * {
 			switch (currentAction(true)) {
 			case Action::None:
@@ -865,7 +905,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 		} else if (icon) {
 			icon->paintInCenter(p, inner);
 		}
-		p.setOpacity(radialRevealed);
+		p.setOpacity(o * radialRevealed);
 		if (radial) {
 			QRect rinner(inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine)));
 			if (streamedForWaiting && !_data->uploading()) {
@@ -885,7 +925,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 					sti->historyFileThumbRadialFg);
 			}
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 		if (ttlRoundTransfer) {
 			PaintTtlSingleViewBadge(p, inner, _realParent, context);
 		}
@@ -1246,7 +1286,7 @@ void Gif::validateThumbCache(
 			&& (normal->width() < kUseNonBlurredThreshold)
 			&& (normal->height() < kUseNonBlurredThreshold))
 		: !videothumb;
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
 		HostedInstantViewMediaPixelScale(_parent));
@@ -1309,7 +1349,7 @@ void Gif::validateSpoilerImageCache(
 		std::optional<Ui::BubbleRounding> rounding) const {
 	Expects(_spoiler != nullptr);
 
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
 		HostedInstantViewMediaPixelScale(_parent));
@@ -1755,7 +1795,8 @@ void Gif::updatePressed(QPoint point) {
 		} else if ((point - _seekPressPoint).manhattanLength()
 				<= QApplication::startDragDistance()) {
 			return;
-		} else if (!_roundSeek->grabPoint(rthumb, _seekPressPoint)) {
+		} else if (!_roundSeek->grabPoint(rthumb, _seekPressPoint)
+			&& !Tele::RoundSeekDragGrab(rthumb, _seekPressPoint)) {
 			// Angle from near the center jumps on the smallest move.
 			_seekPressPoint = QPoint();
 			return;
@@ -1804,7 +1845,8 @@ void Gif::drawGrouped(
 		validateSpoilerImageCache(geometry.size(), rounding);
 	}
 
-	const auto autoplay = autoplayEligible(!_smallGroupPart);
+	const auto autoplay = !context.passiveMedia
+		&& autoplayEligible(!_smallGroupPart);
 	const auto canStartPlay = autoplay
 		&& !_streamed
 		&& !fullHiddenBySpoiler;
@@ -1853,11 +1895,19 @@ void Gif::drawGrouped(
 		const auto pixSize = Ui::GetImageScaleSizeForGeometry(
 			{ originalWidth, originalHeight },
 			{ scaled.width(), scaled.height() });
-		const auto ratio = style::DevicePixelRatio();
+		const auto sharp = Tele::ShotSharpRatio();
+		const auto ratio = sharp ? sharp : style::DevicePixelRatio();
 		auto request = ::Media::Streaming::FrameRequest{
 			.resize = pixSize * ratio,
 			.outer = scaled * ratio,
-			.rounding = MediaRoundingMask(rounding),
+			.rounding = (sharp
+				? Images::CornersMaskRef()
+				: MediaRoundingMask(rounding)),
+		};
+		const auto shotRound = [&](QImage image) {
+			return sharp
+				? Images::Round(std::move(image), MediaRoundingMask(rounding))
+				: image;
 		};
 		if (activeOwnPlaying->instance.playerLocked()) {
 			if (activeOwnPlaying->frozenFrame.isNull()) {
@@ -1868,13 +1918,13 @@ void Gif::drawGrouped(
 				activeOwnPlaying->frozenRequest = request;
 				activeOwnPlaying->frozenFrame = streamed->frame(request);
 			}
-			p.drawImage(geometry, activeOwnPlaying->frozenFrame);
+			p.drawImage(geometry, shotRound(activeOwnPlaying->frozenFrame));
 		} else {
 			if (activeOwnPlaying) {
 				activeOwnPlaying->frozenFrame = QImage();
 				activeOwnPlaying->frozenStatusText = QString();
 			}
-			p.drawImage(geometry, streamed->frame(request));
+			p.drawImage(geometry, shotRound(streamed->frame(request)));
 			const auto paused = context.paused
 				|| (autoplayUnderCursor() && !underCursor(!_smallGroupPart));
 			if (!paused) {
@@ -1887,22 +1937,24 @@ void Gif::drawGrouped(
 	}
 
 	if (revealed < 1.) {
-		p.setOpacity(1. - revealed);
+		const auto o = p.opacity();
+		p.setOpacity(o * (1. - revealed));
 		p.drawImage(geometry, _spoiler->background);
 		fillImageSpoiler(p, _spoiler.get(), geometry, context);
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	const auto overlayOpacity = context.selected()
 		? (1. - highlightOpacity)
 		: highlightOpacity;
 	if (overlayOpacity > 0.) {
-		p.setOpacity(overlayOpacity);
+		const auto o = p.opacity();
+		p.setOpacity(o * overlayOpacity);
 		fillImageOverlay(p, geometry, rounding, context);
 		if (!context.selected()) {
 			fillImageOverlay(p, geometry, rounding, context);
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	const auto paintInCenter = !_sensitiveSpoiler
@@ -1937,14 +1989,15 @@ void Gif::drawGrouped(
 				(_data->loading() || _data->uploading()) ? _cancell : _savel);
 			p.setBrush(over ? st->msgDateImgBgOver() : st->msgDateImgBg());
 		}
-		p.setOpacity(radialOpacity * p.opacity());
+		const auto o = p.opacity();
+		p.setOpacity(o * radialOpacity);
 
 		{
 			auto hq = PainterHighQualityEnabler(p);
 			p.drawEllipse(inner);
 		}
 
-		p.setOpacity(radialOpacity);
+		p.setOpacity(o * radialOpacity);
 		const auto icon = [&]() -> const style::icon * {
 			if (_data->waitingForAlbum()) {
 				return &sti->historyFileThumbWaiting;
@@ -1968,7 +2021,7 @@ void Gif::drawGrouped(
 				icon->paintInCenter(p, inner);
 			}
 		}
-		p.setOpacity(radialRevealed);
+		p.setOpacity(o * radialRevealed);
 		if (radial) {
 			const auto line = st::historyGroupRadialLine;
 			const auto rinner = inner.marginsRemoved({ line, line, line, line });
@@ -1989,7 +2042,7 @@ void Gif::drawGrouped(
 					sti->historyFileThumbRadialFg);
 			}
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 	if (!_smallGroupPart && !mediaEditor) {
 		drawCornerStatus(p, context, geometry.topLeft());
@@ -2257,7 +2310,8 @@ void Gif::validateGroupedCache(
 		| (uint64(height) << 32)
 		| (uint64(options) << 16)
 		| (uint64(rounding.key()) << 8)
-		| (uint64(loadLevel));
+		| (uint64(loadLevel))
+		| (uint64(Tele::ShotSharpRatio()) << 4);
 	if (*cacheKey == key) {
 		return;
 	}
@@ -2268,10 +2322,10 @@ void Gif::validateGroupedCache(
 	const auto pixSize = Ui::GetImageScaleSizeForGeometry(
 		{ originalWidth, originalHeight },
 		{ width, height });
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 
 	*cacheKey = key;
-	auto prepared = Images::Prepare(
+	auto prepared = Tele::ShotPrepare(
 		(image ? image : Image::BlankMedia().get())->original(),
 		pixSize * ratio,
 		{ .options = options, .outer = { width, height } });
@@ -2295,6 +2349,7 @@ void Gif::setStatusSize(int64 newSize) const {
 			_data->isVideoFile() ? (_data->duration() / 1000) : -2,
 			0);
 	}
+	Tele::AppendDraftVideoStatus(_data, _statusText);
 }
 
 void Gif::updateStatusText() const {
@@ -2390,6 +2445,10 @@ bool Gif::enforceBubbleWidth() const {
 }
 
 int Gif::bubbleWidthLimit() const {
+	if (Tele::RoundVideoResized(_parent, this)) {
+		return additionalWidth()
+			+ Tele::RoundVideoSize(_parent, this, st::maxVideoMessageSize);
+	}
 	if (_ephemeral.text.isEmpty()
 		|| !_data->isVideoMessage()
 		|| !isUnwrapped()) {
@@ -2751,7 +2810,9 @@ void Gif::ensureTranscribeButton() const {
 		&& !_parent->data()->isScheduled()
 		&& !_parent->data()->isAdminLogEntry()
 		&& (_parent->context() != Context::MediaEditor)
-		&& (_data->session().premium()
+		&& (Tele::Scripting::AiPremium(
+				_realParent->history()->peer,
+				Tele::Scripting::AiCapability::Transcribe)
 			|| _data->session().api().transcribes().trialsSupport())) {
 		if (!_transcribe) {
 			_transcribe = std::make_unique<TranscribeButton>(

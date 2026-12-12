@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/layers/show.h"
 #include "ui/widgets/fields/input_field.h"
+#include "tele/tele_options.h"
 
 namespace Api {
 namespace {
@@ -231,6 +232,9 @@ void TriggerAiApplyInPlace(
 		not_null<Ui::InputField*> field,
 		TextWithEntities fullFieldText,
 		Fn<void(TextWithTags textWithTags, int cursor)> applyToField) {
+	if (Tele::NoAi()) {
+		return;
+	}
 	const auto slug = AiApplyBoundSlug();
 	if (slug.isEmpty()) {
 		show->showToast(tr::lng_ai_compose_apply_unbound(tr::now));

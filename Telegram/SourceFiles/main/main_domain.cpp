@@ -27,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_vault.h"
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
+#include "tele/tele_counters.h"
+#include "tele/tele_demo.h"
 
 namespace Main {
 
@@ -194,6 +196,7 @@ void Domain::activateAfterStarting() {
 		watchSession(account.get());
 	}
 
+	Tele::Demo::StartAccount(toActivate);
 	activate(toActivate);
 	removePasscodeIfEmpty();
 }
@@ -319,10 +322,10 @@ void Domain::updateUnreadBadge() {
 	_unreadBadge = 0;
 	_unreadBadgeMuted = true;
 	for (const auto &[index, account] : _accounts) {
-		if (const auto session = account->maybeSession()) {
+		if (const auto session = Tele::CountedSession(account.get())) {
 			const auto data = &session->data();
-			_unreadBadge += data->unreadBadge();
-			if (!data->unreadBadgeMuted()) {
+			_unreadBadge += Tele::UnreadBadge(data);
+			if (!Tele::UnreadBadgeMuted(data)) {
 				_unreadBadgeMuted = false;
 			}
 		}
@@ -418,7 +421,9 @@ void Domain::watchSession(not_null<Account*> account) {
 	) | rpl::filter([=](Session *session) {
 		return session != nullptr;
 	}) | rpl::on_next([=](Session *session) {
-		session->data().unreadBadgeChanges(
+		rpl::merge(
+			session->data().unreadBadgeChanges(),
+			Tele::AppUnreadBadgeChanges()
 		) | rpl::on_next([=] {
 			scheduleUpdateUnreadBadge();
 		}, session->lifetime());

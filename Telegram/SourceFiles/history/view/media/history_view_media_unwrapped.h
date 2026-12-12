@@ -18,6 +18,10 @@ struct HistoryMessageVia;
 struct HistoryMessageReply;
 struct HistoryMessageForwarded;
 
+namespace Tele {
+class StickerCaption;
+} // namespace Tele
+
 namespace HistoryView {
 
 class Reply;
@@ -37,6 +41,9 @@ public:
 
 		[[nodiscard]] virtual ClickHandlerPtr link() {
 			return nullptr;
+		}
+		[[nodiscard]] virtual ClickHandlerPtr linkAt(QPoint point, int width) {
+			return link();
 		}
 
 		[[nodiscard]] virtual DocumentData *document() {
@@ -71,12 +78,22 @@ public:
 	UnwrappedMedia(
 		not_null<Element*> parent,
 		std::unique_ptr<Content> content);
+	~UnwrappedMedia();
 
 	void draw(QPainter &p, const PaintContext &context) const override;
 	PointState pointState(QPoint point) const override;
 	TextState textState(QPoint point, StateRequest request) const override;
 
 	bool hasTextForCopy() const override;
+	TextForMimeData selectedText(TextSelection selection) const override;
+	SelectedQuote selectedQuote(TextSelection selection) const override;
+	TextSelection selectionFromQuote(
+		const SelectedQuote &quote) const override;
+	TextSelection adjustSelection(
+		TextSelection selection,
+		TextSelectType type) const override;
+	uint16 fullSelectionLength() const override;
+	void parentTextUpdated() override;
 
 	bool toggleSelectionByHandlerClick(const ClickHandlerPtr &p) const override {
 		return true;
@@ -174,8 +191,10 @@ private:
 		QSize size) const;
 
 	const HistoryMessageForwarded *getDisplayedForwardedInfo() const;
+	[[nodiscard]] int height() const;
 
 	std::unique_ptr<Content> _content;
+	std::unique_ptr<Tele::StickerCaption> _teleCaption;
 	Ui::Text::String _ephemeralText = { 1 };
 	QSize _contentSize;
 	int _topAdded = 0;

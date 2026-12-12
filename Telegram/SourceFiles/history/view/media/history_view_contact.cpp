@@ -31,6 +31,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_peer_menu_contact.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -461,7 +463,7 @@ void Contact::draw(QPainter &p, const PaintContext &context) const {
 			context.outbg,
 			true,
 			useColorIndex ? (colorIndex + 1) : 0)];
-	Ui::Text::ValidateQuotePaintCache(*cache, _st);
+	Tele::ValidateShotQuotePaintCache(*cache, _st);
 	Ui::Text::FillQuotePaint(p, outer, *cache, _st);
 	if (backgroundEmojiData) {
 		ValidateBackgroundEmoji(
@@ -516,7 +518,7 @@ void Contact::draw(QPainter &p, const PaintContext &context) const {
 			auto hq = PainterHighQualityEnabler(p);
 			p.setBrush(context.textPalette->selectOverlay);
 			p.setPen(Qt::NoPen);
-			p.drawEllipse(left, top, _pixh, _pixh);
+			Tele::DrawAvatarShape(p, QRectF(left, top, _pixh, _pixh));
 		}
 	}
 

@@ -34,6 +34,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/localstorage.h"
 #include "support/support_helper.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_corner_buttons.h"
+#include "tele/tele_docked_media.h"
+#include "tele/tele_failed_sends.h"
+#include "tele/tele_hidden_words.h"
+#include "tele/tele_ignored.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_list_previews.h"
+#include "tele/tele_local_pins.h"
+#include "tele/tele_options.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
 #include "ui/empty_userpic.h"
@@ -76,7 +87,8 @@ const auto kPsaBadgePrefix = "cloud_lng_badge_psa_";
 	if (!history || thread->asSublist()) {
 		return false;
 	} else if (const auto user = history->peer->asUser()) {
-		return !user->lastseen().isHidden();
+		return !user->lastseen().isHidden()
+			|| (::Tele::TypingHiddenLastSeen() && !user->isBot());
 	}
 	return !history->peer->displayAsForum()
 		&& !history->amMonoforumAdmin();
@@ -237,7 +249,12 @@ int PaintBadges(
 			st::dialogsPinnedIcon,
 			context.active,
 			context.selected);
-		icon.paint(p, right - icon.width(), pinnedIconTop, context.width);
+		Tele::PaintPinnedIcon(
+			p,
+			icon,
+			right - icon.width(),
+			pinnedIconTop,
+			context.width);
 		right -= icon.width() + st::dialogsUnreadPadding;
 	}
 	if ((!narrow || (painted < 2))
@@ -468,6 +485,7 @@ void PaintRow(
 		BadgesState badgesState,
 		base::flags<Flag> flags,
 		PaintItemCallback &&paintItemCallback) {
+	const auto localPin = Tele::LocalPinPaint(entry, context.filter);
 	const auto supportMode = entry->session().supportMode();
 	if (supportMode) {
 		draft = nullptr;
@@ -619,10 +637,51 @@ void PaintRow(
 			rectForName.setLeft(rectForName.left()
 				+ chatTypeIcon->width()
 				+ st::dialogsChatTypeSkip);
+		} else if (const auto lock = ::Tele::Secret::PaintLock(
+				p,
+				from,
+				rectForName.topLeft(),
+				context.width,
+				context.active,
+				context.selected)) {
+			rectForName.setLeft(rectForName.left()
+				+ lock
+				+ st::dialogsChatTypeSkip);
 		}
 	}
+	if (const auto skip = ::Tele::PaintKeptChatMark(
+			p,
+			entry,
+			rectForName.topLeft(),
+			context.active,
+			context.selected)) {
+		rectForName.setLeft(rectForName.left() + skip);
+	}
 	auto texttop = context.st->textTop;
-	if (const auto folder = entry->asFolder()) {
+	if (::Tele::CompactListRow(*context.st)) {
+		rectForName.setWidth(PaintWideCounter(
+			p,
+			context,
+			badgesState,
+			texttop,
+			rectForName.width(),
+			(badgesState.empty()
+				&& entry->isPinnedDialog(context.filter)
+				&& (context.filter || !entry->fixedOnTopIndex()))));
+		if (!promoted
+			&& (thread || sublist)
+			&& !CommunityListInfo(history)
+			&& (draft || (item && !item->isEmpty()))) {
+			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
+		}
+		if (draft) {
+			::Tele::PaintCompactDraft(
+				p,
+				rectForName,
+				context.active,
+				context.selected);
+		}
+	} else if (const auto folder = entry->asFolder()) {
 		const auto availableWidth = PaintWideCounter(
 			p,
 			context,
@@ -694,8 +753,9 @@ void PaintRow(
 				st::dialogsPinnedIcon,
 				context.active,
 				context.selected);
-			icon.paint(
+			Tele::PaintPinnedIcon(
 				p,
+				icon,
 				context.width - context.st->padding.right() - icon.width(),
 				texttop,
 				context.width);
@@ -796,7 +856,7 @@ void PaintRow(
 				st::dialogsPinnedIcon,
 				context.active,
 				context.selected);
-			icon.paint(p, context.width - context.st->padding.right() - icon.width(), texttop, context.width);
+			Tele::PaintPinnedIcon(p, icon, context.width - context.st->padding.right() - icon.width(), texttop, context.width);
 			availableWidth -= icon.width() + st::dialogsUnreadPadding;
 		}
 
@@ -841,8 +901,9 @@ void PaintRow(
 				st::dialogsPinnedIcon,
 				context.active,
 				context.selected);
-			icon.paint(
+			Tele::PaintPinnedIcon(
 				p,
+				icon,
 				context.width - context.st->padding.right() - icon.width(),
 				texttop,
 				context.width);
@@ -890,6 +951,14 @@ void PaintRow(
 	if (sendStateIcon) {
 		rectForName.setWidth(rectForName.width() - st::dialogsSendStateSkip);
 		sendStateIcon->paint(p, rectForName.topLeft() + QPoint(rectForName.width(), 0), context.width);
+		if (!draft && item && item->hasFailed()) {
+			Tele::PaintFailedIcon(
+				p,
+				*sendStateIcon,
+				rectForName.topLeft() + QPoint(rectForName.width(), 0),
+				{ 8, 4 },
+				context.width);
+		}
 	}
 
 	p.setFont(st::semiboldFont);
@@ -977,6 +1046,14 @@ void PaintRow(
 					- muteIcon.width()
 					- st::dialogsMuteIconSkip);
 		}
+		const auto scriptLabel = context.search
+			? QString()
+			: Tele::Scripting::ListLabel(from);
+		const auto scriptLabelWidth = scriptLabel.isEmpty()
+			? 0
+			: (st::dialogsTextFont->width(scriptLabel)
+				+ st::dialogsMuteIconSkip);
+		rectForName.setWidth(rectForName.width() - scriptLabelWidth);
 		auto badgeWidth = 0;
 		if ((history || sublist) && !context.search) {
 			const auto widthBefore = rectForName.width();
@@ -1008,6 +1085,35 @@ void PaintRow(
 			const auto muteTop = rectForName.top()
 				+ (st::semiboldFont->height - muteIcon.height()) / 2;
 			muteIcon.paint(p, muteLeft, muteTop, context.width);
+		}
+		if (scriptLabelWidth) {
+			const auto nameW = std::min(
+				rowName.maxWidth(),
+				rectForName.width());
+			const auto muteW = drawMuteIcon
+				? (ThreeStateIcon(
+					st::dialogsMuteIcon,
+					context.active,
+					context.selected).width() + st::dialogsMuteIconSkip)
+				: 0;
+			p.setFont(st::dialogsTextFont);
+			p.setPen(context.active
+				? st::dialogsTextFgServiceActive
+				: context.selected
+				? st::dialogsTextFgServiceOver
+				: st::dialogsTextFgService);
+			Ui::DrawTextLeft(
+				p,
+				rectForName.left()
+					+ nameW
+					+ badgeWidth
+					+ muteW
+					+ st::dialogsMuteIconSkip,
+				rectForName.top()
+					+ (st::semiboldFont->height
+						- st::dialogsTextFont->height) / 2,
+				context.width,
+				scriptLabel);
 		}
 	} else if (hiddenSenderInfo) {
 		p.setPen(context.active
@@ -1170,7 +1276,8 @@ void RowPainter::Paint(
 	const auto thread = row->thread();
 	const auto sublist = row->sublist();
 	const auto peer = history ? history->peer.get() : nullptr;
-	const auto badgesState = entry->chatListBadgesState();
+	const auto badgesState = Tele::VisibleUnreadBadges(
+		entry->chatListBadgesState());
 	entry->chatListPreloadData(); // Allow chat list message resolve.
 	const auto canonicalItem = entry->chatListMessage();
 	const auto item = history
@@ -1189,6 +1296,8 @@ void RowPainter::Paint(
 				thread->monoforumPeerId());
 			if (!Data::DraftIsNull(draft)) {
 				return draft;
+			} else if (const auto docked = Tele::DockedListDraft(thread)) {
+				return docked;
 			}
 		}
 		return nullptr;
@@ -1258,12 +1367,33 @@ void RowPainter::Paint(
 				color,
 				context.now)
 			: false;
+		const auto scriptPreview = actionWasPainted
+			? QString()
+			: Tele::Scripting::ListPreview(peer);
+		if (!scriptPreview.isEmpty()) {
+			p.setFont(st::dialogsTextFont);
+			p.setPen(context.active
+				? st::dialogsTextFgActive
+				: context.selected
+				? st::dialogsTextFgOver
+				: st::dialogsTextFg);
+			Ui::DrawTextLeft(
+				p,
+				rect.x(),
+				rect.y(),
+				context.width,
+				st::dialogsTextFont->elided(scriptPreview, rect.width()));
+			return;
+		}
 		const auto view = actionWasPainted
 			? nullptr
 			: thread
 			? &thread->lastItemDialogsView()
 			: nullptr;
-		if (view) {
+		const auto shown = view
+			? Tele::ShownChatListMessage(entry, item)
+			: nullptr;
+		if (shown) {
 			const auto forum = (peer && context.st->topicsHeight)
 				? peer->forum()
 				: nullptr;
@@ -1272,12 +1402,12 @@ void RowPainter::Paint(
 				: nullptr;
 			const auto plain = (forum || monoforum)
 				&& !PreviewInCanonicalTopic(
-					item,
+					shown,
 					canonicalItem,
 					forum != nullptr);
-			if (plain || !view->prepared(item, forum, monoforum)) {
+			if (plain || !view->prepared(shown, forum, monoforum)) {
 				view->prepare(
-					item,
+					shown,
 					plain ? nullptr : forum,
 					plain ? nullptr : monoforum,
 					[=] { entry->updateChatListEntry(); },
@@ -1359,7 +1489,7 @@ void RowPainter::Paint(
 	previewOptions.searchLowerText = context.searchLowerText;
 
 	const auto badgesState = context.displayUnreadInfo
-		? entry->chatListBadgesState()
+		? Tele::VisibleUnreadBadges(entry->chatListBadgesState())
 		: BadgesState();
 	const auto displayPinnedIcon = false;
 

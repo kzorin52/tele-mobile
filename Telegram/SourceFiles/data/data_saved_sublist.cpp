@@ -25,6 +25,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_unread_things.h"
 #include "main/main_session.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_send_order.h"
 #include "window/notifications_manager.h"
 
 #include <QtGui/QPainter>
@@ -137,6 +140,7 @@ rpl::producer<MessagesSlice> SavedSublist::source(
 		int limitAfter) {
 	const auto around = aroundId.fullId.msg;
 	return [=](auto consumer) {
+		const auto history = owningHistory();
 		auto lifetime = rpl::lifetime();
 		const auto viewer = lifetime.make_state<Viewer>();
 		const auto push = [=] {
@@ -162,7 +166,6 @@ rpl::producer<MessagesSlice> SavedSublist::source(
 		viewer->limitBefore = limitBefore;
 		viewer->limitAfter = limitAfter;
 
-		const auto history = owningHistory();
 		history->session().changes().historyUpdates(
 			history,
 			HistoryUpdate::Flag::ClientSideMessages
@@ -171,8 +174,25 @@ rpl::producer<MessagesSlice> SavedSublist::source(
 		_listChanges.events(
 		) | rpl::on_next(pushDelayed, lifetime);
 
+		Tele::KeptDeletedChanges(
+			owningHistory()
+		) | rpl::on_next(pushDelayed, lifetime);
+
 		_instantChanges.events(
 		) | rpl::on_next(pushInstant, lifetime);
+
+		history->owner().itemIdChanged(
+		) | rpl::filter([=](const Session::IdChange &event) {
+			return event.newId.peer == history->peer->id;
+		}) | rpl::on_next([=](const Session::IdChange &event) {
+			Tele::RewriteMessageIds(
+				&viewer->slice,
+				FullMsgId(event.newId.peer, event.oldId),
+				event.newId);
+			if (viewer->around == event.oldId) {
+				viewer->around = event.newId.msg;
+			}
+		}, lifetime);
 
 		pushInstant();
 		return lifetime;
@@ -298,6 +318,11 @@ void SavedSublist::readTillEnd() {
 }
 
 bool SavedSublist::buildFromData(not_null<Viewer*> viewer) {
+	const auto keptBelongs = [=](not_null<const HistoryItem*> item) {
+		return (item->sublistPeerId() == sublistPeer()->id)
+			&& !(owningHistory()->peer->isSelf()
+				&& Tele::RestoredFromDisk(item));
+	};
 	if (_list.empty() && _skippedBefore == 0 && _skippedAfter == 0) {
 		viewer->slice.ids.clear();
 		viewer->slice.nearestToAround = FullMsgId();
@@ -305,6 +330,15 @@ bool SavedSublist::buildFromData(not_null<Viewer*> viewer) {
 			= viewer->slice.skippedBefore
 			= viewer->slice.skippedAfter
 			= 0;
+		viewer->slice.fullCount = Tele::AddKeptToSlice(
+			owningHistory(),
+			viewer->slice.ids,
+			_list,
+			0,
+			0,
+			true,
+			true,
+			keptBelongs);
 		ranges::reverse(viewer->slice.ids);
 		return true;
 	}
@@ -352,7 +386,19 @@ bool SavedSublist::buildFromData(not_null<Viewer*> viewer) {
 		peerId,
 		nearestToAround.value_or(
 			slice->ids.empty() ? 0 : slice->ids.back().msg));
+	const auto kept = Tele::AddKeptToSlice(
+		owningHistory(),
+		slice->ids,
+		_list,
+		int(i - begin(_list)) - useAfter,
+		int(i - begin(_list)) + useBefore,
+		(_skippedBefore == 0),
+		(_skippedAfter == 0),
+		keptBelongs);
 	slice->fullCount = _fullCount.current();
+	if (kept && slice->fullCount) {
+		*slice->fullCount += kept;
+	}
 
 	ranges::reverse(viewer->slice.ids);
 
@@ -657,6 +703,9 @@ void SavedSublist::sendReadTillRequest() {
 	}
 	const auto api = &_parent->session().api();
 	api->request(base::take(_readRequestId)).cancel();
+	if (Tele::HideRead(parentChat)) {
+		return;
+	}
 
 	_sentReadTill = computeInboxReadTillFull();
 	_readRequestId = api->request(MTPmessages_ReadSavedHistory(

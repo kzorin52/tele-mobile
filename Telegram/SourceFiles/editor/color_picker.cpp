@@ -10,6 +10,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
+#include "tele/tele_editor_brush.h"
+#include "tele/tele_editor_eyedropper.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/color_editor.h"
 #include "ui/abstract_button.h"
@@ -595,6 +597,16 @@ void ColorPicker::setColor(const QColor &color) {
 	}
 }
 
+void ColorPicker::applyColor(const QColor &color) {
+	_brush.color = color;
+	storeCurrentBrush();
+	updateColorButtonColor(_brush.color, true);
+	rebuildPalette();
+	_colorButton->update();
+	_saveBrushRequests.fire_copy(_brush);
+	setPaletteVisible(false);
+}
+
 void ColorPicker::setToolSelectionVisible(bool visible) {
 	_toolSelectionSuppressed = !visible;
 	_toolSelection->setVisible(visible);
@@ -752,6 +764,10 @@ rpl::producer<> ColorPicker::toolClicks() const {
 	return _toolClicks.events();
 }
 
+rpl::producer<> ColorPicker::eyedropperRequests() const {
+	return _eyedropperRequests.events();
+}
+
 bool ColorPicker::preventHandleKeyPress() const {
 	return _sizeControl->isVisible()
 		&& (_sizeControlAnimation.animating() || _sizeDown.pressed);
@@ -784,7 +800,7 @@ void ColorPicker::rebuildPalette() {
 		const auto count = int(colors.size());
 		const auto paletteWidth = count * size
 			+ (count - 1) * gap
-			+ (gap + size);
+			+ (gap + size) * 2;
 		if (paletteWidth > barWidth && colors.size() > 2) {
 			colors.erase(colors.end() - 2);
 		}
@@ -851,6 +867,9 @@ void ColorPicker::rebuildPalette() {
 		}));
 	});
 	_palettePlus->show();
+	_paletteEyedropper = Tele::MakeEditorEyedropperButton(
+		_paletteWrap,
+		[=] { _eyedropperRequests.fire({}); });
 	updatePaletteGeometry();
 }
 
@@ -864,7 +883,7 @@ void ColorPicker::updatePaletteGeometry() {
 	const auto plusSize = size;
 	const auto width = (count * size)
 		+ ((count > 0) ? (count - 1) * gap : 0)
-		+ gap + plusSize;
+		+ (gap + plusSize) * 2;
 	const auto height = std::max(size, plusSize);
 
 	_paletteWrap->resize(width, height);
@@ -877,6 +896,10 @@ void ColorPicker::updatePaletteGeometry() {
 	if (_palettePlus) {
 		_palettePlus->resize(plusSize, plusSize);
 		_palettePlus->move(x, (height - plusSize) / 2);
+	}
+	if (_paletteEyedropper) {
+		_paletteEyedropper->resize(plusSize, plusSize);
+		_paletteEyedropper->move(x + plusSize + gap, (height - plusSize) / 2);
 	}
 
 	if (_colorButtonCenter.isNull()) {
@@ -1012,7 +1035,7 @@ float ColorPicker::sizeControlRatioFromY(int y) const {
 		return 1.f;
 	}
 	const auto ratio = 1. - InterpolationRatio(top, bottom, y);
-	return std::clamp(ratio, kMinBrushSize, 1.0);
+	return std::clamp(ratio, Tele::MinBrushRatio(kMinBrushSize), 1.0);
 }
 
 int ColorPicker::sizeControlYFromRatio(float ratio) const {
@@ -1022,7 +1045,8 @@ int ColorPicker::sizeControlYFromRatio(float ratio) const {
 		return top;
 	}
 	const auto normalized = std::clamp(
-		(ratio - kMinBrushSize) / (1.0 - kMinBrushSize),
+		(ratio - Tele::MinBrushRatio(kMinBrushSize))
+			/ (1.0 - Tele::MinBrushRatio(kMinBrushSize)),
 		0.0,
 		1.0);
 	return std::clamp(

@@ -36,14 +36,15 @@ public:
 	ViewButton(
 		FullMsgId itemId,
 		uint8 colorIndex,
-		Fn<void()> updateCallback);
+		Fn<void()> updateCallback,
+		bool less = false);
 	~ViewButton();
 
 	[[nodiscard]] static bool MediaHasViewButton(
 		not_null<Data::Media*> media);
 
 	[[nodiscard]] bool matches(not_null<Data::Media*> media) const;
-	[[nodiscard]] bool matches(FullMsgId itemId) const;
+	[[nodiscard]] bool matches(FullMsgId itemId, bool less = false) const;
 	[[nodiscard]] int height() const;
 	[[nodiscard]] bool belowMessageInfo() const;
 

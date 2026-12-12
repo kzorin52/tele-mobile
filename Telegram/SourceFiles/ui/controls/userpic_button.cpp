@@ -49,6 +49,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_options.h"
 #include "webrtc/webrtc_environment.h"
 #include "webrtc/webrtc_video_track.h"
 #include "window/window_controller.h"
@@ -329,8 +331,8 @@ void UserpicButton::choosePhotoLocally() {
 	};
 	const auto editorData = [=](ChosenType type) {
 		const auto user = _peer ? _peer->asUser() : nullptr;
-		const auto name = (user && !user->firstName.isEmpty())
-			? user->firstName
+		const auto name = (user && !user->shortName().isEmpty())
+			? user->shortName()
 			: _peer
 			? _peer->name()
 			: QString();
@@ -934,7 +936,9 @@ void UserpicButton::updateVideo() {
 		return;
 	}
 	const auto photo = _peer->owner().photo(id);
-	if (!photo->date() || !photo->videoCanBePlayed()) {
+	if (!photo->date()
+		|| !photo->videoCanBePlayed()
+		|| ::Tele::StaticUserpicsChats()) {
 		clearStreaming();
 		return;
 	} else if (_streamed && _streamedPhoto == photo) {
@@ -1015,7 +1019,10 @@ bool UserpicButton::useForumShape() const {
 	return (_shape == PeerUserpicShape::Forum)
 		|| (_peer
 			&& _shape == PeerUserpicShape::Auto
-			&& _peer->userpicShape() == PeerUserpicShape::Forum);
+			&& _peer->userpicShape() == PeerUserpicShape::Forum)
+		|| (!Tele::CircleAvatars()
+			&& _shape != PeerUserpicShape::Monoforum
+			&& !(_peer && _peer->isMonoforum()));
 }
 
 void UserpicButton::grabOldUserpic() {
@@ -1151,10 +1158,9 @@ void UserpicButton::showCustom(QImage &&image) {
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
 		_userpic = Ui::PixmapFromImage(useForumShape()
-			? Images::Round(
+			? Tele::RoundAvatar(
 				std::move(small),
-				Images::CornersMask(_st.photoSize
-					* Ui::ForumUserpicRadiusMultiplier()))
+				_st.photoSize * Ui::ForumUserpicRadiusMultiplier())
 			: Images::Circle(std::move(small)));
 	} else {
 		_userpic = CreateSquarePixmap(_st.photoSize, [&](QPainter &p) {
@@ -1268,10 +1274,9 @@ void UserpicButton::prepareUserpicPixmap() {
 						Qt::IgnoreAspectRatio,
 						Qt::SmoothTransformation);
 					image = useForumShape()
-						? Images::Round(
+						? Tele::RoundAvatar(
 							std::move(image),
-							Images::CornersMask(size
-								* Ui::ForumUserpicRadiusMultiplier()))
+							size * Ui::ForumUserpicRadiusMultiplier())
 						: Images::Circle(std::move(image));
 					image.setDevicePixelRatio(style::DevicePixelRatio());
 					p.drawImage(0, 0, image);

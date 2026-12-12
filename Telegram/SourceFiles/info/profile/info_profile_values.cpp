@@ -34,6 +34,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "ui/text/format_values.h" // Ui::FormatPhone
 #include "ui/text/text_utilities.h"
+#include "tele/tele_birthdays.h"
+#include "tele/tele_streamer_mode.h"
+#include "tele/tele_username_aliases.h"
 
 namespace Info {
 namespace Profile {
@@ -168,7 +171,7 @@ rpl::producer<TextWithEntities> PhoneWithSpoilerValue(
 		return phone;
 	}
 	return rpl::combine(
-		std::move(phone),
+		Tele::StreamerPhoneValue(std::move(phone)),
 		user->session().settings().phoneNumberHiddenValue()
 	) | rpl::map([](const TextWithEntities &phone, bool hidden) {
 		return hidden
@@ -201,7 +204,8 @@ QString UsernameUrl(
 		not_null<PeerData*> peer,
 		const QString &username,
 		bool link) {
-	const auto type = !peer->isUsernameEditable(username)
+	const auto type = (!peer->isUsernameEditable(username)
+			&& !Tele::IsServerUsername(peer, username))
 		? u"collectible_username"_q
 		: link
 		? u"username_link"_q
@@ -229,11 +233,13 @@ rpl::producer<std::vector<TextWithEntities>> UsernamesValue(
 	);
 	if (const auto user = peer->asUser()) {
 		return std::move(value) | rpl::map([=] {
-			return map(user->usernames());
+			return map(Tele::WithServerUsernames(user, user->usernames()));
 		});
 	} else if (const auto channel = peer->asChannel()) {
 		return std::move(value) | rpl::map([=] {
-			return map(channel->usernames());
+			return map(Tele::WithServerUsernames(
+				channel,
+				channel->usernames()));
 		});
 	} else {
 		return rpl::single(std::vector<TextWithEntities>());
@@ -771,7 +777,7 @@ rpl::producer<QString> BirthdayLabelText(
 		rpl::producer<Data::Birthday> birthday) {
 	return std::move(birthday) | rpl::map([](Data::Birthday value) {
 		return rpl::conditional(
-			Data::IsBirthdayTodayValue(value),
+			Tele::BirthdayTodayValue(value),
 			tr::lng_info_birthday_today_label(),
 			tr::lng_info_birthday_label());
 	}) | rpl::flatten_latest();
@@ -816,7 +822,7 @@ rpl::producer<QString> BirthdayValueText(
 		if (!value) {
 			return rpl::single(QString());
 		}
-		return Data::IsBirthdayTodayValue(
+		return Tele::BirthdayTodayValue(
 			value
 		) | rpl::map([=](bool today) {
 			auto text = Data::BirthdayText(value, fullMonth);

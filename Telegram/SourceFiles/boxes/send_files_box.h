@@ -67,6 +67,11 @@ namespace SendFiles {
 class ReplyPillHeader;
 } // namespace SendFiles
 
+namespace Tele {
+struct SendFilesBoxAccess;
+struct SendFilesVoiceAccess;
+} // namespace Tele
+
 enum class SendFilesAllow {
 	OnlyOne = (1 << 0),
 	Photos = (1 << 1),
@@ -171,6 +176,9 @@ protected:
 	void resizeEvent(QResizeEvent *e) override;
 
 private:
+	friend struct Tele::SendFilesBoxAccess;
+	friend struct Tele::SendFilesVoiceAccess;
+
 	using MenuAction = SendMenu::Action;
 	using MenuDetails = SendMenu::Details;
 

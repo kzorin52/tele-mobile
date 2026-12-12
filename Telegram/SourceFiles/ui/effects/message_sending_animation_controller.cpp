@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/rp_widget.h"
+#include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_chat.h"
@@ -110,17 +111,6 @@ Content::Content(
 	setAttribute(Qt::WA_TransparentForMouseEvents);
 	raise();
 
-	base::take(
-		_toInfo.globalEndTopLeft
-	) | rpl::distinct_until_changed(
-	) | rpl::on_next([=](const std::optional<QPoint> &p) {
-		if (p) {
-			_to = parent->mapFromGlobal(*p);
-		} else {
-			_destroyRequests.fire({});
-		}
-	}, lifetime());
-
 	_controller->session().downloaderTaskFinished(
 	) | rpl::on_next([=] {
 		update();
@@ -131,6 +121,12 @@ Content::Content(
 	const auto innerGeometry = maybeView()->innerGeometry();
 
 	auto animationCallback = [=](float64 value) {
+		const auto to = _toInfo.currentGlobalTopLeft();
+		if (!to) {
+			_destroyRequests.fire({});
+			return;
+		}
+		_to = parent->mapFromGlobal(*to);
 		auto resultFrom = rect();
 		if (_isText) {
 			resultFrom.moveTo(
@@ -196,7 +192,11 @@ Content::Content(
 	};
 	animationCallback(0.);
 	_animation.start(
-		std::move(animationCallback),
+		[=] {
+			PostponeCall(this, [=] {
+				animationCallback(_animation.value(1.));
+			});
+		},
 		0.,
 		1.,
 		st::itemRevealDuration,
@@ -438,6 +438,7 @@ void Content::createBubble() {
 	return {
 		.globalEndTopLeft = std::move(globalEndTopLeft),
 		.globalLiveTopLeft = std::move(globalLiveTopLeft),
+		.currentGlobalTopLeft = [=] { return globalTopLeft(true); },
 		.view = std::move(target.view),
 		.paintContext = std::move(target.paintContext),
 	};

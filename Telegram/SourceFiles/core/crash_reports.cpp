@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_specific.h"
 #include "base/platform/base_platform_info.h"
 #include "core/launcher.h"
+#include "tele/tele_build.h"
 
 #include <signal.h>
 
@@ -334,6 +335,7 @@ QString PlatformString() {
 QString StartCatching() {
 #ifndef TDESKTOP_DISABLE_CRASH_REPORTS
 	ProcessAnnotations["Binary"] = cExeName().toUtf8().constData();
+	ProcessAnnotations["Tele"] = QString::number(Tele::BuildNumber()).toUtf8().constData();
 	ProcessAnnotations["ApiId"] = QString::number(ApiId).toUtf8().constData();
 	ProcessAnnotations["Version"] = (cAlphaVersion()
 		? u"%1 alpha"_q.arg(cAlphaVersion())

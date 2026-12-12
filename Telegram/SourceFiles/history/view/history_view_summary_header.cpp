@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -124,7 +125,7 @@ void SummaryHeader::paint(
 	if (!inBubble) {
 		cache->bg = QColor(0, 0, 0, 0);
 	}
-	Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
+	Tele::ValidateShotQuotePaintCache(*cache, quoteSt);
 	Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
 	if (!inBubble) {
 		cache->bg = rippleColor;

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/peer_list_box.h"
 #include "mtproto/sender.h"
 #include "ui/layers/generic_box.h"
+#include "base/timer.h"
 
 namespace Window {
 class SessionController;
@@ -74,6 +75,8 @@ private:
 	MsgId _offsetId = 0;
 	int _loadRequestId = 0; // Not a real mtpRequestId.
 	bool _allLoaded = false;
+	base::Timer _retryTimer;
+	crl::time _retryDelay = 0;
 
 };
 

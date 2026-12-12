@@ -51,6 +51,7 @@ public:
 		not_null<HistoryItem*> local);
 
 	[[nodiscard]] rpl::producer<> updates(not_null<History*> history);
+	[[nodiscard]] rpl::producer<not_null<History*>> allUpdates() const;
 	[[nodiscard]] Data::MessagesSlice list(not_null<History*> history) const;
 	[[nodiscard]] Data::MessagesSlice list(
 		not_null<const Data::ForumTopic*> topic) const;

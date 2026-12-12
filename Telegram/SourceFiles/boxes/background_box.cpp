@@ -153,9 +153,11 @@ private:
 BackgroundBox::BackgroundBox(
 	QWidget*,
 	not_null<Window::SessionController*> controller,
-	PeerData *forPeer)
+	PeerData *forPeer,
+	Fn<bool(const Data::WallPaper &, const QImage &)> teleApply)
 : _controller(controller)
-, _forPeer(forPeer) {
+, _forPeer(forPeer)
+, _teleApply(std::move(teleApply)) {
 }
 
 void BackgroundBox::prepare() {
@@ -223,7 +225,7 @@ void BackgroundBox::prepare() {
 }
 
 void BackgroundBox::chooseFromFile() {
-	const auto filterStart = _forPeer
+	const auto filterStart = (_forPeer || _teleApply)
 		? u"Image files (*"_q
 		: u"Theme files (*.tdesktop-theme *.tdesktop-palette *"_q;
 	auto filters = QStringList(
@@ -236,7 +238,7 @@ void BackgroundBox::chooseFromFile() {
 			return;
 		}
 
-		if (!_forPeer && !result.paths.isEmpty()) {
+		if (!_forPeer && !_teleApply && !result.paths.isEmpty()) {
 			const auto filePath = result.paths.front();
 			const auto hasExtension = [&](QLatin1String extension) {
 				return filePath.endsWith(extension, Qt::CaseInsensitive);
@@ -262,7 +264,10 @@ void BackgroundBox::chooseFromFile() {
 		_controller->show(Box<BackgroundPreviewBox>(
 			_controller,
 			local,
-			BackgroundPreviewArgs{ _forPeer }));
+			BackgroundPreviewArgs{
+				.forPeer = _forPeer,
+				.teleApply = _teleApply,
+			}));
 	};
 	FileDialog::GetOpenPath(
 		this,
@@ -331,7 +336,10 @@ void BackgroundBox::chosen(const Data::WallPaper &paper) {
 	_controller->show(Box<BackgroundPreviewBox>(
 		_controller,
 		paper,
-		BackgroundPreviewArgs{ _forPeer }));
+		BackgroundPreviewArgs{
+			.forPeer = _forPeer,
+			.teleApply = _teleApply,
+		}));
 }
 
 void BackgroundBox::resetForPeer() {

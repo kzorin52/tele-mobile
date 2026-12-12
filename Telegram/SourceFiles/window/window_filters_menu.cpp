@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_mark_as_read.h"
 #include "settings/sections/settings_folders.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_options.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
@@ -45,6 +46,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_main_menu.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_compact_folders.h"
+#include "tele/tele_folders.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_menu_apply.h"
+#include "tele/tele_mute.h"
+#include "tele/tele_unsorted_folder.h"
+#include "tele/tele_view_tl.h"
 
 #include <QtGui/QtEvents>
 
@@ -103,7 +111,10 @@ FiltersMenu::FiltersMenu(
 : _session(session)
 , _parent(parent)
 , _outer(_parent)
-, _menu(&_outer, TextWithEntities(), st::windowFiltersMainMenu)
+, _menu(
+	&_outer,
+	TextWithEntities(),
+	Tele::FolderBarStyle(st::windowFiltersMainMenu))
 , _scroll(&_outer)
 , _container(
 	_scroll.setOwnedWidget(
@@ -115,16 +126,22 @@ FiltersMenu::FiltersMenu(
 		}
 	});
 	setup();
-	Dialogs::SetupFiltersLoadingSkeleton(
-		&_outer,
-		&_session->session(),
-		buttonStyle(),
-		_scroll.geometryValue());
+	if (Tele::FoldersPlaceholder()) {
+		Dialogs::SetupFiltersLoadingSkeleton(
+			&_outer,
+			&_session->session(),
+			buttonStyle(),
+			_scroll.geometryValue());
+	}
 }
 
 FiltersMenu::~FiltersMenu() = default;
 
 void FiltersMenu::setup() {
+	Tele::SetupFolderBarButton(
+		&_menu,
+		Tele::FolderBarStyle(st::windowFiltersMainMenu),
+		nullptr);
 	setupDragAndDrop();
 	setupMainMenuIcon();
 	_menu.setIsMenuButton(true);
@@ -149,7 +166,7 @@ void FiltersMenu::setup() {
 
 	_parent->heightValue(
 	) | rpl::on_next([=](int height) {
-		const auto width = st::windowFiltersWidth;
+		const auto width = Tele::FiltersWidth();
 		_outer.setGeometry({ 0, 0, width, height });
 		_menu.resizeToWidth(width);
 		_menu.move(0, 0);
@@ -161,9 +178,9 @@ void FiltersMenu::setup() {
 
 	auto premium = Data::AmPremiumValue(&_session->session());
 
-	const auto filters = &_session->session().data().chatsFilters();
 	rpl::combine(
-		rpl::single(rpl::empty) | rpl::then(filters->changed()),
+		rpl::single(rpl::empty) | rpl::then(
+			Tele::FolderTabsChanges(&_session->session())),
 		std::move(premium)
 	) | rpl::on_next([=] {
 		refresh();
@@ -246,7 +263,7 @@ void FiltersMenu::setupMainMenuIcon() {
 			: !state.allMuted
 			? &st::windowFiltersMainMenuUnread
 			: &st::windowFiltersMainMenuUnreadMuted;
-		_menu.setIconOverride(icon, icon);
+		Tele::SetFolderBarIcon(&_menu, icon, icon);
 	}, _outer.lifetime());
 }
 
@@ -279,7 +296,7 @@ void FiltersMenu::scrollToButton(not_null<Ui::RpWidget*> widget) {
 }
 
 void FiltersMenu::applyFilterAt(int start, int delta) {
-	const auto &list = _session->session().data().chatsFilters().list();
+	const auto &list = Tele::FolderTabs(&_session->session());
 	const auto count = int(list.size());
 	// Move focus to the folder at `start`, then in the `delta` direction,
 	// stopping at the bounds (no wrap). Arrow keys only move focus; activation
@@ -301,7 +318,7 @@ void FiltersMenu::applyFilterAt(int start, int delta) {
 }
 
 void FiltersMenu::moveToFilter(int delta) {
-	const auto &list = _session->session().data().chatsFilters().list();
+	const auto &list = Tele::FolderTabs(&_session->session());
 	const auto count = int(list.size());
 	// Move relative to the currently focused folder, so navigation continues
 	// from a locked one (which only takes focus, without becoming active); fall
@@ -321,7 +338,7 @@ void FiltersMenu::moveToFilter(int delta) {
 
 void FiltersMenu::moveToFilterEdge(int delta) {
 	const auto count = int(
-		_session->session().data().chatsFilters().list().size());
+		Tele::FolderTabs(&_session->session()).size());
 	applyFilterAt((delta > 0) ? 0 : (count - 1), delta);
 }
 
@@ -366,14 +383,17 @@ void FiltersMenu::refresh() {
 
 	_reorder->clearPinnedIntervals();
 	const auto maxLimit = (reorderAll ? 1 : 0)
-		+ Data::PremiumLimits(&_session->session()).dialogFiltersCurrent();
-	const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit;
-	if (!reorderAll) {
+		+ Data::PremiumLimits(&_session->session()).dialogFiltersCurrent()
+		+ Tele::LocalFolderTabs(&_session->session());
+	const auto hidden = Tele::HiddenFolderTabs(&_session->session());
+	const auto &list = Tele::FolderTabs(&_session->session());
+	const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit - hidden;
+	if (!reorderAll && !hidden) {
 		_reorder->addPinnedInterval(0, 1);
 	}
 	_reorder->addPinnedInterval(
 		premiumFrom,
-		std::max(1, int(filters->list().size()) - maxLimit));
+		std::max(1, int(list.size()) - maxLimit));
 
 	// Remember which folder holds keyboard focus so the roving Tab-stop can be
 	// re-established on its replacement after the rebuild: the new buttons are
@@ -392,7 +412,7 @@ void FiltersMenu::refresh() {
 	using Mode = Ui::ChatsFiltersTabsMode;
 	const auto withIcons = (tabsMode() != Mode::TextOnly);
 	_titleIconsLifetime.destroy();
-	for (const auto &filter : filters->list()) {
+	for (const auto &filter : list) {
 		const auto nextIsLocked = (now.size() >= premiumFrom);
 		if (nextIsLocked && (currentFilter == filter.id())) {
 			_session->setActiveChatsFilter(FilterId(0));
@@ -557,7 +577,8 @@ const style::SideBarButton &FiltersMenu::buttonStyle() const {
 	switch (tabsMode()) {
 	case Mode::TextOnly: return st::windowFiltersButtonTextOnly;
 	case Mode::TextAndIcons: return st::windowFiltersButton;
-	case Mode::IconsOnly: return st::windowFiltersButtonIconsOnly;
+	case Mode::IconsOnly:
+		return Tele::FolderBarStyle(st::windowFiltersButtonIconsOnly);
 	}
 	return st::windowFiltersButton;
 }
@@ -604,15 +625,19 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
 		: container->add(std::move(prepared));
 	auto button = base::unique_qptr<Ui::SideBarButton>(std::move(added));
 	const auto raw = button.get();
+	Tele::SetupFolderBarButton(raw, buttonStyle(), [=] {
+		return (_session->activeChatsFilterCurrent() == id);
+	});
 	const auto nameText = id
 		? title.text.text
 		: tr::lng_filters_all(tr::now);
 	const auto &icons = Ui::LookupFilterIcon(id
 		? icon
 		: Ui::FilterIcon::All);
-	raw->setIconOverride(icons.normal, icons.active);
+	Tele::SetFolderBarIcon(raw, icons.normal, icons.active);
 	if (titleIcon && titleIcon->document) {
-		raw->setIconPainter(
+		Tele::SetFolderBarIconPainter(
+			raw,
 			Ui::MakeFilterEmojiIcon(
 				raw,
 				*titleIcon,
@@ -645,7 +670,10 @@ base::unique_qptr<Ui::SideBarButton> FiltersMenu::prepareButton(
 				: (count > 999)
 				? "99+"
 				: QString::number(count);
-			raw->setBadge(string, includeMuted && (count == muted));
+			Tele::SetFolderBarBadge(
+				raw,
+				string,
+				includeMuted && (count == muted));
 			if (!locked) {
 				raw->setAccessibleName(count
 					? tr::lng_filter_unread_chats(
@@ -781,7 +809,9 @@ void FiltersMenu::showMenu(QPoint position, FilterId id) {
 		i->second.get(),
 		st::popupMenuWithIcons);
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_popupMenu);
-	if (id) {
+	if (Tele::IsUnsortedFolder(id)) {
+		Tele::AddUnsortedFolderActions(_session, addAction);
+	} else if (id) {
 		addAction(
 			tr::lng_filters_context_edit(tr::now),
 			crl::guard(&_outer, [=] { EditExistingFilter(_session, id); }),
@@ -795,6 +825,7 @@ void FiltersMenu::showMenu(QPoint position, FilterId id) {
 			MarkAsReadMenu::ChatListKind::Folder,
 			std::move(filteredChats),
 			addAction);
+		Tele::AddMuteFolderAction(&_session->session(), id, addAction);
 
 		addAction({
 			.text = tr::lng_filters_context_remove(tr::now),
@@ -816,6 +847,8 @@ void FiltersMenu::showMenu(QPoint position, FilterId id) {
 			[=] { return _session->session().data().chatsList(); },
 			addAction);
 	}
+	Tele::AddViewFolderTlAction(addAction, _session->uiShow(), id);
+	Tele::ApplyFolderMenuLayout(_popupMenu.get(), id);
 	if (_popupMenu->empty()) {
 		_popupMenu = nullptr;
 		return;
@@ -832,7 +865,7 @@ void FiltersMenu::applyReorder(
 	}
 
 	const auto filters = &_session->session().data().chatsFilters();
-	const auto &list = filters->list();
+	const auto &list = Tele::FolderTabs(&_session->session());
 	if (!premium()) {
 		if (list[0].id() != FilterId()) {
 			filters->moveAllToFront();
@@ -851,6 +884,7 @@ void FiltersMenu::applyReorder(
 		&Data::ChatFilter::id
 	) | ranges::to_vector;
 	base::reorder(order, oldPosition, newPosition);
+	Tele::RestoreHiddenFolderTabs(&_session->session(), order);
 
 	_ignoreRefresh = true;
 	filters->saveOrder(order);

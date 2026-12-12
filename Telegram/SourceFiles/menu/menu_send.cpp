@@ -50,6 +50,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/padding_wrap.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_menu_apply.h"
+#include "tele/tele_merge_messages.h"
 #include "window/themes/window_theme.h"
 #include "window/section_widget.h"
 
@@ -790,7 +793,8 @@ FillMenuResult FillSendMenu(
 		&& (details.caption == CaptionState::None)
 		&& (details.photoQuality == PhotoQualityState::None)
 		&& (details.cover == CoverState::None)
-		&& !details.price.has_value();
+		&& !details.price.has_value()
+		&& !details.teleMenu;
 	const auto aiCompose = details.aiCompose;
 	if ((empty && aiCompose == AiComposeState::None) || !action) {
 		return FillMenuResult::Skipped;
@@ -836,6 +840,9 @@ FillMenuResult FillSendMenu(
 			[=] { action({ .type = ActionType::ReplyToForward }, details); },
 			&icons.menuReply);
 	}
+	Tele::AddSendAsNewMessage(menu, details, [=](Api::SendOptions options) {
+		action({ options }, details);
+	});
 
 	if ((type != Type::Disabled)
 		&& ((details.spoiler != SpoilerState::None)
@@ -866,6 +873,9 @@ FillMenuResult FillSendMenu(
 			[=] { action({ .type = ActionType::ChangePrice }, details); },
 			&icons.menuPrice);
 	}
+	if (details.teleMenu) {
+		details.teleMenu(menu);
+	}
 	if (aiCompose != AiComposeState::None) {
 		if (!empty) {
 			menu->addSeparator(&st::expandedMenuSeparator);
@@ -877,6 +887,7 @@ FillMenuResult FillSendMenu(
 			[=] { action({ .type = ActionType::AiCompose }, details); },
 			&st::settingsIconChatAutomation);
 	}
+	Tele::ApplySendMenuLayout(menu, details, icons);
 
 	if (maybeShow) {
 		return AttachSendMenuEffect(
@@ -1019,6 +1030,11 @@ void SetupUnreadMentionsMenu(
 		const auto peer = thread->peer();
 		const auto topic = thread->asTopic();
 		const auto rootId = topic ? topic->rootId() : 0;
+		if (Tele::HideRead(peer)) {
+			done();
+			peer->owner().history(peer)->clearUnreadMentionsFor(rootId);
+			return;
+		}
 		using Flag = MTPmessages_ReadMentions::Flag;
 		peer->session().api().request(MTPmessages_ReadMentions(
 			MTP_flags(rootId ? Flag::f_top_msg_id : Flag()),
@@ -1061,6 +1077,13 @@ void SetupUnreadReactionsMenu(
 		const auto sublist = thread->asSublist();
 		const auto peer = thread->peer();
 		const auto rootId = topic ? topic->rootId() : 0;
+		if (Tele::HideRead(peer)) {
+			done();
+			peer->owner().history(peer)->clearUnreadReactionsFor(
+				rootId,
+				sublist);
+			return;
+		}
 		using Flag = MTPmessages_ReadReactions::Flag;
 		peer->session().api().request(MTPmessages_ReadReactions(
 			MTP_flags((rootId ? Flag::f_top_msg_id : Flag(0))

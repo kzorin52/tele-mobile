@@ -40,6 +40,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image_prepare.h"
 #include "window/themes/window_theme_preview.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_send_files.h"
+#include "tele/tele_sticker_truth.h"
+#include "tele/tele_photo_padding.h"
 
 #include <QtCore/QBuffer>
 #include <QtGui/QImageWriter>
@@ -198,7 +202,7 @@ struct PreparedFileThumbnail {
 	auto result = QByteArray();
 	QBuffer buffer(&result);
 	QImageWriter writer(&buffer, "JPEG");
-	writer.setQuality(87);
+	writer.setQuality(Tele::PhotoJpegQuality(87));
 	writer.setProgressiveScanWrite(true);
 	writer.write(full);
 	buffer.close();
@@ -634,6 +638,7 @@ bool FileLoadTask::IsVideoFile(
 		u".mov"_q,
 		u".m4v"_q,
 		u".webm"_q,
+		u".mkv"_q,
 	};
 	return CheckMimeOrExtensions(filepath, filemime, mimes, extensions);
 }
@@ -671,8 +676,10 @@ bool FileLoadTask::CheckForImage(
 		std::unique_ptr<Ui::PreparedFileInformation> &result) {
 	auto read = [&] {
 		if (filepath.endsWith(u".tgs"_q, Qt::CaseInsensitive)) {
-			auto image = Lottie::ReadThumbnail(
-				Lottie::ReadContent(content, filepath));
+			auto image = Tele::ReadStickerThumbnail(
+				content,
+				filepath,
+				result->filemime);
 			const auto success = !image.isNull();
 			if (success) {
 				result->filemime = u"application/x-tgsticker"_q;
@@ -795,6 +802,7 @@ void FileLoadTask::process(ProcessArgs &&args) {
 	auto fullimage = QImage();
 	auto fullimagebytes = QByteArray();
 	auto fullimageformat = QByteArray();
+	Tele::RepairTgsUpload(_filepath, _content);
 	auto info = _filepath.isEmpty() ? QFileInfo() : QFileInfo(_filepath);
 	if (isVoice && !_filepath.isEmpty()) {
 		const auto media = info.isFile()
@@ -877,6 +885,7 @@ void FileLoadTask::process(ProcessArgs &&args) {
 					fullimage = base::take(image->data);
 					fullimagebytes = base::take(image->bytes);
 					fullimageformat = base::take(image->format);
+					isAnimation = image->animated;
 				}
 			}
 			const auto mimeType = Core::MimeTypeForData(_content);
@@ -906,11 +915,15 @@ void FileLoadTask::process(ProcessArgs &&args) {
 				fullimage = base::take(image->data);
 				fullimagebytes = base::take(image->bytes);
 				fullimageformat = base::take(image->format);
+				isAnimation = image->animated;
 			}
 		}
 		if (!fullimage.isNull() && fullimage.width() > 0) {
 			if (_type == SendMediaType::Photo) {
-				if (ValidateThumbDimensions(fullimage.width(), fullimage.height())) {
+				const auto size = isAnimation
+					? fullimage.size()
+					: Tele::PhotoPaddingSize(fullimage.size());
+				if (ValidateThumbDimensions(size.width(), size.height())) {
 					filesize = -1; // Fill later.
 					filemime = Core::MimeTypeForName("image/jpeg").name();
 					filename = filedialogDefaultName(u"image"_q, u".jpg"_q, QString(), true);
@@ -930,6 +943,12 @@ void FileLoadTask::process(ProcessArgs &&args) {
 			fullimage = Images::Opaque(std::move(fullimage));
 			fullimagebytes = fullimageformat = QByteArray();
 		}
+	}
+	if (_type == SendMediaType::Photo
+		&& !_forceFile
+		&& !isAnimation
+		&& Tele::PadPhoto(fullimage, PhotoSideLimit(_sendLargePhotos))) {
+		fullimagebytes = fullimageformat = QByteArray();
 	}
 	_result->filesize = std::min(
 		filesize,
@@ -1029,9 +1048,7 @@ void FileLoadTask::process(ProcessArgs &&args) {
 			auto coverHeight = video->thumbnail.height();
 			auto realSeconds = video->duration / 1000.;
 			const auto gif = video->modifications.gif && !_forceFile;
-			// WHY: a soundless source sent as a video gets a silent track
-			// added, so the server still has to be told it has no sound.
-			const auto silent = gif || !video->hasAudio;
+			const auto silent = Tele::SendsAsSilentVideo(*_information);
 			// A GIF is sent as an animated mp4, so re-encode anything else.
 			const auto convertForGif = gif
 				&& (filemime != u"video/mp4"_q);
@@ -1047,11 +1064,11 @@ void FileLoadTask::process(ProcessArgs &&args) {
 						video->modifications,
 						video->thumbnail.size(),
 						video->duration,
-						video->hasAudio))) {
+						video->hasAudio || silent))) {
 				auto source = Editor::ComposeVideoSource(
 					_filepath,
 					video->modifications,
-					{},
+					{ .removeAudio = silent },
 					false);
 				source.bytes = _filepath.isEmpty() ? _content : QByteArray();
 				const auto target = Media::Encode::TranscodedSize(
@@ -1105,7 +1122,7 @@ void FileLoadTask::process(ProcessArgs &&args) {
 				if (video->supportsStreaming) {
 					flags |= MTPDdocumentAttributeVideo::Flag::f_supports_streaming;
 				}
-				if (silent) {
+				if (gif || !video->hasAudio) {
 					flags |= MTPDdocumentAttributeVideo::Flag::f_nosound;
 				}
 				const auto startTs = _result->videoCoverOffset;

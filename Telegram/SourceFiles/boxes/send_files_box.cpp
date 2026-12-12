@@ -51,6 +51,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "storage/storage_folder_archive.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_composer_editing.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_live_markdown.h"
+#include "tele/tele_audio_voice.h"
+#include "tele/tele_drafts_compose.h"
+#include "tele/tele_link_rewrites.h"
+#include "tele/tele_send_files.h"
+#include "tele/tele_docked_media.h"
 #include "ui/boxes/time_picker_box.h"
 #include "ui/chat/attach/attach_album_preview.h"
 #include "ui/chat/attach/attach_single_file_preview.h"
@@ -248,6 +256,7 @@ void EditFileCaptionBox(
 				.allowPremiumEmoji = allow,
 				.fieldStyle = &st.files.caption,
 			});
+			Tele::SetupLiveQuotes(field);
 			const auto aiButton = Ui::SetupCaptionAiButton({
 				.parent = field->parentWidget(),
 				.field = field,
@@ -270,7 +279,7 @@ void EditFileCaptionBox(
 		field->setFocusFast();
 	});
 	const auto save = [=] {
-		const auto text = field->getTextWithAppliedMarkdown();
+		const auto text = Tele::LiveMarkdownText(field);
 		if (!apply(text)) {
 			return;
 		}
@@ -755,10 +764,12 @@ SendFilesBox::SendFilesBox(QWidget*, SendFilesBoxDescriptor &&descriptor)
 	_scroll->setOwnedWidget(
 		object_ptr<Ui::VerticalLayout>(_scroll.data()))) {
 	setReplyTo(descriptor.replyTo);
+	Tele::ApplyDraftFileState(_show, _list);
 	enqueueNextPrepare();
 }
 
 void SendFilesBox::setReplyTo(FullReplyTo replyTo) {
+	Tele::NoteSendFilesThread(this, replyTo);
 	if (_replyTo == replyTo) {
 		return;
 	} else if (!replyTo.messageId || !replyTo.messageId.peer) {
@@ -845,6 +856,7 @@ Fn<SendMenu::Details()> SendFilesBox::prepareSendMenuDetails(
 		result.price = canChangePrice()
 			? _price.current()
 			: std::optional<uint64>();
+		Tele::SendFilesDraftMenu(this, result);
 		return result;
 	});
 }
@@ -1291,6 +1303,7 @@ void SendFilesBox::refreshButtons() {
 		}));
 
 	addMenuButton();
+	Tele::AddSendFilesDraftButton(this);
 }
 
 bool SendFilesBox::hasSendMenu(const MenuDetails &details) const {
@@ -1519,7 +1532,7 @@ void SendFilesBox::addMenuButton() {
 
 void SendFilesBox::initSendWay() {
 	_sendWay = [&] {
-		auto result = Core::App().settings().sendFilesWay();
+		auto result = Tele::DefaultSendFilesWay();
 		result.setHasCompressedStickers(_list.hasSticker());
 		if ((_limits & SendFilesAllow::OnlyOne)
 			&& (_list.files.size() > 1)) {
@@ -1982,6 +1995,18 @@ void SendFilesBox::pushBlock(int from, int till) {
 				&icons.menuSpoiler,
 				spoilered);
 		}
+		Tele::AddSendAsGifAction(
+			state->menu.get(),
+			file,
+			compressed && !hasPrice(),
+			(till - from > 1) && _sendWay.current().groupFiles(),
+			[=] {
+				applyBlockChanges();
+				refreshAllAfterChanges(from, [&] {
+					Tele::ToggleSendAsGif(_list.files[fileIndex], _show);
+				});
+			});
+		Tele::AddSendAsVoiceAction(this, state->menu.get(), fileIndex);
 		const auto ttlUser = _toPeer->asUser();
 		const auto canSetTtl = !hasPrice()
 			&& (_sendType == Api::SendType::Normal)
@@ -2324,6 +2349,7 @@ void SendFilesBox::updateSendWayControls() {
 }
 
 void SendFilesBox::setupCaption() {
+	Tele::SetupComposerEditing(_caption.data());
 	const auto allow = [=](not_null<DocumentData*> emoji) {
 		return Data::AllowEmojiWithoutPremium(_toPeer, emoji);
 	};
@@ -2338,6 +2364,7 @@ void SendFilesBox::setupCaption() {
 		.allowPremiumEmoji = allow,
 		.fieldStyle = &_st.files.caption,
 	});
+	Tele::SetupLiveQuotes(_caption.data());
 	setupCaptionAutocomplete();
 	Ui::Emoji::SuggestionsController::Init(
 		getDelegate()->outerContainer(),
@@ -2382,7 +2409,7 @@ void SendFilesBox::setupCaption() {
 		requestToTakeTextWithTags();
 		closeBox();
 	}, _caption->lifetime());
-	_caption->setMimeDataHook([=](
+	_caption->setMimeDataHook(Tele::WithLinkRewrites(_caption.data(), [=](
 			not_null<const QMimeData*> data,
 			Ui::InputField::MimeAction action) {
 		if (action == Ui::InputField::MimeAction::Check) {
@@ -2391,7 +2418,7 @@ void SendFilesBox::setupCaption() {
 			return addFiles(data);
 		}
 		Unexpected("action in MimeData hook.");
-	});
+	}));
 
 	updateCaptionVisibility();
 	setupEmojiPanel();
@@ -2464,7 +2491,7 @@ void SendFilesBox::setupCaptionAutocomplete() {
 
 TextWithTags SendFilesBox::fieldText() const {
 	return !_caption->isHidden()
-		? _caption->getTextWithAppliedMarkdown()
+		? Tele::LiveMarkdownText(_caption.data())
 		: TextWithTags();
 }
 
@@ -2659,6 +2686,7 @@ void SendFilesBox::addPreparedAsyncFile(Ui::PreparedFile &&file) {
 
 	_preparing = false;
 	const auto count = int(_list.files.size());
+	Tele::ApplyDraftFileState(_show, file);
 	addFile(std::move(file));
 	enqueueNextPrepare();
 	if (_list.files.size() > count) {
@@ -2887,6 +2915,9 @@ bool SendFilesBox::validateLength(const QString &text) const {
 void SendFilesBox::send(
 		Api::SendOptions options,
 		bool ctrlShiftEnter) {
+	if (Tele::SendFilesDraftIntercept(this)) {
+		return;
+	}
 	if (options.scheduled
 		&& ranges::any_of(_list.files, &Ui::PreparedFile::ttlSeconds)) {
 		showToast(tr::lng_ttl_no_schedule(tr::now));

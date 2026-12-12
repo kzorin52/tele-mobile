@@ -114,6 +114,7 @@ void EditBotInfoBoxContent(
 	const auto introPreview = args.introPreview;
 	const auto addEmojiButton = args.addEmojiButton;
 	const auto addAiButton = args.addAiButton;
+	const auto noTranslate = args.noTranslate;
 	const auto chooseImportFile = args.chooseImportFile;
 	const auto chooseExportFile = args.chooseExportFile;
 	const auto draft = &localization->draft();
@@ -450,7 +451,7 @@ void EditBotInfoBoxContent(
 			}),
 			.choose = choose,
 			.add = addLanguage,
-			.translate = translateTo,
+			.translate = noTranslate ? Fn<void()>() : translateTo,
 		});
 		popup(button);
 	};

@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_child_ffmpeg_loader.h"
 #include "media/player/media_player_instance.h"
 #include "media/streaming/media_streaming_utility.h"
+#include "tele/tele_streaming_audio.h"
 
 namespace Media {
 namespace Streaming {
@@ -201,6 +202,9 @@ rpl::producer<> AudioTrack::waitingForData() const {
 rpl::producer<crl::time> AudioTrack::playPosition() {
 	Expects(_ready == nullptr);
 
+	if (::Tele::MixerDroppedAudio(_audioId)) {
+		return rpl::complete<crl::time>();
+	}
 	if (!_subscription) {
 		_subscription = Media::Player::Updated(
 		) | rpl::on_next([=](const AudioMsgId &id) {

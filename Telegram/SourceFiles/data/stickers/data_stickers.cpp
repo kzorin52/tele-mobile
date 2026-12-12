@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/toast/toast.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_past_limit.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -802,14 +803,14 @@ bool Stickers::isFaved(not_null<const DocumentData*> document) const {
 	const auto &sets = this->sets();
 	const auto it = sets.find(FavedSetId);
 	if (it == sets.cend()) {
-		return false;
+		return Tele::IsFavedPastLimit(document);
 	}
 	for (const auto sticker : std::as_const(it->second->stickers)) {
 		if (sticker == document) {
 			return true;
 		}
 	}
-	return false;
+	return Tele::IsFavedPastLimit(document);
 }
 
 void Stickers::checkFavedLimit(
@@ -956,6 +957,7 @@ void Stickers::removeFromRecentSet(not_null<DocumentData*> document) {
 }
 
 void Stickers::setIsNotFaved(not_null<DocumentData*> document) {
+	Tele::ForgetPastLimit(document);
 	RemoveFromSet(setsRef(), document, FavedSetId);
 	session().local().writeFavedStickers();
 	notifyUpdated(StickersType::Stickers);

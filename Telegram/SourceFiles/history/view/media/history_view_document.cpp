@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_components.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
+#include "tele/tele_shot_sharp.h"
 #include "main/main_session.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_float.h" // Media::Player::RoundPainter.
@@ -41,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
+#include "tele/scripting/tele_script_ai.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -492,7 +494,9 @@ QSize Document::countOptimalSize() {
 		const auto session = &history->session();
 		const auto transcribes = &session->api().transcribes();
 		const auto media = _parent->data()->media();
-		const auto restricted = !session->premium()
+		const auto restricted = !Tele::Scripting::AiPremium(
+				history->peer,
+				Tele::Scripting::AiCapability::Transcribe)
 			&& !transcribes->onDevice(_realParent);
 		if ((media && media->ttlSeconds())
 			|| IsHostedInstantViewMedia(_parent)
@@ -774,7 +778,8 @@ void Document::draw(
 			const auto backOpacity = (loaded && !_data->uploading()) ? radialOpacity : 1.;
 			p.setPen(Qt::NoPen);
 			p.setBrush(sti->msgDateImgBg);
-			p.setOpacity(backOpacity * p.opacity());
+			const auto o = p.opacity();
+			p.setOpacity(o * backOpacity);
 
 			{
 				auto hq = PainterHighQualityEnabler(p);
@@ -789,13 +794,13 @@ void Document::draw(
 			const auto previous = _data->waitingForAlbum()
 				? &sti->historyFileThumbCancel
 				: nullptr;
-			p.setOpacity(backOpacity);
+			p.setOpacity(o * backOpacity);
 			if (previous && radialOpacity > 0. && radialOpacity < 1.) {
 				PaintInterpolatedIcon(p, icon, *previous, radialOpacity, inner);
 			} else {
 				icon.paintInCenter(p, inner);
 			}
-			p.setOpacity(1.);
+			p.setOpacity(o);
 			if (radial) {
 				QRect rinner(inner.marginsRemoved(QMargins(st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine, st::msgFileRadialLine)));
 				_animation->radial.draw(p, rinner, st::msgFileRadialLine, sti->historyFileThumbRadialFg);
@@ -1176,15 +1181,15 @@ void Document::validateThumbnail(
 		return;
 	}
 	const auto outer = QSize(size, size);
-	if ((thumbed->thumbnail.size() == outer * style::DevicePixelRatio())
+	if ((thumbed->thumbnail.size() == outer * Tele::ShotPixelRatio())
 		&& (thumbed->blurred == !normal)
 		&& (thumbed->rounding == rounding)) {
 		return;
 	}
 	const auto small = (rounding == Ui::BubbleRounding());
 	auto image = normal ? normal : blurred;
-	const auto imageWidth = thumbed->thumbw * style::DevicePixelRatio();
-	auto thumbnail = Images::Prepare(image->original(), imageWidth, {
+	const auto imageWidth = thumbed->thumbw * Tele::ShotPixelRatio();
+	auto thumbnail = Tele::ShotPrepare(image->original(), imageWidth, 0, {
 		.options = (normal ? Images::Option() : Images::Option::Blur)
 			| (small ? Images::Option::RoundSmall : Images::Option()),
 		.outer = outer,
@@ -1193,8 +1198,8 @@ void Document::validateThumbnail(
 		using Corner = Ui::BubbleCornerRounding;
 		using Radius = Ui::CachedCornerRadius;
 		auto corners = std::array<QImage, 4>();
-		const auto &small = Ui::CachedCornersMasks(Radius::ThumbSmall);
-		const auto &large = Ui::CachedCornersMasks(Radius::ThumbLarge);
+		const auto &small = Tele::ShotCachedCornersMasks(Radius::ThumbSmall);
+		const auto &large = Tele::ShotCachedCornersMasks(Radius::ThumbLarge);
 		for (auto i = 0; i != 4; ++i) {
 			switch (rounding[i]) {
 			case Corner::Small: corners[i] = small[i]; break;

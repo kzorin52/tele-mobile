@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_communities.h"
 #include "ui/text/text_options.h"
 
 #include "styles/style_dialogs.h"
@@ -130,7 +131,7 @@ CommunityInfo::CommunityInfo(not_null<ChannelData*> channel)
 	FilterId(),
 	channel->owner().maxPinnedChatsLimitValue(
 		static_cast<Data::Folder*>(nullptr)))
-, _collapsedInChatLists(channel->collapsedInDialogs()) {
+, _collapsedInChatLists(Tele::CommunityCollapsed(channel)) {
 	_channel->session().changes().peerUpdates(
 		PeerUpdate::Flag::Name
 	) | rpl::filter([=](const PeerUpdate &update) {
@@ -225,7 +226,7 @@ bool CommunityInfo::isHidden(not_null<PeerData*> peer) const {
 }
 
 bool CommunityInfo::collapsedInDialogs() const {
-	return _channel->collapsedInDialogs();
+	return Tele::CommunityCollapsed(_channel);
 }
 
 void CommunityInfo::collapsedChanged() {

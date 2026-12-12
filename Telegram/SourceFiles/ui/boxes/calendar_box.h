@@ -52,6 +52,8 @@ struct CalendarBoxArgs {
 	const style::CalendarColors &stColors = st::defaultCalendarColors;
 	Fn<void(QDate, CalendarImageSetter)> dynamicImageForDate;
 	bool requireImage = false;
+	QString jumpToStartText;
+	Fn<void()> jumpToStart;
 };
 
 class CalendarBox final : public BoxContent, private AbstractTooltipShower {
@@ -115,6 +117,8 @@ private:
 
 	JumpCallback _callback;
 	FnMut<void(not_null<CalendarBox*>)> _finalize;
+	QString _jumpToStartText;
+	Fn<void()> _jumpToStart;
 	bool _watchScroll = false;
 
 	QPointer<IconButton> _tooltipButton;

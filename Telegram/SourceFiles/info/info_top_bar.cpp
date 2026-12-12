@@ -13,6 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/info_controller.h"
 #include "info/info_wrap_widget.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_save_selected.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
@@ -23,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "styles/style_menu_icons.h"
 
 namespace Info {
 
@@ -450,6 +453,10 @@ void TopBar::updateSelectionControlsGeometry(int newWidth) {
 		_delete->moveToRight(right, 0, newWidth);
 		right += _delete->width();
 	}
+	if (_canTeleSave) {
+		_teleSave->moveToRight(right, 0, newWidth);
+		right += _teleSave->width();
+	}
 	if (_selectedItems.stickerPacks) {
 		_archive->moveToRight(right, 0, newWidth);
 		right += _archive->width();
@@ -654,8 +661,12 @@ void TopBar::updateSelectionState() {
 	_canUnpinStories = computeCanUnpinStories();
 	_canToggleStoryPin = computeCanToggleStoryPin();
 	_allStoriesInProfile = computeAllStoriesInProfile();
+	_canTeleSave = Tele::CanSaveSelectedInInfo(
+		_navigation,
+		_selectedItems.list);
 	_selectionText->entity()->setValue(generateSelectedText());
 	_delete->toggle(_canDelete, anim::type::instant);
+	_teleSave->toggle(_canTeleSave, anim::type::instant);
 	_forward->toggle(_canForward, anim::type::instant);
 	_toggleStoryInProfile->toggle(_canToggleStoryPin, anim::type::instant);
 	_toggleStoryInProfile->entity()->setIconOverride(
@@ -706,6 +717,9 @@ void TopBar::createSelectionControls() {
 	_canUnpinStories = computeCanUnpinStories();
 	_canToggleStoryPin = computeCanToggleStoryPin();
 	_allStoriesInProfile = computeAllStoriesInProfile();
+	_canTeleSave = Tele::CanSaveSelectedInInfo(
+		_navigation,
+		_selectedItems.list);
 	_cancelSelection = wrap(Ui::CreateChild<Ui::FadeWrap<Ui::IconButton>>(
 		this,
 		object_ptr<Ui::IconButton>(this, _st.mediaCancel),
@@ -773,6 +787,29 @@ void TopBar::createSelectionControls() {
 		_selectionActionRequests,
 		_cancelSelection->lifetime());
 	_delete->entity()->setVisible(_canDelete);
+
+	_teleSave = wrap(Ui::CreateChild<Ui::FadeWrap<Ui::IconButton>>(
+		this,
+		object_ptr<Ui::IconButton>(this, _st.mediaForward),
+		st::infoTopBarScale));
+	registerToggleControlCallback(
+		_teleSave.data(),
+		[this] { return selectionMode() && _canTeleSave; });
+	_teleSave->setDuration(st::infoTopBarDuration);
+	_teleSave->entity()->setIconOverride(
+		&st::infoTopBarTeleSave,
+		&st::infoTopBarTeleSaveOver);
+	_teleSave->entity()->setAccessibleName(Tele::Lower(u"Save"_q));
+	_teleSave->entity()->setClickedCallback([=] {
+		Tele::ShowSaveSelectedInInfoMenu(
+			_teleSave->entity(),
+			_navigation,
+			_selectedItems.list,
+			crl::guard(this, [=] {
+				_selectionActionRequests.fire(SelectionAction::Clear);
+			}));
+	});
+	_teleSave->entity()->setVisible(_canTeleSave);
 
 	_archive = Ui::CreateChild<Ui::FadeWrap<Ui::IconButton>>(
 		this,

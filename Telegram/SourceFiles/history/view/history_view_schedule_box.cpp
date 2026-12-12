@@ -225,7 +225,11 @@ void ScheduleBox(
 	auto notify = object_ptr<Ui::NotifyToggleButton>(
 		box,
 		*style.topButtonStyle,
-		initialOptions.sendSilent());
+		Api::SendOptions{
+			.silent = (initialOptions.silent
+				? initialOptions.silent
+				: details.silentByDefault),
+		}.sendSilent());
 	const auto button = notify.data();
 	const auto tooltip = button->lifetime().make_state<Ui::WarningTooltip>();
 	button->addClickHandler([=] { ShowNotifyTooltip(box, button, tooltip); });

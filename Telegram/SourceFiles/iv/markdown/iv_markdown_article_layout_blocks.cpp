@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/markdown/iv_markdown_prepare_serialize.h"
 #include "lang/lang_keys.h"
 #include "spellcheck/spellcheck_highlight_syntax.h"
+#include "tele/tele_code_lines.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_iv.h"
@@ -1715,7 +1716,8 @@ int CodeBlockPreferredWidth(
 		const PreparedBlock &prepared,
 		const style::Markdown &st,
 		LayoutContext context) {
-	const auto padding = BlockquotePadding(st.code.pre);
+	const auto padding = BlockquotePadding(st.code.pre)
+		+ Tele::RichCodeLinesPadding(prepared, st.code);
 	const auto usePlaceholder = prepared.text.text.isEmpty()
 		&& !prepared.editPlaceholderText.isEmpty();
 	if (usePlaceholder) {
@@ -2428,6 +2430,8 @@ void UpdateLaidOutLeafContent(
 		block->codeLinks = prepared.links;
 		block->copyText = prepared.text.text;
 		block->codeLanguage = prepared.codeLanguage;
+		block->codeLineStart = prepared.codeLineStart;
+		block->codeLineTotal = prepared.codeLineTotal;
 		RepopulateCodeBlockLeaf(
 			*block,
 			formulas,
@@ -2881,6 +2885,8 @@ LaidOutBlock LayoutCodeBlock(
 	block.codeLinks = prepared.links;
 	block.copyText = block.codeText.text;
 	block.codeLanguage = prepared.codeLanguage;
+	block.codeLineStart = prepared.codeLineStart;
+	block.codeLineTotal = prepared.codeLineTotal;
 	BuildOrReuseCachedTextLeaf(
 		&block.leaf,
 		&block.syntaxHighlightProcessId,
@@ -3692,7 +3698,8 @@ LaidOutBlock LayoutGroupedMediaBlock(
 	}
 	ClearBlockGeometry(block);
 	const auto &pre = st.code.pre;
-	const auto padding = BlockquotePadding(pre);
+	const auto padding = BlockquotePadding(pre)
+		+ Tele::RichCodeLinesPadding(prepared, st.code);
 	const auto outerWidth = std::max(
 		width,
 		padding.left() + padding.right() + 1);

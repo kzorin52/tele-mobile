@@ -156,7 +156,7 @@ public:
 	}
 
 	[[nodiscard]] QByteArray serialize() const;
-	void addFromSerialized(const QByteArray &serialized, int writerVersion);
+	bool addFromSerialized(const QByteArray &serialized, int writerVersion);
 
 	[[nodiscard]] bool adaptiveForWide() const {
 		return _adaptiveForWide.current();
@@ -426,7 +426,10 @@ public:
 		return _sendFilesWay;
 	}
 	[[nodiscard]] bool sendSilentByDefault() const {
-		return _sendSilentByDefault;
+		return _sendSilentByDefault.current();
+	}
+	[[nodiscard]] rpl::producer<bool> sendSilentByDefaultValue() const {
+		return _sendSilentByDefault.value();
 	}
 	void setSendSilentByDefault(bool silent) {
 		_sendSilentByDefault = silent;
@@ -449,6 +452,10 @@ public:
 		_soundOverrides.clear();
 	}
 	[[nodiscard]] QString getSoundPath(const QString &key) const;
+	[[nodiscard]] auto soundOverrides() const
+	-> const base::flat_map<QString, QString> & {
+		return _soundOverrides;
+	}
 
 	[[nodiscard]] auto noWarningExtensions() const
 	-> const base::flat_set<QString> & {
@@ -1043,6 +1050,13 @@ public:
 		writePrefImpl<Type>(key, std::forward<Other>(value));
 	}
 	void clearPref(std::string_view key);
+	[[nodiscard]] auto prefs() const
+	-> const base::flat_map<QByteArray, QByteArray> & {
+		return _prefs;
+	}
+	void setPrefs(base::flat_map<QByteArray, QByteArray> prefs) {
+		_prefs = std::move(prefs);
+	}
 
 	template <typename Type, typename Other = Type>
 	[[nodiscard]] Type readPref(
@@ -1114,7 +1128,7 @@ private:
 	crl::time _groupCallPushToTalkDelay = 20;
 	Window::Theme::AccentColors _themesAccentColors;
 	bool _lastSeenWarningSeen = false;
-	bool _sendSilentByDefault = false;
+	rpl::variable<bool> _sendSilentByDefault = false;
 	Ui::SendFilesWay _sendFilesWay = Ui::SendFilesWay();
 	rpl::variable<Ui::InputSubmitSettings> _sendSubmitWay
 		= Ui::InputSubmitSettings();

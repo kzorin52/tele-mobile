@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
+#include "tele/tele_recent_emoji.h"
 
 #include <QtCore/QDataStream>
 #include <QtGui/QGuiApplication>
@@ -334,6 +335,7 @@ void ActivateBotButton(ClickHandlerContext context, BotButtonLookup lookup) {
 		const auto replyTo = item->isRegular()
 			? item->fullId()
 			: FullMsgId();
+		const auto skipEmoji = Tele::SentEmojiSkip();
 		controller->content()->sendBotCommand({
 			.peer = item->history()->peer,
 			.command = QString(button->text),

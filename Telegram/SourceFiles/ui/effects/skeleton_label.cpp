@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/effects/skeleton_label.h"
 
+#include "tele/tele_options.h"
 #include "ui/effects/skeleton_glare.h"
 #include "ui/widgets/labels.h"
 #include "ui/painter.h"
@@ -50,7 +51,7 @@ Label::Label(not_null<FlatLabel*> label)
 void Label::start() {
 	_active = true;
 	recompute();
-	if (!anim::Disabled()) {
+	if (!anim::Disabled() && Tele::LoadingPlaceholders()) {
 		_animation.start();
 	}
 	_label->update();
@@ -71,6 +72,9 @@ void Label::recompute() {
 }
 
 base::EventFilterResult Label::paint() {
+	if (!Tele::LoadingPlaceholders()) {
+		return base::EventFilterResult::Continue;
+	}
 	if (_lineWidths.empty()) {
 		return base::EventFilterResult::Cancel;
 	}

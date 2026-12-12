@@ -49,6 +49,7 @@ struct ToPreviewOptions {
 	bool ignoreGroup = false;
 	bool ignoreTopic = true;
 	bool spoilerLoginCode = false;
+	bool revealSpoilers = false;
 	bool translated = false;
 };
 

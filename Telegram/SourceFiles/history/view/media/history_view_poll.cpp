@@ -29,6 +29,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_web_page.h"
 #include "history/admin_log/history_admin_log_item.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_options.h"
+#include "tele/tele_shot_sharp.h"
 #include "history/view/controls/history_view_webpage_processor.h"
 #include "history/view/media/menu/history_view_poll_menu.h"
 #include "history/view/media/history_view_location.h"
@@ -597,7 +600,8 @@ struct PollThumbnailData {
 						ClickHandlerContext>();
 					const auto controller = my.sessionWindow.get();
 					if (!controller
-						|| (&controller->session() != session)) {
+						|| (&controller->session() != session)
+						|| Tele::NoLinkWarning()) {
 						UrlClickHandler::Open(url);
 						return;
 					}
@@ -983,7 +987,8 @@ void Poll::Footer::draw(
 	}
 
 	if (_linkRipple && !layout.compact) {
-		p.setOpacity(st::historyPollRippleOpacity);
+		const auto o = p.opacity();
+		p.setOpacity(o * st::historyPollRippleOpacity);
 		_linkRipple->paint(
 			p,
 			left - st::msgPadding.left() - _linkRippleShift,
@@ -993,7 +998,7 @@ void Poll::Footer::draw(
 		if (_linkRipple->empty()) {
 			_linkRipple.reset();
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	switch (layout.kind) {
@@ -1292,7 +1297,8 @@ void Poll::AddOption::draw(
 	const auto textTop = padding.top();
 
 	if (_addOptionRipple) {
-		p.setOpacity(st::historyPollRippleOpacity);
+		const auto o = p.opacity();
+		p.setOpacity(o * st::historyPollRippleOpacity);
 		_addOptionRipple->paint(
 			p,
 			left - st::msgPadding.left(),
@@ -1302,7 +1308,7 @@ void Poll::AddOption::draw(
 		if (_addOptionRipple->empty()) {
 			_addOptionRipple.reset();
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	const auto color = stm->msgDateFg->c;
@@ -2860,7 +2866,7 @@ void Poll::Header::validateTopMediaCache(QSize size) const {
 	if (!_attachedMedia || !_attachedMedia->thumbnail || size.isEmpty()) {
 		return;
 	}
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto rounding = topMediaRounding();
 	auto source = QImage();
 	auto blurred = false;
@@ -2907,7 +2913,7 @@ void Poll::Header::validateTopMediaCache(QSize size) const {
 	const auto options = blurred
 		? Images::Option::Blur
 		: Images::Option();
-	auto prepared = Images::Prepare(
+	auto prepared = Tele::ShotPrepare(
 		source,
 		size * ratio,
 		{ .options = options, .outer = size });
@@ -3550,7 +3556,7 @@ void Poll::Header::paintRecentVoters(
 			p.setPen(pen);
 			p.setBrush(Qt::NoBrush);
 			auto hq = PainterHighQualityEnabler(p);
-			p.drawEllipse(x, y, size, size);
+			Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 		};
 		if (_owner->usesBubblePattern(context)) {
 			const auto add = st::lineWidth * 2;
@@ -3602,7 +3608,7 @@ void Poll::Header::paintShowSolution(
 		p.save();
 		p.translate(x + icon.width() / 2, y + icon.height() / 2);
 		p.scale(shown, shown);
-		p.setOpacity(shown);
+		p.setOpacity(p.opacity() * shown);
 		icon.paint(p, -icon.width() / 2, -icon.height() / 2, _owner->width());
 		p.restore();
 	}
@@ -3642,7 +3648,7 @@ void Poll::Header::paintSolutionBlock(
 		? chatSt.coloredReplyCache(selected, colorIndex).get()
 		: stm->replyCache[colorPattern].get();
 
-	Ui::Text::ValidateQuotePaintCache(*cache, qst);
+	Tele::ValidateShotQuotePaintCache(*cache, qst);
 	Ui::Text::FillQuotePaint(p, outer, *cache, qst);
 
 	const auto innerLeft = left + qst.padding.left();
@@ -3785,8 +3791,9 @@ void Poll::Options::paintAnswer(
 		: 0;
 	const auto barContentWidth = std::max(1, awidth - anyMediaWidth);
 
+	const auto o = p.opacity();
 	if (answer.ripple) {
-		p.setOpacity(st::historyPollRippleOpacity);
+		p.setOpacity(o * st::historyPollRippleOpacity);
 		answer.ripple->paint(
 			p,
 			left - st::msgPadding.left(),
@@ -3796,7 +3803,7 @@ void Poll::Options::paintAnswer(
 		if (answer.ripple->empty()) {
 			answer.ripple.reset();
 		}
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 
 	const auto paintVotesCount = [&](float64 opacity = 1.) {
@@ -3821,7 +3828,7 @@ void Poll::Options::paintAnswer(
 		const auto userpicsWidth = answer.recentVotersImage.isNull()
 			? 0
 			: (answer.recentVotersImage.width()
-				/ style::DevicePixelRatio());
+				/ int(answer.recentVotersImage.devicePixelRatio()));
 		const auto userpicsExtra = userpicsWidth
 			? (st::historyPollAnswerUserpicsSkip + userpicsWidth)
 			: 0;
@@ -3836,7 +3843,7 @@ void Poll::Options::paintAnswer(
 				? (textContentHeight
 					- (votesExtraHeight ? 0 : st::normalFont->height))
 				: 0);
-		p.setOpacity(opacity);
+		p.setOpacity(o * opacity);
 		p.setFont(st::normalFont);
 		p.setPen(stm->msgDateFg);
 		Ui::DrawTextLeft(
@@ -3858,7 +3865,7 @@ void Poll::Options::paintAnswer(
 	if (animation) {
 		const auto opacity = animation->opacity.current();
 		if (opacity < 1.) {
-			p.setOpacity(1. - opacity);
+			p.setOpacity(o * (1. - opacity));
 			paintRadio(p, answer, left, top, textPadding, context);
 		}
 		if (opacity > 0.) {
@@ -3866,7 +3873,7 @@ void Poll::Options::paintAnswer(
 				int(base::SafeRound(animation->percent.current()))) + '%';
 			const auto percentWidth = st::historyPollPercentFont->width(
 				percent);
-			p.setOpacity(opacity);
+			p.setOpacity(o * opacity);
 			paintPercent(
 				p,
 				percent,
@@ -3877,7 +3884,7 @@ void Poll::Options::paintAnswer(
 				outerWidth,
 				context);
 			paintVotesCount(opacity);
-			p.setOpacity(sqrt(opacity));
+			p.setOpacity(o * sqrt(opacity));
 			paintFilling(
 				p,
 				animation->chosen,
@@ -3890,7 +3897,7 @@ void Poll::Options::paintAnswer(
 				barContentWidth,
 				fillingContentHeight,
 				context);
-			p.setOpacity(1.);
+			p.setOpacity(o);
 		}
 	} else if (!_owner->showVotes()) {
 		paintRadio(p, answer, left, top, textPadding, context);

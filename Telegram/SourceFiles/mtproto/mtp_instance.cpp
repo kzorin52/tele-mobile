@@ -25,6 +25,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/network_reachability.h"
 #include "test/test_rpc_retry.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_demo.h"
+#include "tele/tele_ghost.h"
 
 namespace MTP {
 namespace {
@@ -101,6 +104,7 @@ public:
 	-> rpl::producer<mtpRequestId>;
 	[[nodiscard]] rpl::producer<mtpRequestId> floodDelayedRequests() const;
 	[[nodiscard]] rpl::producer<> frozenErrorReceived() const;
+	[[nodiscard]] rpl::producer<Tele::FloodWait> teleFloodWaits() const;
 
 	void restart();
 	void restart(ShiftedDcId shiftedDcId);
@@ -199,6 +203,11 @@ private:
 		const std::vector<mtpRequestId> &waiters,
 		const Error &error);
 	bool onErrorDefault(const Error &error, const Response &response);
+	void teleFloodEvent(
+		mtpRequestId requestId,
+		int seconds,
+		bool resent,
+		const QString &error = QString());
 
 	void unpaused();
 
@@ -302,6 +311,7 @@ private:
 	rpl::event_stream<mtpRequestId> _nonPremiumDelayedRequests;
 	rpl::event_stream<mtpRequestId> _floodDelayedRequests;
 	rpl::event_stream<> _frozenErrorReceived;
+	rpl::event_stream<Tele::FloodWait> _teleFloodWaits;
 
 	base::Timer _checkDelayedTimer;
 
@@ -589,6 +599,39 @@ rpl::producer<mtpRequestId> Instance::Private::floodDelayedRequests() const {
 
 rpl::producer<> Instance::Private::frozenErrorReceived() const {
 	return _frozenErrorReceived.events();
+}
+
+rpl::producer<Tele::FloodWait> Instance::Private::teleFloodWaits() const {
+	return _teleFloodWaits.events();
+}
+
+void Instance::Private::teleFloodEvent(
+		mtpRequestId requestId,
+		int seconds,
+		bool resent,
+		const QString &error) {
+	if (!requestId) {
+		return;
+	}
+	auto request = mtpTypeId(0);
+	{
+		QReadLocker locker(&_requestMapLock);
+		const auto i = _requestMap.find(requestId);
+		if (i != _requestMap.cend()
+			&& i->second
+			&& (i->second->size()
+				> SerializedRequest::kMessageBodyPosition)) {
+			request = mtpTypeId((*i->second)[
+				SerializedRequest::kMessageBodyPosition]);
+		}
+	}
+	_teleFloodWaits.fire({
+		.requestId = requestId,
+		.request = request,
+		.seconds = seconds,
+		.resent = resent,
+		.error = error,
+	});
 }
 
 void Instance::Private::requestConfigIfOld() {
@@ -1053,6 +1096,7 @@ void Instance::Private::checkDelayedRequests() {
 		}
 		const auto session = getSession(std::abs(dcWithShift));
 		session->sendPrepared(request);
+		teleFloodEvent(requestId, 0, true);
 	}
 
 	if (!_delayedRequests.empty()) {
@@ -1068,7 +1112,33 @@ void Instance::Private::sendRequest(
 		crl::time msCanWait,
 		bool needsLayer,
 		mtpRequestId afterRequestId) {
+	if (Tele::Demo::Intercept(
+			_instance,
+			requestId,
+			request->constData() + SerializedRequest::kMessageBodyPosition,
+			int(request->size()) - SerializedRequest::kMessageBodyPosition)) {
+		request->requestId = requestId;
+		storeRequest(requestId, request, std::move(callbacks));
+		return;
+	}
 	const auto session = getSession(shiftedDcId);
+
+	const auto held = Tele::Scripting::BeforeSend(
+		_instance,
+		requestId,
+		request->constData() + SerializedRequest::kMessageBodyPosition,
+		int(request->size()) - SerializedRequest::kMessageBodyPosition,
+		shiftedDcId,
+		afterRequestId,
+		msCanWait,
+		[=, guard = QPointer<Instance>(_instance)](mtpBuffer reply) {
+			if (guard) {
+				processCallback(Response{
+					.reply = std::move(reply),
+					.requestId = requestId,
+				});
+			}
+		});
 
 	request->requestId = requestId;
 	storeRequest(requestId, request, std::move(callbacks));
@@ -1081,6 +1151,15 @@ void Instance::Private::sendRequest(
 	request->lastSentTime = crl::now();
 	request->needsLayer = needsLayer;
 
+	if (held) {
+		return;
+	}
+	Tele::OfflineAfterActivity(
+		_instance,
+		requestId,
+		mtpTypeId(request->constData()[SerializedRequest::kMessageBodyPosition]),
+		toMainDc);
+
 	if (afterRequestId) {
 		request->after = getRequest(afterRequestId);
 
@@ -1090,7 +1169,8 @@ void Instance::Private::sendRequest(
 			// to wait for it, but that other request is still processed.
 			QMutexLocker locker(&_dependentRequestsLock);
 			const auto i = _dependentRequests.find(afterRequestId);
-			if (i != end(_dependentRequests)) {
+			if (i != end(_dependentRequests)
+				|| Tele::Scripting::Held(_instance, afterRequestId)) {
 				_dependentRequests.emplace(requestId, afterRequestId);
 				return;
 			}
@@ -1207,6 +1287,7 @@ ResponseHandler Instance::Private::takeResponseHandler(
 }
 
 void Instance::Private::processCallback(const Response &response) {
+	Tele::Scripting::BeforeResult(_instance, response);
 	const auto requestId = response.requestId;
 	auto handler = takeResponseHandler(requestId);
 	if (handler.done || handler.fail) {
@@ -1258,6 +1339,15 @@ void Instance::Private::processCallback(const Response &response) {
 }
 
 void Instance::Private::processUpdate(const Response &message) {
+	const auto deliver = [=, guard = QPointer<Instance>(_instance)](
+			const Response &changed) {
+		if (guard && _updatesHandler) {
+			_updatesHandler(changed);
+		}
+	};
+	if (Tele::Scripting::BeforeUpdate(_instance, message, deliver)) {
+		return;
+	}
 	if (_updatesHandler) {
 		_updatesHandler(message);
 	}
@@ -1279,6 +1369,11 @@ bool Instance::Private::rpcErrorOccured(
 		const Response &response,
 		const FailHandler &onFail,
 		const Error &error) { // return true if need to clean request data
+	teleFloodEvent(
+		response.requestId,
+		Tele::FloodWaitSeconds(error.type()),
+		false,
+		error.type());
 	if (IsDefaultHandledError(error)) {
 		const auto guard = QPointer<Instance>(_instance);
 		if (onFail && onFail(error, response)) {
@@ -2133,6 +2228,10 @@ rpl::producer<mtpRequestId> Instance::floodDelayedRequests() const {
 
 rpl::producer<> Instance::frozenErrorReceived() const {
 	return _private->frozenErrorReceived();
+}
+
+rpl::producer<Tele::FloodWait> Instance::teleFloodWaits() const {
+	return _private->teleFloodWaits();
 }
 
 void Instance::requestConfigIfOld() {

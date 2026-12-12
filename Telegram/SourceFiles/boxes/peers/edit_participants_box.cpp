@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_view_tl.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -747,6 +748,9 @@ void ParticipantsAdditionalData::fillFromChannel(
 		const auto admin = information->lastAdmins.find(user);
 		const auto rank = information->memberRanks.find(peerToUser(user->id));
 		const auto restricted = information->lastRestricted.find(user);
+		if (rank != end(information->memberRanks) && !rank->second.isEmpty()) {
+			_memberRanks[user] = rank->second;
+		}
 		if (admin != information->lastAdmins.cend()) {
 			_restrictedRights.erase(user);
 			_kicked.erase(user);
@@ -757,10 +761,6 @@ void ParticipantsAdditionalData::fillFromChannel(
 				_adminCanEdit.erase(user);
 			}
 			_adminRights.emplace(user, admin->second.rights);
-			if (rank != end(information->memberRanks)
-				&& !rank->second.isEmpty()) {
-				_memberRanks[user] = rank->second;
-			}
 		} else if (restricted != information->lastRestricted.cend()) {
 			_adminRights.erase(user);
 			_adminCanEdit.erase(user);
@@ -1775,8 +1775,9 @@ void ParticipantsBoxController::loadMoreRows() {
 	}
 
 	const auto channel = _peer->asChannel();
-	if (feedMegagroupLastParticipants()) {
-		return;
+	// Cached rows can lack ranks. Fetch the first page even if they fill the viewport.
+	if (!_offset) {
+		feedMegagroupLastParticipants();
 	}
 
 	const auto filter = [&] {
@@ -1865,14 +1866,14 @@ void ParticipantsBoxController::refreshDescription() {
 		: tr::lng_blocked_list_not_found(tr::now));
 }
 
-bool ParticipantsBoxController::feedMegagroupLastParticipants() {
+void ParticipantsBoxController::feedMegagroupLastParticipants() {
 	if ((_role != Role::Members && _role != Role::Profile)
 		|| delegate()->peerListFullRowsCount() > 0) {
-		return false;
+		return;
 	}
 	const auto megagroup = _peer->asMegagroup();
 	if (!megagroup || !megagroup->canViewMembers()) {
-		return false;
+		return;
 	}
 	const auto info = megagroup->mgInfo.get();
 	//
@@ -1888,25 +1889,14 @@ bool ParticipantsBoxController::feedMegagroupLastParticipants() {
 	//	return false;
 	//}
 	if (info->lastParticipants.empty()) {
-		return false;
+		return;
 	}
 
-	auto added = false;
 	_additional.fillFromPeer();
 	for (const auto &user : info->lastParticipants) {
-		if (appendRow(user)) {
-			added = true;
-		}
-
-		//
-		// Don't count lastParticipants in _offset, because we don't know
-		// their exact information (admin / creator / restricted), they
-		// could simply be added from the last messages authors.
-		//
-		//++_offset;
+		appendRow(user);
 	}
 	resort();
-	return added;
 }
 
 void ParticipantsBoxController::rowClicked(not_null<PeerListRow*> row) {
@@ -2059,6 +2049,10 @@ base::unique_qptr<Ui::PopupMenu> ParticipantsBoxController::rowContextMenu(
 			(participant->isUser()
 				? &st::menuIconProfile
 				: &st::menuIconInfo));
+		Tele::AddViewTlAction(
+			result.get(),
+			_navigation->uiShow(),
+			participant);
 	}
 	if (user && SupportsMemberTags(_peer)) {
 		const auto isSelf = user->isSelf();
@@ -2307,7 +2301,7 @@ void ParticipantsBoxController::kickParticipant(not_null<PeerData*> participant)
 		: tr::lng_profile_sure_kick_channel)(
 			tr::now,
 			lt_user,
-			user ? user->firstName : participant->name());
+			user ? user->shortName() : participant->name());
 	showBox(
 		Ui::MakeConfirmBox({
 			.text = text,
@@ -2332,7 +2326,7 @@ void ParticipantsBoxController::removeAdmin(not_null<UserData*> user) {
 			.text = tr::lng_profile_sure_remove_admin(
 				tr::now,
 				lt_user,
-				user->firstName),
+				user->shortName()),
 			.confirmed = crl::guard(this, [=] { removeAdminSure(user); }),
 			.confirmText = tr::lng_box_remove(),
 		}));

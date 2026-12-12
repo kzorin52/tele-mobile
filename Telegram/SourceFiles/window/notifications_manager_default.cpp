@@ -111,6 +111,14 @@ Manager::QueuedNotification::QueuedNotification(NotificationFields &&fields)
 	&& fields.item->isFromScheduled()) {
 }
 
+Manager::QueuedNotification::QueuedNotification(
+	not_null<History*> history,
+	const QString &text)
+: history(history)
+, peer(history->peer)
+, text(text) {
+}
+
 QPixmap Manager::hiddenUserpicPlaceholder() const {
 	if (_hiddenUserpicPlaceholder.isNull()) {
 		const auto ratio = style::DevicePixelRatio();
@@ -259,6 +267,7 @@ void Manager::showNextFromQueue() {
 			queued.reaction,
 			queued.forwardedCount,
 			queued.fromScheduled,
+			queued.text,
 			startPosition,
 			startShift,
 			shiftDirection));
@@ -372,6 +381,13 @@ void Manager::removeWidget(internal::Widget *remove) {
 
 void Manager::doShowNotification(NotificationFields &&fields) {
 	_queuedNotifications.emplace_back(std::move(fields));
+	showNextFromQueue();
+}
+
+void Manager::showCustomNotification(
+		not_null<History*> history,
+		const QString &text) {
+	_queuedNotifications.emplace_back(history, text);
 	showNextFromQueue();
 }
 
@@ -674,6 +690,7 @@ Notification::Notification(
 	const Data::ReactionId &reaction,
 	int forwardedCount,
 	bool fromScheduled,
+	const QString &text,
 	QPoint startPosition,
 	int shift,
 	Direction shiftDirection)
@@ -691,6 +708,7 @@ Notification::Notification(
 , _item(item)
 , _forwardedCount(forwardedCount)
 , _fromScheduled(fromScheduled)
+, _text(text)
 , _close(this, st::notifyClose)
 , _reply(this, tr::lng_notification_reply(), st::defaultBoxButton) {
 	_reply->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -911,7 +929,7 @@ void Notification::paintText(QPainter &p) {
 }
 
 void Notification::updateNotifyDisplay() {
-	if (!_history || (!_item && _forwardedCount < 2)) {
+	if (!_history || (!_item && _forwardedCount < 2 && _text.isEmpty())) {
 		return;
 	}
 
@@ -978,7 +996,8 @@ void Notification::updateNotifyDisplay() {
 		}
 
 		const auto composeText = !options.hideMessageText
-			|| (!_reaction.empty() && !options.hideNameAndPhoto);
+			|| (!_reaction.empty() && !options.hideNameAndPhoto)
+			|| !_text.isEmpty();
 		if (composeText) {
 			auto old = base::take(_textCache);
 			_textCache = Ui::Text::String(itemWidth);
@@ -995,6 +1014,8 @@ void Notification::updateNotifyDisplay() {
 					_item,
 					_reaction,
 					options.hideMessageText))
+				: !_text.isEmpty()
+				? TextWithEntities{ _text }
 				: _item
 				? _item->toPreview({
 					.hideSender = reminder,
@@ -1050,7 +1071,7 @@ void Notification::updateNotifyDisplay() {
 				: TextWithEntities{ name };
 		};
 		auto title = options.hideNameAndPhoto
-			? TextWithEntities{ u"Telegram Desktop"_q }
+			? TextWithEntities{ u"tele"_q }
 			: reminder
 			? tr::lng_notification_reminder(tr::now, tr::marked)
 			: topicWithChat();

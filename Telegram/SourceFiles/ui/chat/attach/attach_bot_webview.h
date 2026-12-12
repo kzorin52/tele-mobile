@@ -153,6 +153,9 @@ public:
 	virtual void botRefusedVulnerableWebView() = 0;
 	virtual void botClose() = 0;
 
+	virtual void botClientEvent(
+		const QString &name,
+		const QJsonObject &data) = 0;
 };
 
 struct Args {
@@ -197,6 +200,7 @@ public:
 
 	void hideForPayment();
 	void invoiceClosed(const QString &slug, const QString &status);
+	[[nodiscard]] bool fullscreen() const;
 
 	[[nodiscard]] rpl::lifetime &lifetime();
 

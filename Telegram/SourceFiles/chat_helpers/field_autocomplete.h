@@ -27,6 +27,10 @@ namespace Main {
 class Session;
 } // namespace Main
 
+namespace Tele {
+class MentionSearch;
+} // namespace Tele
+
 namespace SendMenu {
 struct Details;
 } // namespace SendMenu
@@ -117,6 +121,7 @@ public:
 		_moderateKeyActivateCallback = std::move(callback);
 	}
 	void setSendMenuDetails(Fn<SendMenu::Details()> &&callback);
+	void setTopicRootId(Fn<MsgId()> callback);
 
 	void hideFast();
 	void showAnimated();
@@ -200,6 +205,8 @@ private:
 
 	Fn<bool(int)> _moderateKeyActivateCallback;
 
+	std::unique_ptr<Tele::MentionSearch> _teleMentions;
+
 };
 
 struct FieldAutocompleteDescriptor {
@@ -213,9 +220,11 @@ struct FieldAutocompleteDescriptor {
 	Fn<void()> stickerChoosing;
 	Fn<void(FileChosen&&)> stickerChosen;
 	Fn<void(TextWithTags)> setText;
+	Fn<bool(QString)> sendComposedCommand;
 	Fn<void(QString)> sendBotCommand;
 	Fn<void(QString)> processShortcut;
 	Fn<bool(int)> moderateKeyActivateCallback;
+	Fn<MsgId()> topicRootId;
 };
 void InitFieldAutocomplete(
 	std::unique_ptr<FieldAutocomplete> &autocomplete,

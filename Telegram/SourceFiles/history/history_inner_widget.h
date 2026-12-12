@@ -95,6 +95,10 @@ using namespace ::Ui;
 class VideoUserpic;
 } // namespace Dialogs::Ui
 
+namespace Tele {
+class ScrollLayer;
+} // namespace Tele
+
 class HistoryInner;
 class HistoryMainElementDelegate;
 class HistoryMainElementDelegateMixin {
@@ -448,6 +452,17 @@ private:
 		not_null<const Ui::ChatStyle*> st,
 		int width,
 		int height);
+	enum class ChatPaint {
+		Full,
+		Messages,
+		Overlay,
+	};
+	void paintChat(QPainter &p, QRect clip, ChatPaint what);
+	void paintChatOverlay(
+		QPainter &p,
+		QRect clip,
+		const Ui::ChatPaintContext &context);
+	[[nodiscard]] bool paintScrollLayer(QPainter &p, QRect clip);
 
 	QPoint mapPointToItem(QPoint p, const Element *view) const;
 	QPoint mapPointToItem(QPoint p, const HistoryItem *item) const;
@@ -750,6 +765,8 @@ private:
 	[[nodiscard]] const std::vector<CollapseGap> &collapseGaps() const;
 
 	std::unique_ptr<Ui::ThanosEffectController> _thanosController;
+
+	std::unique_ptr<Tele::ScrollLayer> _teleScrollLayer;
 
 };
 

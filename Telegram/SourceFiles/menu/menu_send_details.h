@@ -13,6 +13,10 @@ namespace style {
 struct EmojiPan;
 } // namespace style
 
+namespace Ui {
+class PopupMenu;
+} // namespace Ui
+
 namespace SendMenu {
 
 enum class Type : uchar {
@@ -71,6 +75,8 @@ struct Details {
 	bool effectAllowed = false;
 	bool replyToForward = false;
 	std::optional<bool> silentByDefault;
+	Fn<void(not_null<Ui::PopupMenu*>)> teleMenu;
+	bool teleNoMerge = false;
 };
 
 } // namespace SendMenu

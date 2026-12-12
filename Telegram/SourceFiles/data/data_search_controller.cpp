@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "tele/tele_list_dates.h"
 
 namespace Api {
 namespace {
@@ -215,6 +216,11 @@ std::optional<SearchRequest> PrepareSearchRequest(
 		offsetId.bare,
 		int64(0),
 		int64(0x3FFFFFFF)));
+	const auto teleDates = Tele::SharedMediaDates(
+		peer,
+		topicRootId,
+		monoforumPeerId,
+		type);
 	using Flag = MTPmessages_Search::Flag;
 	return MTPmessages_Search(
 		MTP_flags((topicRootId ? Flag::f_top_msg_id : Flag(0))
@@ -228,8 +234,8 @@ std::optional<SearchRequest> PrepareSearchRequest(
 		MTPVector<MTPReaction>(), // saved_reaction
 		MTP_int(topicRootId),
 		filter,
-		MTP_int(0), // min_date
-		MTP_int(0), // max_date
+		MTP_int(teleDates.first), // min_date
+		MTP_int(teleDates.second), // max_date
 		MTP_int(mtpOffsetId),
 		MTP_int(addOffset),
 		MTP_int(limit),

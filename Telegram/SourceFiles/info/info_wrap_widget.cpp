@@ -48,6 +48,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
+#include "tele/tele_calls.h"
+#include "tele/tele_settings_language.h"
 
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_info.h"
@@ -565,6 +567,11 @@ void WrapWidget::setupTopBarMenuToggle() {
 				Ui::DefaultShowFillPeerQrBoxCallback(show, self);
 			});
 		}
+		::Tele::AddSettingsLanguageButton(
+			_topBar.data(),
+			section.settingsType(),
+			(wrap() == Wrap::Layer),
+			_controller->parentController());
 		setupShortcuts();
 	} else if (section.type() == Section::Type::Media) {
 		addTopBarMenuButton();
@@ -666,7 +673,10 @@ void WrapWidget::addProfileCallsButton() {
 
 	const auto peer = key().peer();
 	const auto user = peer ? peer->asUser() : nullptr;
-	if (!user || user->sharedMediaInfo() || user->isInaccessible()) {
+	if (!user
+		|| user->sharedMediaInfo()
+		|| user->isInaccessible()
+		|| Tele::HideCallButton()) {
 		return;
 	}
 
@@ -685,7 +695,9 @@ void WrapWidget::addProfileCallsButton() {
 					? st::infoLayerTopBarCall
 					: st::infoTopBarCall))
 		)->addClickHandler([=] {
-			Core::App().calls().startOutgoingCall(user, {});
+			Tele::ConfirmCall(_controller->uiShow(), user, [=] {
+				Core::App().calls().startOutgoingCall(user, {});
+			});
 		});
 	}, _topBar->lifetime());
 

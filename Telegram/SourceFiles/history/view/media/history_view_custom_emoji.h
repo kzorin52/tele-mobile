@@ -50,7 +50,7 @@ public:
 		QPainter &p,
 		const PaintContext &context,
 		const QRect &r) override;
-	ClickHandlerPtr link() override;
+	ClickHandlerPtr linkAt(QPoint point, int width) override;
 
 	bool alwaysShowOutTimestamp() override;
 	bool hasTextForCopy() const override {
@@ -88,15 +88,11 @@ private:
 	[[nodiscard]] std::unique_ptr<Sticker> createStickerPart(
 		not_null<DocumentData*> document) const;
 
-	void refreshInteractionLink();
-	void interactionLinkClicked();
-
 	const not_null<Element*> _parent;
 	std::vector<std::vector<LargeCustomEmoji>> _lines;
-	ClickHandlerPtr _interactionLink;
+	base::flat_map<DocumentId, ClickHandlerPtr> _links;
 	QImage _selectedFrame;
 	int _singleSize = 0;
-	int _animationsCheckVersion = -1;
 	ChatHelpers::StickerLottieSize _cachingTag = {};
 	bool _hasHeavyPart = false;
 	bool _resolving = false;

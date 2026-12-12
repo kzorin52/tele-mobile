@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "main/main_session.h"
 #include "ui/text/format_song_document_name.h"
+#include "tele/tele_protected.h"
 
 namespace Info::GlobalMedia {
 namespace {
@@ -654,14 +655,14 @@ Media::ListItemSelectionData Provider::computeSelectionData(
 		TextSelection selection) {
 	auto result = Media::ListItemSelectionData(selection);
 	result.canDelete = item->canDelete();
-	result.canForward = item->allowsForward();
+	result.canForward = Tele::AllowsForward(item);
 	return result;
 }
 
 bool Provider::allowSaveFileAs(
 		not_null<const HistoryItem*> item,
 		not_null<DocumentData*> document) {
-	return item->allowsForward();
+	return Tele::AllowsForward(item);
 }
 
 QString Provider::showInFolderPath(

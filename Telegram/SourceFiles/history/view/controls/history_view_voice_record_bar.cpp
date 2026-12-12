@@ -44,6 +44,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "speech/speech_settings.h"
 #include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
+#include "tele/tele_options.h"
+#include "ui/controls/round_video_recorder.h"
 #include "ui/controls/send_button.h"
 #include "ui/effects/animation_value.h"
 #include "ui/effects/animation_value_f.h"
@@ -3335,7 +3337,7 @@ void VoiceRecordBar::stop(bool send) {
 		return;
 	} else if (refused && _recordingSamples < kMaxSamples) {
 		return;
-	} else if (send && (refused || _pauseInsteadSend)) {
+	} else if (send && (refused || _pauseInsteadSend || Tele::ConfirmVoice())) {
 		_fullRecord = true;
 		stopRecording(StopType::Listen);
 		_lockShowing = false;

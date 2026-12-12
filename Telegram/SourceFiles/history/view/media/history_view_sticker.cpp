@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/custom_emoji_instance.h"
 #include "ui/power_saving.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -244,6 +245,20 @@ void Sticker::draw(
 	}
 
 	ensureDataMediaCreated();
+	if (!_sensitiveBlurred
+		&& !_replacements
+		&& _diceIndex < 0
+		&& ::Tele::PaintShotSticker(
+			p,
+			_data,
+			r,
+			_size,
+			((customEmojiPart() && _data->emojiUsesTextColor())
+				? ComputeEmojiTextColor(context)
+				: QColor(0, 0, 0, 0)),
+			mirrorHorizontal())) {
+		return;
+	}
 	if (readyToDrawAnimationFrame()) {
 		paintAnimationFrame(p, context, r);
 	} else if (!_data->sticker()

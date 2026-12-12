@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/fade_wrap.h"
 #include "ui/ui_utility.h"
 
+#include "tele/tele_quick_view.h"
 #include "styles/style_iv.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_window.h"
@@ -163,7 +164,9 @@ struct ReadSource {
 		const MarkdownParseLimits &limits) {
 	const auto info = QFileInfo(path);
 	auto name = info.fileName();
-	if (!IsReadableLocalFile(info) || !LooksLikeMarkdownFile(name)) {
+	const auto markdown = LooksLikeMarkdownFile(name);
+	if (!IsReadableLocalFile(info)
+		|| (!markdown && !Tele::QuickViewSupports(name))) {
 		return {};
 	} else if (info.size() > limits.maxSourceBytes) {
 		DEBUG_LOG(("Native Markdown IV: rejected local file too large: %1"
@@ -179,6 +182,12 @@ struct ReadSource {
 		DEBUG_LOG(("Native Markdown IV: could not read local file: %1"
 			).arg(path));
 		return {};
+	} else if (!markdown) {
+		auto converted = Tele::QuickViewMarkdown(name, data);
+		if (!converted) {
+			return {};
+		}
+		data = std::move(*converted);
 	}
 	return {
 		.path = info.absoluteFilePath(),

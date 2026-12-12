@@ -34,10 +34,12 @@ public:
 		anim::type animated = anim::type::instant);
 	void setColor(const QColor &color);
 	void setToolSelectionVisible(bool visible);
+	void applyColor(const QColor &color);
 	bool preventHandleKeyPress() const;
 
 	rpl::producer<Brush> saveBrushRequests() const;
 	rpl::producer<> toolClicks() const;
+	rpl::producer<> eyedropperRequests() const;
 
 private:
 	void paintSizeControl(QPainter &p);
@@ -109,9 +111,11 @@ private:
 
 	rpl::event_stream<Brush> _saveBrushRequests;
 	rpl::event_stream<> _toolClicks;
+	rpl::event_stream<> _eyedropperRequests;
 
 	std::vector<base::unique_qptr<Ui::ColorSample>> _paletteButtons;
 	base::unique_qptr<Ui::AbstractButton> _palettePlus;
+	base::unique_qptr<Ui::AbstractButton> _paletteEyedropper;
 	QPoint _toolSelectionFrom;
 	QPoint _toolSelectionTo;
 

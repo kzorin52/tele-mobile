@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_list_dates.h"
 
 #include "styles/style_menu_icons.h"
 
@@ -143,6 +144,7 @@ Widget::Widget(QWidget *parent, not_null<Controller*> controller)
 		return (e->modifiers() & Qt::ControlModifier)
 			&& _inner->processZoomWheel(e);
 	});
+	Tele::SetupSharedMediaDates(this, controller);
 }
 
 rpl::producer<SelectedItems> Widget::selectedListValue() const {
@@ -154,6 +156,7 @@ void Widget::selectionAction(SelectionAction action) {
 }
 
 void Widget::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
+	Tele::FillSharedMediaDatesMenu(this, controller(), addAction);
 	const auto type = controller()->section().mediaType();
 	if (HasVoiceFilter(type)) {
 		FillVoiceFilterMenu(
@@ -178,9 +181,13 @@ void Widget::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 			_inner->zoomOut();
 		}, &st::menuIconZoomOut);
 	}
+	if (controller()->key().topic()) {
+		return;
+	}
 	addAction(tr::lng_calendar(tr::now), [=] {
+		const auto sublist = controller()->key().sublist();
 		controller()->parentController()->showCalendar({
-			.chat = Dialogs::Key(
+			.chat = sublist ? Dialogs::Key(sublist) : Dialogs::Key(
 				controller()->session().data().history(
 					controller()->key().peer())),
 			.date = QDate::currentDate(),

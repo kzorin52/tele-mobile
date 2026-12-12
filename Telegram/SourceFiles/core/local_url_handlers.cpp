@@ -76,6 +76,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_panel.h"
 #include "wallet/wallet_ton_connect_link.h"
 #include "apiwrap.h"
+#include "tele/tele_options.h"
+#include "tele/scripting/tele_script_catalog.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -281,6 +283,8 @@ bool ShowAiStyle(
 		const QVariant &context) {
 	if (!controller) {
 		return false;
+	} else if (Tele::NoAi()) {
+		return true;
 	}
 	const auto slug = match->captured(1);
 	Core::App().hideMediaView();
@@ -1848,6 +1852,21 @@ bool ResolveOAuth(
 	return true;
 }
 
+bool InstallTeleScript(
+		Window::SessionController *controller,
+		const Match &match,
+		const QVariant &context) {
+	if (!controller) {
+		return false;
+	}
+	const auto params = url_parse_params(
+		match->captured(1),
+		qthelp::UrlParamNameTransform::ToLower);
+	return Tele::Scripting::OpenScriptInstallLink(
+		controller,
+		params.value(u"url"_q));
+}
+
 } // namespace
 
 bool TryRouterForLocalUrl(
@@ -1985,6 +2004,10 @@ const std::vector<LocalUrlHandler> &LocalUrlHandlers() {
 		{
 			u"^oauth/?\\?(.+)(#|$)"_q,
 			ResolveOAuth
+		},
+		{
+			u"^tele/script/?\\?(.+)(#|$)"_q,
+			InstallTeleScript
 		},
 		{
 			u"^([^\\?]+)(\\?|#|$)"_q,

@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "data/data_passkey_deserialize.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_freeze_watchdog.h"
 #include "webauthn/webauthn_common.h"
 #include "window/window_controller.h"
 
@@ -196,14 +197,18 @@ void RegisterViaNative(
 	const auto hwnd = NativeParentWindow();
 
 	auto attestation = (PWEBAUTHN_CREDENTIAL_ATTESTATION)(nullptr);
-	auto hr = (HRESULT)(WebAuthNAuthenticatorMakeCredential)(
-		hwnd,
-		&rpInfo,
-		&userInfo,
-		&credParamsList,
-		&clientData,
-		&options,
-		&attestation);
+	auto hr = HRESULT();
+	{
+		const auto pause = Tele::FreezeWatchdogPause();
+		hr = (WebAuthNAuthenticatorMakeCredential)(
+			hwnd,
+			&rpInfo,
+			&userInfo,
+			&credParamsList,
+			&clientData,
+			&options,
+			&attestation);
+	}
 
 	if (SUCCEEDED(hr) && attestation) {
 		auto result = RegisterResult();
@@ -290,12 +295,16 @@ void LoginViaNative(
 	const auto hwnd = NativeParentWindow();
 
 	auto assertion = (PWEBAUTHN_ASSERTION)(nullptr);
-	auto hr = (HRESULT)(WebAuthNAuthenticatorGetAssertion)(
-		hwnd,
-		rpId.c_str(),
-		&clientData,
-		&options,
-		&assertion);
+	auto hr = HRESULT();
+	{
+		const auto pause = Tele::FreezeWatchdogPause();
+		hr = (WebAuthNAuthenticatorGetAssertion)(
+			hwnd,
+			rpId.c_str(),
+			&clientData,
+			&options,
+			&assertion);
+	}
 
 	if (SUCCEEDED(hr) && assertion) {
 		auto result = LoginResult();

@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_main.h"
 
+#include "tele/tele_account_badges.h"
+#include "tele/tele_help_links.h"
+#include "tele/tele_options.h"
+#include "tele/tele_streamer_mode.h"
 #include "api/api_cloud_password.h"
 #include "api/api_credits.h"
 #include "api/api_global_privacy.h"
@@ -61,6 +65,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_faq_suggestions.h"
 #include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
+#include "settings/settings_tele.h"
 #include "storage/localstorage.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
@@ -125,6 +130,7 @@ private:
 	const not_null<UserData*> _user;
 	Info::Profile::EmojiStatusPanel _emojiStatusPanel;
 	Info::Profile::Badge _badge;
+	Tele::CoverBadges _teleBadges;
 
 	object_ptr<Ui::UserpicButton> _userpic;
 	object_ptr<Ui::FlatLabel> _name = { nullptr };
@@ -158,6 +164,9 @@ Cover::Cover(
 	},
 	0, // customStatusLoopsLimit
 	Info::Profile::BadgeType::Premium)
+, _teleBadges(this, user, [=] {
+	return controller->isGifPausedAtLeastFor(Window::GifPauseReason::Layer);
+}, &st::settingsCoverBadge)
 , _userpic(
 	this,
 	controller,
@@ -220,7 +229,7 @@ Cover::Cover(
 			_badge.widget(),
 			_badge.sizeTag());
 	});
-	_badge.updated() | rpl::on_next([=] {
+	rpl::merge(_badge.updated(), _teleBadges.updated()) | rpl::on_next([=] {
 		refreshNameGeometry(width());
 	}, _name->lifetime());
 
@@ -259,9 +268,9 @@ void Cover::initViewers() {
 		refreshNameGeometry(width());
 	}, lifetime());
 
-	Info::Profile::PhoneValue(
+	Tele::StreamerPhoneValue(Info::Profile::PhoneValue(
 		_user
-	) | rpl::on_next([=](const TextWithEntities &value) {
+	)) | rpl::on_next([=](const TextWithEntities &value) {
 		_phoneText = value.text;
 		updatePhoneText();
 	}, lifetime());
@@ -300,7 +309,7 @@ void Cover::initViewers() {
 }
 
 void Cover::refreshNameGeometry(int newWidth) {
-	const auto nameLeft = st::settingsNameLeft;
+	const auto nameLeft = st::settingsNameLeft + _teleBadges.leftSkip();
 	const auto nameTop = st::settingsNameTop;
 	const auto qrButtonWidth = (_qrButton && !_qrButton->isHidden())
 		? (_qrButton->width() + st::infoProfileCover.rightSkip)
@@ -308,7 +317,8 @@ void Cover::refreshNameGeometry(int newWidth) {
 	auto nameWidth = newWidth
 		- nameLeft
 		- st::infoProfileCover.rightSkip
-		- qrButtonWidth;
+		- qrButtonWidth
+		- _teleBadges.rightWidth();
 	if (const auto width = _badge.widget() ? _badge.widget()->width() : 0) {
 		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
 	}
@@ -318,6 +328,13 @@ void Cover::refreshNameGeometry(int newWidth) {
 	const auto badgeTop = nameTop;
 	const auto badgeBottom = nameTop + _name->height();
 	_badge.move(badgeLeft, badgeTop, badgeBottom);
+	_teleBadges.move(
+		st::settingsNameLeft,
+		badgeLeft + (_badge.widget()
+			? (st::settingsCoverBadge.position.x() + _badge.widget()->width())
+			: 0),
+		badgeTop,
+		badgeBottom);
 }
 
 void Cover::updatePhoneText() {
@@ -470,6 +487,9 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		},
 		.keywords = { u"translate"_q, u"localization"_q, u"language"_q },
 	});
+
+	AddTeleSectionButton(builder);
+	AddScriptSettingsButtons(builder);
 }
 
 void BuildInterfaceScale(SectionBuilder &builder) {
@@ -626,7 +646,7 @@ void BuildHelpSection(SectionBuilder &builder) {
 
 	builder.addButton({
 		.id = u"main/features"_q,
-		.title = tr::lng_settings_features(),
+		.title = Tele::UpdatesChannelTitle(),
 		.icon = { &st::menuIconEmojiObjects },
 		.onClick = [=] { OpenFeatures(controller); },
 		.keywords = { u"tips"_q, u"tutorial"_q },
@@ -876,8 +896,8 @@ void SetupValidatePhoneNumberSuggestion(
 		content,
 		tr::lng_settings_suggestion_phone_number_title(
 			lt_phone,
-			rpl::single(
-				Ui::FormatPhone(controller->session().user()->phone()))),
+			Tele::StreamerPhoneValue(rpl::single(
+				Ui::FormatPhone(controller->session().user()->phone())))),
 		QMargins(
 			st::boxRowPadding.left()
 				- st::defaultSubsectionTitlePadding.left(),
@@ -1074,7 +1094,7 @@ void SetupInterfaceScale(
 	const auto scaleMin = style::kScaleMin;
 	const auto scaleMax = style::MaxScaleForRatio(ratio);
 	const auto scaleConfig = cConfigScale();
-	const auto step = 5;
+	const auto step = Tele::ScaleOnePercent() ? 1 : 5;
 	Assert(!((scaleMax - scaleMin) % step));
 	auto values = std::vector<int>();
 	for (auto i = scaleMin; i != scaleMax; i += step) {
@@ -1217,6 +1237,9 @@ void OpenFaq(base::weak_ptr<Window::SessionController> weak) {
 }
 
 void OpenFeatures(base::weak_ptr<Window::SessionController> weak) {
+	if (Tele::OpenUpdatesChannel(weak)) {
+		return;
+	}
 	HiddenUrlClickHandler::OpenTranslated(
 		tr::lng_telegram_features_url,
 		QVariant::fromValue(ClickHandlerContext{
@@ -1225,6 +1248,9 @@ void OpenFeatures(base::weak_ptr<Window::SessionController> weak) {
 }
 
 void OpenAskQuestionConfirm(not_null<Window::SessionController*> window) {
+	if (Tele::OpenSupportBot(window)) {
+		return;
+	}
 	const auto requestId = std::make_shared<mtpRequestId>();
 	const auto sure = [=](Fn<void()> close) {
 		if (*requestId) {

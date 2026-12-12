@@ -31,6 +31,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_messages.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_failed_sends.h"
+#include "tele/tele_options.h"
+#include "tele/tele_time.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_credits.h"
@@ -72,7 +79,7 @@ namespace {
 
 [[nodiscard]] QString FormatEditedDate(QDateTime sent, QDateTime edited) {
 	const auto today = QDateTime::currentDateTime().date();
-	const auto time = QLocale().toString(edited.time(), QLocale::ShortFormat);
+	const auto time = Tele::FormatMessageTime(edited.time());
 	if (sent.date() == today && edited.date() == today) {
 		return tr::lng_edited_at(tr::now, lt_time, time);
 	}
@@ -180,6 +187,12 @@ TextState BottomInfo::textState(
 		const auto right = width()
 			- withTicksWidth
 			- ((_data.flags & Data::Flag::Pinned) ? st::historyPinWidth : 0)
+			- ((_data.flags & Data::Flag::Deleted)
+				? Tele::DeletedIconWidth()
+				: 0)
+			- ((_data.flags & Data::Flag::Bookmarked)
+				? Tele::BookmarkIconWidth()
+				: 0)
 			- st::historyViewsSpace
 			- st::historyViewsWidth
 			- viewsWidth;
@@ -204,10 +217,13 @@ TextState BottomInfo::textState(
 			result.customTooltipText = fullViews + fullForwards;
 		}
 	}
+	const auto deletedWidth = (_data.flags & Data::Flag::Deleted)
+		? Tele::DeletedIconWidth()
+		: 0;
 	const auto inTime = QRect(
-		width() - withTicksWidth,
+		width() - withTicksWidth - deletedWidth,
 		0,
-		withTicksWidth,
+		withTicksWidth + deletedWidth,
 		st::msgDateFont->height
 	).contains(position);
 	if (inTime) {
@@ -296,6 +312,14 @@ void BottomInfo::paint(
 			p,
 			QPoint(right, firstLineBottom) + st::historySendStatePosition,
 			outer(right + st::historySendStatePosition.x(), icon));
+		if (_data.flags & Data::Flag::Failed) {
+			Tele::PaintFailedIcon(
+				p,
+				icon,
+				QPoint(right, firstLineBottom) + st::historySendStatePosition,
+				{ 5, 5 },
+				outer(right + st::historySendStatePosition.x(), icon));
+		}
 		right -= st::historySendStateSpace;
 	}
 
@@ -312,6 +336,12 @@ void BottomInfo::paint(
 			.palette = context.textPalette,
 			.paused = context.paused,
 		});
+	if (_data.flags & Data::Flag::Deleted) {
+		right = Tele::PaintDeletedIcon(p, right, position.y());
+	}
+	if (_data.flags & Data::Flag::Bookmarked) {
+		right = Tele::PaintBookmarkIcon(p, right, position.y());
+	}
 
 	if (_data.flags & Data::Flag::Silent) {
 		const auto &icon = inverted
@@ -408,6 +438,14 @@ void BottomInfo::paint(
 			right,
 			firstLineBottom + st::historyViewsTop,
 			outer(right, icon));
+		if (_data.flags & Data::Flag::Failed) {
+			Tele::PaintFailedIcon(
+				p,
+				icon,
+				QPoint(right, firstLineBottom + st::historyViewsTop),
+				{ 3, 0 },
+				outer(right, icon));
+		}
 	}
 	if (_effect) {
 		auto left = position.x();
@@ -535,8 +573,8 @@ void BottomInfo::layoutDateText() {
 		? FormatEditedDate(_data.date, _data.editedDate)
 		: edited + ((_data.flags
 			& (Data::Flag::ForwardedDate | Data::Flag::FullDate))
-		? Ui::FormatDateTimeSavedFrom(_data.date)
-		: QLocale().toString(_data.date.time(), QLocale::ShortFormat));
+		? Tele::FormatMessageSavedFromDate(_data.date)
+		: Tele::FormatMessageTime(_data.date.time()));
 	const auto afterAuthor = prefix + date;
 	const auto afterAuthorWidth = st::msgDateFont->width(afterAuthor);
 	const auto authorWidth = st::msgDateFont->width(author);
@@ -638,6 +676,12 @@ QSize BottomInfo::countOptimalSize() {
 	if (_data.flags & Data::Flag::Pinned) {
 		width += st::historyPinWidth;
 	}
+	if (_data.flags & Data::Flag::Deleted) {
+		width += Tele::DeletedIconWidth();
+	}
+	if (_data.flags & Data::Flag::Bookmarked) {
+		width += Tele::BookmarkIconWidth();
+	}
 	if (_data.flags & Data::Flag::Silent) {
 		width += st::historySilentWidth;
 	}
@@ -708,6 +752,12 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	if (item->isPinned() && message->context() != Context::Pinned) {
 		result.flags |= Flag::Pinned;
 	}
+	if (Tele::DeletedIconShown(item)) {
+		result.flags |= Flag::Deleted;
+	}
+	if (Tele::BookmarkIconShown(item)) {
+		result.flags |= Flag::Bookmarked;
+	}
 	if (message->context() == Context::ShortcutMessages) {
 		result.flags |= Flag::Shortcut;
 	} else if (message->context() == Context::MediaEditor) {
@@ -722,11 +772,17 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 			}
 		}
 	}
+	if (const auto timer = Tele::Secret::TimerText(item); !timer.isEmpty()) {
+		result.author = timer;
+	}
+	result.author = Tele::Scripting::DecoratedBadge(item, result.author);
 	if (const auto editedDate = message->displayedEditDate()) {
 		result.flags |= Flag::Edited;
 		if (item->history()->session().messagePrimaryEditedDate()) {
 			result.flags |= Flag::EditedPrimary;
 			result.editedDate = base::unixtime::parse(editedDate);
+		} else if (Tele::EditTime()) {
+			result.date = base::unixtime::parse(editedDate);
 		}
 	}
 	if (IsAnchoredEphemeral(item)) {
@@ -745,6 +801,9 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	}
 	if (item->isSending() || item->hasFailed()) {
 		result.flags |= Flag::Sending;
+	}
+	if (item->hasFailed()) {
+		result.flags |= Flag::Failed;
 	}
 	if (item->isEphemeral()
 		&& !message->hasBubble()

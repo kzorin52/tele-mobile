@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/view/media_view_pip.h"
+#include "tele/tele_volumes.h"
 
 #include "base/platform/base_platform_info.h"
 #include "base/power_save_blocker.h"
@@ -936,14 +937,14 @@ Pip::Pip(
 , _playbackProgress(std::make_unique<PlaybackProgress>())
 , _dataMedia(_data->createMediaView())
 , _rotation(data->owner().mediaRotation().get(data))
-, _lastPositiveVolume((Core::App().settings().videoVolume() > 0.)
-	? Core::App().settings().videoVolume()
-	: Core::Settings::kDefaultVolume)
 , _closeAndContinue(std::move(closeAndContinue))
 , _destroy(std::move(destroy)) {
 	setupPanel(screenshotProtected);
 	setupButtons();
 	setupStreaming();
+	Tele::PlaybackVolumeChanges() | rpl::on_next([=] {
+		_panel.update();
+	}, _panel.rp()->lifetime());
 
 	_data->session().account().sessionChanges(
 	) | rpl::on_next([=] {
@@ -1210,17 +1211,11 @@ void Pip::seekFinish(float64 value) {
 }
 
 void Pip::volumeChanged(float64 volume) {
-	if (volume > 0.) {
-		_lastPositiveVolume = volume;
-	}
-	Player::mixer()->setVideoVolume(volume);
-	Core::App().settings().setVideoVolume(volume);
-	Core::App().saveSettingsDelayed();
+	Tele::SetPlaybackVolume(Tele::PlaybackCategoryFor(_data), volume);
 }
 
 void Pip::volumeToggled() {
-	const auto volume = Core::App().settings().videoVolume();
-	volumeChanged(volume ? 0. : _lastPositiveVolume);
+	Tele::TogglePlaybackVolume(Tele::PlaybackCategoryFor(_data));
 	_panel.update();
 }
 
@@ -1493,7 +1488,7 @@ void Pip::paintButtons(not_null<Renderer*> renderer, float64 shown) const {
 		_showPause ? st::pipPauseIconOver : st::pipPlayIconOver);
 	drawOne(_close, st::pipCloseIcon, st::pipCloseIconOver);
 	drawOne(_enlarge, st::pipEnlargeIcon, st::pipEnlargeIconOver);
-	const auto volume = Core::App().settings().videoVolume();
+	const auto volume = Tele::PlaybackVolume(Tele::PlaybackCategoryFor(_data));
 	if (volume <= 0.) {
 		drawOne(
 			_volumeToggle,
@@ -1626,7 +1621,7 @@ void Pip::paintVolumeControllerContent(
 	p.setOpacity(shown);
 
 	const auto radius = _volumeController.icon.height() / 2;
-	const auto volume = Core::App().settings().videoVolume();
+	const auto volume = Tele::PlaybackVolume(Tele::PlaybackCategoryFor(_data));
 	const auto active = activeValue(_volumeController);
 	const auto height = anim::interpolate(
 		st::pipPlaybackWidth,

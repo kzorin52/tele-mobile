@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "lang/lang_keys.h"
 #include "settings/sections/settings_trending_sticker_pack_row.h"
+#include "tele/tele_options.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/glare.h"
 #include "ui/wrap/vertical_layout.h"
@@ -88,6 +89,9 @@ Ui::VerticalLayout *AddPackRowsViewport(
 Fn<void()> ShowStickerPackSkeleton(
 		not_null<Ui::VerticalLayout*> rows,
 		PackPlaceholder shape) {
+	if (!Tele::PackPlaceholders()) {
+		return [] {};
+	}
 	constexpr auto kRows = PackRowsViewport::kSkeletonRows;
 	const auto &row = st::stickersRowItem;
 	const auto viewport = static_cast<PackRowsViewport*>(

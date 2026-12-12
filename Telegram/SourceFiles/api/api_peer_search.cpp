@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "dialogs/ui/chat_search_in.h" // IsHashOrCashtagSearchQuery
 #include "main/main_session.h"
+#include "tele/tele_options.h"
+#include "tele/tele_search_translit.h"
 
 namespace Api {
 namespace {
@@ -55,7 +57,8 @@ void PeerSearch::request(
 	cache.requested = true;
 	cache.result.query = _query;
 	if (_type != Type::WithSponsored
-		|| _query.size() < kMinSponsoredQueryLength) {
+		|| _query.size() < kMinSponsoredQueryLength
+		|| Tele::HideSponsored()) {
 		cache.sponsoredReady = true;
 	} else {
 		requestSponsored();
@@ -64,6 +67,14 @@ void PeerSearch::request(
 }
 
 void PeerSearch::requestPeers() {
+	const auto translit = Tele::GlobalSearchTranslit(_query);
+	requestPeers(_query, false);
+	if (!translit.isEmpty() && translit != _query) {
+		requestPeers(translit, true);
+	}
+}
+
+void PeerSearch::requestPeers(const QString &query, bool translit) {
 	using Flag = MTPcontacts_Search::Flag;
 	const auto flags = (_type == Type::Channels)
 		? Flag::f_broadcasts
@@ -73,7 +84,7 @@ void PeerSearch::requestPeers() {
 	const auto typed = (flags != Flag());
 	const auto requestId = _session->api().request(MTPcontacts_Search(
 		MTP_flags(flags),
-		MTP_string(_query),
+		MTP_string(query),
 		MTP_int(typed ? kTypedLimit : SearchPeopleLimit)
 	)).done([=](const MTPcontacts_Found &result, mtpRequestId requestId) {
 		const auto &data = result.data();
@@ -95,6 +106,10 @@ void PeerSearch::requestPeers() {
 		finishPeers(requestId, PeerSearchResult{});
 	}).send();
 	_peerRequests.emplace(requestId, _query);
+	if (translit) {
+		_translitRequests.emplace(requestId);
+	}
+	++_cache[_query].peersPending;
 }
 
 void PeerSearch::requestSponsored() {
@@ -137,9 +152,31 @@ void PeerSearch::finishPeers(
 	Assert(query.has_value());
 
 	auto &cache = _cache[*query];
+	if (_translitRequests.remove(requestId)) {
+		cache.translit = std::move(result);
+	} else {
+		cache.result.my = std::move(result.my);
+		cache.result.peers = std::move(result.peers);
+	}
+	if (--cache.peersPending > 0) {
+		return;
+	}
+	auto &found = cache.result;
+	const auto known = [&](not_null<PeerData*> peer) {
+		return ranges::contains(found.my, peer)
+			|| ranges::contains(found.peers, peer);
+	};
+	for (const auto &peer : base::take(cache.translit.my)) {
+		if (!known(peer)) {
+			found.my.push_back(peer);
+		}
+	}
+	for (const auto &peer : base::take(cache.translit.peers)) {
+		if (!known(peer)) {
+			found.peers.push_back(peer);
+		}
+	}
 	cache.peersReady = true;
-	cache.result.my = std::move(result.my);
-	cache.result.peers = std::move(result.peers);
 	if (cache.sponsoredReady && _query == *query) {
 		finish(cache.result);
 	}
@@ -169,6 +206,7 @@ void PeerSearch::clear() {
 	_query = QString();
 	_callback = nullptr;
 	_cache.clear();
+	_translitRequests.clear();
 	for (const auto &[requestId, query] : base::take(_peerRequests)) {
 		_session->api().request(requestId).cancel();
 	}

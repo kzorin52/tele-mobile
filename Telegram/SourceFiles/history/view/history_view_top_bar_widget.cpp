@@ -66,6 +66,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_columns.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_buttons.h"
+#include "tele/tele_calls.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_observed_activity.h"
+#include "tele/tele_onlines.h"
+#include "tele/tele_peek.h"
+#include "tele/tele_phones.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -97,7 +105,7 @@ QString TopBarNameText(
 			return tr::lng_hidden_author_messages(tr::now);
 		}
 	}
-	return peer->topBarNameText();
+	return Tele::TopBarNameText(peer);
 }
 
 } // namespace
@@ -123,6 +131,10 @@ TopBarWidget::TopBarWidget(
 , _forward(this, tr::lng_selected_forward(), st::defaultActiveButton)
 , _sendNow(this, tr::lng_selected_send_now(), st::defaultActiveButton)
 , _delete(this, tr::lng_selected_delete(), st::defaultActiveButton)
+, _teleSave(
+	this,
+	rpl::single(Tele::Lower(u"Save"_q)),
+	st::defaultActiveButton)
 , _back(this, st::historyTopBarBack)
 , _cancelChoose(this, st::topBarCloseChoose)
 , _call(this, st::topBarCall)
@@ -138,6 +150,7 @@ TopBarWidget::TopBarWidget(
 	_forward->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_sendNow->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_delete->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
+	_teleSave->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 
 	Lang::Updated(
 	) | rpl::on_next([=] {
@@ -150,8 +163,16 @@ TopBarWidget::TopBarWidget(
 	_sendNow->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_delete->setClickedCallback([=] { _deleteSelection.fire({}); });
 	_delete->setWidthChangedCallback([=] { updateControlsGeometry(); });
+	_teleSave->setClickedCallback([=] {
+		_teleSaveSelection.fire(_teleSave.data());
+	});
+	_teleSave->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_clear->setClickedCallback([=] { _clearSelection.fire({}); });
-	_call->setClickedCallback([=] { call({}); });
+	_call->setClickedCallback([=] {
+		Tele::ConfirmCall(_controller->uiShow(), _activeChat.key.peer(), [=] {
+			call({});
+		});
+	});
 	_call->setAcceptBoth(true, true);
 	_call->addClickHandler([=](Qt::MouseButton button) {
 		if (button == Qt::RightButton) {
@@ -264,10 +285,19 @@ TopBarWidget::TopBarWidget(
 		updateConnectingState();
 	}, lifetime());
 
+	Tele::CallButtonsChanges(
+	) | rpl::on_next([=] {
+		updateControlsVisibility();
+	}, lifetime());
+
 	setCursor(style::cur_pointer);
 	_call->setAccessibleName(tr::lng_profile_action_short_call(tr::now));
 	_groupCall->setAccessibleName(tr::lng_group_call_title(tr::now));
 	_search->setAccessibleName(tr::lng_shortcuts_search(tr::now));
+	Tele::Scripting::AttachButtons(
+		this,
+		Tele::Scripting::ButtonPlace::Header,
+		[=] { updateControlsGeometry(); });
 	_infoToggle->setAccessibleName(tr::lng_settings_section_info(tr::now));
 	_menuToggle->setAccessibleName(tr::lng_chat_menu(tr::now));
 	_back->setAccessibleName(tr::lng_go_back(tr::now));
@@ -326,7 +356,9 @@ void TopBarWidget::groupCall() {
 		if (HasGroupCallMenu(peer)) {
 			showGroupCallMenu(peer);
 		} else {
-			_controller->startOrJoinGroupCall(peer, {});
+			Tele::ConfirmGroupCall(_controller->uiShow(), peer, [=] {
+				_controller->startOrJoinGroupCall(peer, {});
+			});
 		}
 	}
 }
@@ -679,7 +711,8 @@ void TopBarWidget::paintTopBar(QPainter &p) {
 	} else if (namePeer) {
 		if (_titleNameVersion < namePeer->nameVersion()) {
 			_titleNameVersion = namePeer->nameVersion();
-			_title.setText(
+			Tele::SetNameText(
+				_title,
 				st::msgNameStyle,
 				TopBarNameText(namePeer, _activeChat),
 				Ui::NameTextOptions());
@@ -932,6 +965,7 @@ void TopBarWidget::setActiveChat(
 		_titleNameVersion = 0;
 		_emojiInteractionSeen = nullptr;
 		_activeChatLifetime.destroy();
+		Tele::PeekChatOpened(_activeChat.key.peer());
 		if (const auto peer = _activeChat.key.peer()) {
 			session().changes().peerFlagsValue(
 				peer,
@@ -959,6 +993,13 @@ void TopBarWidget::setActiveChat(
 						channel->id,
 						Data::kStoriesAlbumIdArchive);
 				}
+			}
+			if (!_activeChat.key.topic()) {
+				Tele::OnlinesChanges(
+					peer
+				) | rpl::on_next([=] {
+					updateOnlineDisplay();
+				}, _activeChatLifetime);
 			}
 		}
 
@@ -1185,6 +1226,7 @@ void TopBarWidget::updateControlsGeometry() {
 	auto buttonsWidth = (_forward->isHidden() ? 0 : _forward->contentWidth())
 		+ (_sendNow->isHidden() ? 0 : _sendNow->contentWidth())
 		+ (_delete->isHidden() ? 0 : _delete->contentWidth())
+		+ (_teleSave->isHidden() ? 0 : _teleSave->contentWidth())
 		+ _clear->width();
 	buttonsWidth += buttonsLeft + st::topBarActionSkip * 3;
 
@@ -1195,6 +1237,7 @@ void TopBarWidget::updateControlsGeometry() {
 	_forward->setFullWidth(buttonFullWidth);
 	_sendNow->setFullWidth(buttonFullWidth);
 	_delete->setFullWidth(buttonFullWidth);
+	_teleSave->setFullWidth(buttonFullWidth);
 
 	selectedButtonsTop += (height() - _forward->height()) / 2;
 
@@ -1208,6 +1251,11 @@ void TopBarWidget::updateControlsGeometry() {
 		buttonsLeft += _sendNow->width() + st::topBarActionSkip;
 	}
 
+	_teleSave->moveToLeft(buttonsLeft, selectedButtonsTop);
+	if (!_teleSave->isHidden()) {
+		buttonsLeft += _teleSave->width() + st::topBarActionSkip;
+	}
+
 	_delete->moveToLeft(buttonsLeft, selectedButtonsTop);
 	{
 		const auto large = st::topBarActionButtonLargeRadius;
@@ -1218,6 +1266,7 @@ void TopBarWidget::updateControlsGeometry() {
 		const auto buttons = std::array{
 			_forward.data(),
 			_sendNow.data(),
+			_teleSave.data(),
 			_delete.data(),
 		};
 		auto first = (Ui::RoundButton*)(nullptr);
@@ -1333,6 +1382,12 @@ void TopBarWidget::updateControlsGeometry() {
 	if (!_search->isHidden()) {
 		_rightTaken += _search->width() + st::topBarCallSkip;
 	}
+	_rightTaken += Tele::Scripting::LayoutButtons(
+		this,
+		_activeChat.key.peer(),
+		_rightTaken,
+		otherButtonsTop,
+		!_search->isHidden() && !_narrowRatio);
 
 	updateMembersShowArea();
 }
@@ -1365,6 +1420,7 @@ void TopBarWidget::updateControlsVisibility() {
 	_delete->setVisible(_canDelete && visible);
 	_forward->setVisible(_canForward && visible);
 	_sendNow->setVisible(_canSendNow && visible);
+	_teleSave->setVisible(_canTeleSave && visible);
 
 
 	const auto isOneColumn = _controller->adaptive().isOneColumn();
@@ -1459,7 +1515,8 @@ void TopBarWidget::updateControlsVisibility() {
 	}();
 	_call->setVisible(historyMode
 		&& callsEnabled
-		&& !_chooseForReportReason);
+		&& !_chooseForReportReason
+		&& !Tele::HideCallButton());
 	const auto groupCallsEnabled = [&] {
 		if (const auto peer = _activeChat.key.peer()) {
 			if (!peer->isUser() && peer->canManageGroupCall()) {
@@ -1473,7 +1530,8 @@ void TopBarWidget::updateControlsVisibility() {
 	}();
 	_groupCall->setVisible(historyMode
 		&& groupCallsEnabled
-		&& !_chooseForReportReason);
+		&& !_chooseForReportReason
+		&& !Tele::HideGroupCallButton());
 
 	if (_membersShowArea) {
 		_membersShowArea->setVisible(!_chooseForReportReason);
@@ -1515,18 +1573,22 @@ void TopBarWidget::updateMembersShowArea() {
 
 bool TopBarWidget::showSelectedState() const {
 	return (_selectedCount > 0)
-		&& (_canDelete || _canForward || _canSendNow);
+		&& (_canDelete || _canForward || _canSendNow || _canTeleSave);
 }
 
 void TopBarWidget::showSelected(SelectedState state) {
 	auto canDelete = (state.count > 0 && state.count == state.canDeleteCount);
 	auto canForward = (state.count > 0 && state.count == state.canForwardCount);
 	auto canSendNow = (state.count > 0 && state.count == state.canSendNowCount);
-	auto count = (!canDelete && !canForward && !canSendNow) ? 0 : state.count;
+	auto canTeleSave = (state.count > 0 && state.teleSaveCount > 0);
+	auto count = (!canDelete && !canForward && !canSendNow && !canTeleSave)
+		? 0
+		: state.count;
 	if (_selectedCount == count
 		&& _canDelete == canDelete
 		&& _canForward == canForward
-		&& _canSendNow == canSendNow) {
+		&& _canSendNow == canSendNow
+		&& _canTeleSave == canTeleSave) {
 		return;
 	}
 	if (count == 0) {
@@ -1534,16 +1596,19 @@ void TopBarWidget::showSelected(SelectedState state) {
 		canDelete = _canDelete;
 		canForward = _canForward;
 		canSendNow = _canSendNow;
+		canTeleSave = _canTeleSave;
 	}
 
 	const auto wasSelectedState = showSelectedState();
 	const auto visibilityChanged = (_canDelete != canDelete)
 		|| (_canForward != canForward)
-		|| (_canSendNow != canSendNow);
+		|| (_canSendNow != canSendNow)
+		|| (_canTeleSave != canTeleSave);
 	_selectedCount = count;
 	_canDelete = canDelete;
 	_canForward = canForward;
 	_canSendNow = canSendNow;
+	_canTeleSave = canTeleSave;
 	const auto nowSelectedState = showSelectedState();
 	if (nowSelectedState) {
 		_forward->setNumbersText(_selectedCount);
@@ -1956,7 +2021,13 @@ void TopBarWidget::updateOnlineDisplay() {
 			text = QString::fromUtf8("\xe2\x9a\xa0\xef\xb8\x8f check info");
 			titlePeerTextOnline = false;
 		} else {
-			text = Data::OnlineText(user, now);
+			text = Tele::WithPeekedStatus(
+				user,
+				Tele::WithObservedActivity(
+					user,
+					Data::OnlineText(user, now),
+					now),
+				now);
 			titlePeerTextOnline = Data::OnlineTextActive(user, now);
 		}
 	} else if (const auto chat = peer->asChat()) {
@@ -2027,6 +2098,10 @@ void TopBarWidget::updateOnlineDisplay() {
 			} else {
 				text = tr::lng_group_status(tr::now);
 			}
+		} else if (const auto online = Tele::OnlinesCount(channel); online > 1) {
+			auto membersCount = tr::lng_chat_status_members(tr::now, lt_count_decimal, channel->membersCount());
+			auto onlineCount = tr::lng_chat_status_online(tr::now, lt_count, online);
+			text = tr::lng_chat_status_members_online(tr::now, lt_members_count, membersCount, lt_online_count, onlineCount);
 		} else if (channel->membersCount() > 0) {
 			text = channel->isMegagroup()
 				? tr::lng_chat_status_members(tr::now, lt_count_decimal, channel->membersCount())

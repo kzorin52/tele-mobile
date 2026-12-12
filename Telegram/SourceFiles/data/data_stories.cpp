@@ -29,6 +29,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 #include "ui/layers/show.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_invisible_stories.h"
+#include "tele/tele_options.h"
 
 namespace Data {
 namespace {
@@ -456,9 +459,11 @@ void Stories::parseAndApply(
 	const auto &data = stories.data();
 	const auto peerId = peerFromMTP(data.vpeer());
 	const auto already = _readTill.find(peerId);
-	const auto readTill = std::max(
+	const auto readTill = std::max({
 		data.vmax_read_id().value_or_empty(),
-		(already != end(_readTill) ? already->second : 0));
+		(already != end(_readTill) ? already->second : 0),
+		Tele::LocalStoryReadTill(&_owner->session(), peerId),
+	});
 	const auto peer = _owner->peer(peerId);
 	auto result = StoriesSource{
 		.peer = peer,
@@ -480,7 +485,7 @@ void Stories::parseAndApply(
 			}
 		}
 	}
-	if (result.ids.empty()) {
+	if (result.ids.empty() || Tele::HideStories()) {
 		applyDeletedFromSources(peerId, StorySourcesList::NotHidden);
 		applyDeletedFromSources(peerId, StorySourcesList::Hidden);
 		peer->setStoriesState(PeerData::StoriesState::None);
@@ -1267,13 +1272,17 @@ void Stories::markAsRead(FullStoryId id, bool viewed) {
 		return;
 	}
 	const auto story = *maybeStory;
-	if (story->expired() && story->inProfile()) {
+	const auto invisible = Tele::InvisibleStories(story->peer());
+	if (!invisible && story->expired() && story->inProfile()) {
 		_incrementViewsPending[id.peer].emplace(id.story);
 		if (!_incrementViewsTimer.isActive()) {
 			_incrementViewsTimer.callOnce(kIncrementViewsDelay);
 		}
 	}
-	if (!bumpReadTill(id.peer, id.story)) {
+	if (invisible) {
+		Tele::RememberStoryRead(&_owner->session(), id);
+	}
+	if (!bumpReadTill(id.peer, id.story) || invisible) {
 		return;
 	}
 	if (!_markReadPending.contains(id.peer)) {
@@ -1819,6 +1828,9 @@ void Stories::albumIdsLoadMore(PeerId peerId, int albumId) {
 
 void Stories::albumIdsLoadMore(PeerId peerId, int albumId, bool reload) {
 	Expects(!reload || albumId > 0);
+	if (Tele::HideStories()) {
+		return;
+	}
 
 	const auto peer = _owner->peer(peerId);
 	const auto set = albumIdsSet(peerId, albumId);
@@ -2363,6 +2375,9 @@ void Stories::setPreloadingInViewer(std::vector<FullStoryId> ids) {
 std::optional<Stories::PeerSourceState> Stories::peerSourceState(
 		not_null<PeerData*> peer,
 		const MTPRecentStory &recent) {
+	if (Tele::HideStories()) {
+		return PeerSourceState();
+	}
 	const auto &data = recent.data();
 	const auto maxId = data.vmax_id().value_or_empty();
 	const auto live = data.is_live();
@@ -2393,6 +2408,10 @@ void Stories::requestReadTills() {
 	)).done([=](const MTPUpdates &result) {
 		_readTillReceived = true;
 		api->applyUpdates(result);
+		for (const auto &[peerId, till]
+			: Tele::LocalStoryReads(&_owner->session())) {
+			bumpReadTill(peerId, till);
+		}
 		for (auto &[peer, recent] : base::take(_pendingPeerRecentState)) {
 			updatePeerStoriesState(peer, recent);
 		}

@@ -24,6 +24,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
+#include "tele/tele_download_cleanup.h"
+#include "tele/tele_download_folders.h"
+#include "tele/tele_file_names.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_save_selected.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
@@ -45,7 +50,7 @@ using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 		Photos &photos) {
 	if (!item) {
 		return false;
-	} else if (item->forbidsSaving()) {
+	} else if (Tele::ForbidsSaving(item) || item->isService()) {
 		return true;
 	} else if (const auto media = item->media()) {
 		if (const auto photo = media->photo()) {
@@ -83,11 +88,17 @@ void AddAction(
 		const auto downloadPath = folderPath.isEmpty()
 			? Core::App().settings().downloadPath()
 			: folderPath;
-		const auto path = downloadPath.isEmpty()
+		const auto resolved = downloadPath.isEmpty()
 			? File::DefaultDownloadPath(session)
 			: (downloadPath == FileDialog::Tmp())
 			? session->local().tempDirectory()
 			: downloadPath;
+		const auto path = (folderPath.isEmpty() && !photos.empty())
+			? Tele::ChatDownloadPath(
+				session,
+				photos.front().second.peer,
+				resolved)
+			: resolved;
 		if (path.isEmpty()) {
 			return;
 		}
@@ -142,6 +153,17 @@ void AddAction(
 
 		const auto saveToFiles = [=] {
 			const auto fullPath = [&](int i) {
+				if (views.size() == photos.size()) {
+					const auto &[photo, fullId] = photos[i - 1];
+					const auto templated = Tele::TemplatedPhotoPath(
+						photo,
+						fullId,
+						u".jpg"_q,
+						path);
+					if (!templated.isEmpty()) {
+						return templated;
+					}
+				}
 				return filedialogDefaultName(
 					u"photo_"_q + QString::number(i),
 					u".jpg"_q,
@@ -160,6 +182,8 @@ void AddAction(
 						f.setFileTime(
 							when,
 							QFileDevice::FileAccessTime);
+						f.close();
+						Tele::NoteDownloaded(session, lastPath);
 					}
 				}
 			}
@@ -213,6 +237,7 @@ void AddAction(
 					document->save(origin, loading);
 					continue;
 				}
+				const auto nameItem = Tele::FileNameItem(origin);
 				auto path = DocumentFileNameForSave(
 					document,
 					false,
@@ -291,6 +316,8 @@ void AddDownloadFilesAction(
 		not_null<HistoryView::ListWidget*> list) {
 	if (selectedItems.empty()) {
 		return;
+	} else if (Tele::AddSaveSelectedActions(menu, window, selectedItems, list)) {
+		return;
 	}
 	auto docs = Documents();
 	auto photos = Photos();
@@ -319,6 +346,8 @@ void AddDownloadFilesAction(
 		const std::vector<not_null<HistoryItem*>> &items,
 		not_null<HistoryInner*> list) {
 	if (items.empty()) {
+		return;
+	} else if (Tele::AddSaveSelectedActions(menu, window, items, list)) {
 		return;
 	}
 	auto docs = Documents();

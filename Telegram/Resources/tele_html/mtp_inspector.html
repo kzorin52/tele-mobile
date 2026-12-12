@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html style="__TELE_STYLES__" data-lower="__TELE_LOWER__" data-query="__TELE_QUERY__">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MTProto inspector</title>
+<link rel="stylesheet" href="inspector.css">
+<script src="inspector.js"></script>
+</head>
+<body>
+<header id="bar">
+<input id="filter" type="text" spellcheck="false" autocomplete="off" placeholder="Filter by constructor, method or any value">
+<div class="chips" id="kinds"></div>
+<div class="chips" id="dcs"></div>
+<span class="grow"></span>
+<button id="refresh" class="ui" type="button">Refresh</button>
+<button id="folder" class="ui" type="button">Logs folder</button>
+<button id="clear" class="ui danger" type="button">Clear</button>
+</header>
+<div id="status" class="ui"></div>
+<main id="main">
+<section id="list" tabindex="0"><div id="spacer"></div><div id="rows"></div><div id="empty" class="ui"></div></section>
+<div id="split"></div>
+<section id="detail"><div id="placeholder" class="ui">Select an entry to inspect it.</div></section>
+</main>
+<div id="confirm" class="modal"><div class="modal-box"><div id="confirm-text" class="ui"></div><div class="modal-buttons"><button id="confirm-cancel" class="ui" type="button"></button><button id="confirm-ok" class="ui danger" type="button"></button></div></div></div>
+</body>
+</html>

@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/view/media_view_group_thumbs.h"
 #include "platform/platform_specific.h"
 #include "ui/gl/gl_window.h"
+#include "tele/tele_secret_media.h"
 #include "ui/widgets/rp_window.h"
 
 #include <QtGui/QWindow>
@@ -25,7 +26,7 @@ bool OverlayWidget::contentNeedsScreenshotProtection() const {
 		return story->forbidsForward();
 	}
 	return (_history && !_history->peer->allowsForwarding())
-		|| (_message && _message->forbidsSaving());
+		|| (_message && Tele::ForbidsCapture(_message));
 }
 
 void OverlayWidget::applyScreenshotProtection() {

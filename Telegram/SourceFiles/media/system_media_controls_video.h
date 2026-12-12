@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "tele/tele_volumes.h"
+
 namespace Media {
 
 class SystemMediaControlsVideoDelegate {
@@ -30,6 +32,7 @@ public:
 	struct VideoState {
 		QString title;
 		QString artist;
+		Tele::PlaybackCategory volumeCategory = Tele::PlaybackCategory::Video;
 		crl::time position = 0;
 		crl::time duration = 0;
 		float64 speed = 1.;

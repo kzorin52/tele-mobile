@@ -58,6 +58,8 @@ namespace {
 
 constexpr auto kFirstPageCount = 20;
 constexpr auto kPerPageCount = 100;
+constexpr auto kFirstRetryDelay = crl::time(1000);
+constexpr auto kMaxRetryDelay = crl::time(30000);
 
 class GroupCallRow final : public PeerListRow {
 public:
@@ -555,7 +557,8 @@ void BoxController::Row::rightActionStopLastRipple() {
 
 BoxController::BoxController(not_null<::Window::SessionController*> window)
 : _window(window)
-, _api(&_window->session().mtp()) {
+, _api(&_window->session().mtp())
+, _retryTimer([=] { loadMoreRows(); }) {
 }
 
 Main::Session &BoxController::session() const {
@@ -594,7 +597,7 @@ void BoxController::prepare() {
 }
 
 void BoxController::loadMoreRows() {
-	if (_loadRequestId || _allLoaded) {
+	if (_loadRequestId || _allLoaded || _retryTimer.isActive()) {
 		return;
 	}
 
@@ -611,12 +614,13 @@ void BoxController::loadMoreRows() {
 		MTP_int(0), // max_date
 		MTP_int(_offsetId),
 		MTP_int(0), // add_offset
-		MTP_int(_offsetId ? kFirstPageCount : kPerPageCount),
+		MTP_int(_offsetId ? kPerPageCount : kFirstPageCount),
 		MTP_int(0), // max_id
 		MTP_int(0), // min_id
 		MTP_long(0) // hash
 	)).done([this](const MTPmessages_Messages &result) {
 		_loadRequestId = 0;
+		_retryDelay = 0;
 
 		auto handleResult = [&](auto &data) {
 			session().data().processUsers(data.vusers());
@@ -638,6 +642,10 @@ void BoxController::loadMoreRows() {
 		}
 	}).fail([this] {
 		_loadRequestId = 0;
+		_retryDelay = _retryDelay
+			? std::min(_retryDelay * 2, kMaxRetryDelay)
+			: kFirstRetryDelay;
+		_retryTimer.callOnce(_retryDelay);
 	}).send();
 }
 

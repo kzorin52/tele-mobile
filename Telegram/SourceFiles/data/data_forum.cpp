@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_storage.h"
 #include "window/notifications_manager.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_kept_chats.h"
 
 namespace Data {
 namespace {
@@ -121,6 +122,7 @@ Forum::Forum(not_null<History*> history)
 			_history->updateChatListEntryHeight();
 		}
 	}, _lifetime);
+	Tele::SetupKeptTopics(this);
 }
 
 Forum::~Forum() {
@@ -270,6 +272,9 @@ void Forum::requestTopics() {
 }
 
 void Forum::applyTopicDeleted(MsgId rootId) {
+	if (Tele::KeepDeletedTopic(this, rootId)) {
+		return;
+	}
 	Tgw::ClearTopicStorage(_history, rootId);
 	_topicsDeleted.emplace(rootId);
 

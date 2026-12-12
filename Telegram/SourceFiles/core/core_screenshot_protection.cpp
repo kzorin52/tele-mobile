@@ -9,10 +9,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/event_filter.h"
 #include "platform/platform_specific.h"
+#include "tele/tele_screen_capture.h"
 
 namespace Core {
 
-ScreenshotProtection::ScreenshotProtection() = default;
+ScreenshotProtection::ScreenshotProtection() {
+	Tele::WatchScreenCapture(_lifetime);
+}
 
 ScreenshotProtection::~ScreenshotProtection() = default;
 

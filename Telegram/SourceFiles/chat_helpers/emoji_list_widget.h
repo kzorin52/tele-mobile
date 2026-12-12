@@ -27,6 +27,10 @@ namespace Core {
 struct RecentEmojiId;
 } // namespace Core
 
+namespace Tele {
+class SearchFormatButton;
+} // namespace Tele
+
 namespace Data {
 class StickersSet;
 } // namespace Data
@@ -341,6 +345,7 @@ private:
 	void unloadCustomIn(const SectionInfo &info);
 
 	void setupSearch();
+	void teleFilterSearch();
 	[[nodiscard]] std::vector<EmojiPtr> collectPlainSearchResults();
 	void appendPremiumSearchResults();
 	void sendSearchRequest();
@@ -521,6 +526,7 @@ private:
 	QMargins _mediaPreviewMargins;
 	bool _mediaPreviewPanelStyle = true;
 	std::unique_ptr<Ui::TabbedSearch> _search;
+	Tele::SearchFormatButton *_teleFormats = nullptr;
 	MTP::Sender _api;
 	const int _staticCount = 0;
 	StickersListFooter *_footer = nullptr;

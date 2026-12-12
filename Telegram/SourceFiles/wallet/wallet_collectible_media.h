@@ -57,6 +57,8 @@ public:
 	void setListWindow(std::vector<QString> ordered);
 
 	[[nodiscard]] CollectibleView view(const QString &item) const;
+	[[nodiscard]] std::shared_ptr<Data::UniqueGift> uniqueGift(
+		const QString &item) const;
 	[[nodiscard]] QString collection(const QString &item) const;
 	void paint(
 		QPainter &p,

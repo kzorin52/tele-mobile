@@ -190,6 +190,7 @@ BackgroundPreviewBox::BackgroundPreviewBox(
 , _controller(controller)
 , _forPeer(args.forPeer)
 , _fromMessageId(args.fromMessageId)
+, _teleApply(std::move(args.teleApply))
 , _chatStyle(std::make_unique<Ui::ChatStyle>(
 	controller->session().colorIndicesValue()))
 , _serviceHistory(_controller->session().data().history(
@@ -217,7 +218,7 @@ BackgroundPreviewBox::BackgroundPreviewBox(
 , _appNightMode(Window::Theme::IsNightModeValue())
 , _boxDarkMode(_appNightMode.current())
 , _dimmingIntensity(std::clamp(_paper.patternIntensity(), 0, 100))
-, _dimmed(_forPeer
+, _dimmed((_forPeer || _teleApply)
 	&& (_paper.document() || _paper.localThumbnail())
 	&& !_paper.isPattern()) {
 	if (_media) {
@@ -575,7 +576,11 @@ void BackgroundPreviewBox::recreateBlurCheckbox() {
 }
 
 void BackgroundPreviewBox::apply() {
-	if (_forPeer) {
+	if (_teleApply) {
+		if (_teleApply(_paper, _full)) {
+			closeBox();
+		}
+	} else if (_forPeer) {
 		applyForPeer();
 	} else {
 		applyForEveryone();

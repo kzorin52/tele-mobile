@@ -174,6 +174,7 @@ private:
 	bool _canToggleStoryPin = false;
 	bool _canUnpinStories = false;
 	bool _allStoriesInProfile = false;
+	bool _canTeleSave = false;
 	QPointer<Ui::FadeWrap<Ui::IconButton>> _cancelSelection;
 	QPointer<Ui::FadeWrap<Ui::LabelWithNumbers>> _selectionText;
 	QPointer<Ui::FadeWrap<Ui::IconButton>> _forward;
@@ -181,6 +182,7 @@ private:
 	QPointer<Ui::FadeWrap<Ui::IconButton>> _archive;
 	QPointer<Ui::FadeWrap<Ui::IconButton>> _toggleStoryInProfile;
 	QPointer<Ui::FadeWrap<Ui::IconButton>> _toggleStoryPin;
+	QPointer<Ui::FadeWrap<Ui::IconButton>> _teleSave;
 	rpl::event_stream<SelectionAction> _selectionActionRequests;
 
 	QPointer<Ui::FadeWrap<Ui::AbstractButton>> _storiesWrap;

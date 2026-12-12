@@ -40,6 +40,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "storage/storage_user_photos.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/tele_badges.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_local_names.h"
+#include "tele/tele_observed_activity.h"
 #include "wallet/wallet_own_card.h"
 #include "wallet/wallet_session.h"
 #include "window/notifications_manager.h"
@@ -467,7 +472,14 @@ void UserData::setName(
 			lastName = newLastName;
 		}
 	}
-	const auto newFullName = langFullName(firstName, lastName);
+	const auto newFullName = Tele::ApplyInvisibleName(
+		this,
+		Tele::ApplyLocalName(
+			this,
+			Tele::Scripting::OverrideName(
+				this,
+				langFullName(firstName, lastName))),
+		newUsername);
 	updateNameDelayed(newFullName, newPhoneName, newUsername);
 }
 
@@ -616,6 +628,7 @@ void UserData::madeAction(TimeId when) {
 	if (isBot() || isServiceUser() || when <= 0) {
 		return;
 	}
+	Tele::NoteActivity(this, when);
 	const auto till = lastseen().onlineTill();
 	if (till < when + 1
 		&& updateLastseen(
@@ -841,6 +854,8 @@ bool UserData::isOldWalletBot() const {
 }
 
 void UserData::setBotVerifyDetails(Ui::BotVerifyDetails details) {
+	Tele::OverrideVerifyDetails(this, details);
+	Tele::Scripting::OverrideBotVerify(this, details);
 	if (!details) {
 		if (_botVerifyDetails) {
 			_botVerifyDetails = nullptr;

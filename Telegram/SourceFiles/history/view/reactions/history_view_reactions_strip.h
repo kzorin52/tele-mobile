@@ -62,6 +62,11 @@ public:
 	void applyList(
 		const std::vector<not_null<const Data::Reaction*>> &list,
 		AddedButton button);
+	void applyListKeepingState(
+		const std::vector<not_null<const Data::Reaction*>> &list,
+		AddedButton button);
+	void setHiddenIndex(int index);
+	void setMarked(base::flat_set<ReactionId> marked);
 
 	void paint(
 		QPainter &p,
@@ -75,6 +80,7 @@ public:
 
 	[[nodiscard]] bool empty() const;
 	[[nodiscard]] int count() const;
+	[[nodiscard]] bool hasButton() const;
 	void setSelected(int index) const;
 	[[nodiscard]] std::variant<AddedButton, ReactionId> selected() const;
 	[[nodiscard]] int computeOverSize() const;
@@ -102,6 +108,7 @@ private:
 		std::shared_ptr<Ui::AnimatedIcon> appear;
 		std::shared_ptr<Ui::AnimatedIcon> select;
 		mutable Ui::Animations::Simple selectedScale;
+		Ui::Animations::Simple slide;
 		AddedButton added = AddedButton::None;
 		bool appearAnimated = false;
 		mutable bool selected = false;
@@ -142,6 +149,8 @@ private:
 	rpl::lifetime _loadCacheLifetime;
 
 	mutable int _selectedIcon = -1;
+	int _hiddenIcon = -1;
+	base::flat_set<ReactionId> _marked;
 
 	std::shared_ptr<Data::DocumentMedia> _mainReactionMedia;
 	std::shared_ptr<Ui::AnimatedIcon> _mainReactionIcon;

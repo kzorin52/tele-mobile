@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_checkout_process.h"
 #include "settings/settings_common.h"
 #include "storage/storage_account.h"
+#include "tele/tele_local_password.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/custom_emoji_toast_icon.h"
 #include "ui/controls/sub_tabs.h"
@@ -1073,6 +1074,15 @@ void TransferGift(
 		Data::SavedStarGiftId savedId,
 		Fn<void(Payments::CheckoutResult)> done,
 		bool skipPaymentForm = false) {
+	if (::Tele::InterceptLocalPassword(
+			window->uiShow(),
+			::Tele::LocalPasswordAction::TransferGifts,
+			[=] {
+				TransferGift(window, to, gift, savedId, done, skipPaymentForm);
+			},
+			[=] { done(Payments::CheckoutResult::Cancelled); })) {
+		return;
+	}
 	const auto session = &window->session();
 	const auto weak = base::make_weak(window);
 	auto formDone = [=](
@@ -1137,6 +1147,14 @@ void ResolveGiftSaleOffer(
 		MsgId id,
 		bool accept,
 		Fn<void(bool)> done) {
+	if (accept
+			&& ::Tele::InterceptLocalPassword(
+				window->uiShow(),
+				::Tele::LocalPasswordAction::SellGifts,
+				[=] { ResolveGiftSaleOffer(window, id, accept, done); },
+				[=] { done(false); })) {
+		return;
+	}
 	using Flag = MTPpayments_ResolveStarGiftOffer::Flag;
 	const auto session = &window->session();
 	const auto show = window->uiShow();
@@ -1191,6 +1209,13 @@ void BuyResaleGift(
 		std::shared_ptr<ChatHelpers::Show> show,
 		ResaleGiftPurchase purchase,
 		Fn<void(Payments::CheckoutResult)> done) {
+	if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::BuyGifts,
+			[=] { BuyResaleGift(show, purchase, done); },
+			[=] { done(Payments::CheckoutResult::Cancelled); })) {
+		return;
+	}
 	const auto invoice = InputInvoiceForResale(purchase);
 	const auto completed = std::make_shared<bool>(false);
 	auto paymentDone = [=](
@@ -1665,6 +1690,18 @@ void ShowTransferGiftBox(
 	window->show(
 		Box<PeerListBox>(std::move(controller), std::move(initBox)),
 		Ui::LayerOption::KeepOther);
+}
+
+void TransferUniqueGift(
+		not_null<Window::SessionController*> window,
+		not_null<PeerData*> to,
+		std::shared_ptr<Data::UniqueGift> gift,
+		Data::SavedStarGiftId savedId,
+		Fn<void(bool)> done) {
+	TransferGift(window, to, gift, savedId, [=](
+			Payments::CheckoutResult result) {
+		done(result == Payments::CheckoutResult::Paid);
+	});
 }
 
 void ShowGiftSaleAcceptBox(

@@ -32,9 +32,11 @@ namespace {
 SearchCalendarController::SearchCalendarController(
 	not_null<Main::Session*> session,
 	PeerId peerId,
+	PeerId savedPeerId,
 	Storage::SharedMediaType type)
 : _session(session)
 , _peerId(peerId)
+, _savedPeerId(savedPeerId)
 , _type(type)
 , _api(&session->mtp()) {
 }
@@ -99,6 +101,9 @@ void SearchCalendarController::sendDeferredRequests() {
 
 void SearchCalendarController::performMonthRequest(const MonthKey &key) {
 	const auto peer = _session->data().peer(key.peerId);
+	const auto saved = _savedPeerId
+		? _session->data().peer(_savedPeerId).get()
+		: nullptr;
 	const auto filter = PrepareSearchFilter(_type);
 
 	const auto month = QDate(key.year, key.month, 1);
@@ -113,9 +118,11 @@ void SearchCalendarController::performMonthRequest(const MonthKey &key) {
 
 	data.requestId = _api.request(
 		MTPmessages_GetSearchResultsCalendar(
-			MTP_flags(0),
+			MTP_flags(saved
+				? MTPmessages_GetSearchResultsCalendar::Flag::f_saved_peer_id
+				: MTPmessages_GetSearchResultsCalendar::Flag()),
 			peer->input(),
-			MTPInputPeer(),
+			saved ? saved->input() : MTPInputPeer(),
 			filter,
 			MTP_int(data.state.offsetId),
 			MTP_int(usedDate)

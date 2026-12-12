@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/stickers_emoji_image_loader.h"
 
+#include "tele/tele_emoji_outline.h"
 #include "styles/style_chat.h"
 
 #include <QtCore/QtMath>
@@ -53,6 +54,7 @@ QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
 	if (loaded) {
 		QPainter p(&result);
 		const auto delta = st::largeEmojiOutline * factor;
+		const auto outline = Tele::LargeEmojiOutline(delta);
 		const auto planar = std::array<QPoint, 4>{ {
 			{ 0, -1 },
 			{ -1, 0 },
@@ -60,7 +62,7 @@ QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
 			{ 0, 1 },
 		} };
 		for (const auto &shift : planar) {
-			for (auto i = 0; i != delta; ++i) {
+			for (auto i = 0; i != outline; ++i) {
 				p.drawImage(QPoint(delta, delta) + shift * (i + 1), tinted);
 			}
 		}
@@ -70,7 +72,7 @@ QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
 			{ -1, 1 },
 			{ 1, 1 },
 		} };
-		const auto corrected = int(base::SafeRound(delta / M_SQRT2));
+		const auto corrected = int(base::SafeRound(outline / M_SQRT2));
 		for (const auto &shift : diagonal) {
 			for (auto i = 0; i != corrected; ++i) {
 				p.drawImage(QPoint(delta, delta) + shift * (i + 1), tinted);

@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "styles/style_export.h"
 #include "styles/style_layers.h"
+#include "tele/tele_export.h"
 
 namespace Export {
 namespace View {
@@ -160,11 +161,20 @@ void SettingsWidget::setupFullExportOptions(
 		tr::lng_export_option_contacts(tr::now),
 		Type::Contacts,
 		tr::lng_export_option_contacts_about(tr::now));
-	addOptionWithAbout(
+	const auto stories = addOptionWithAbout(
 		container,
 		tr::lng_export_option_stories(tr::now),
 		Type::Stories,
 		tr::lng_export_option_stories_about(tr::now));
+	Tele::AddExportStoriesFollow(
+		container,
+		stories,
+		readData().media.storiesFollow,
+		[=](bool checked) {
+			changeData([&](Settings &data) {
+				data.media.storiesFollow = checked;
+			});
+		});
 	addOptionWithAbout(
 		container,
 		tr::lng_export_option_profile_music(tr::now),
@@ -212,7 +222,10 @@ void SettingsWidget::setupMediaOptions(
 	addMediaOptions(media);
 
 	value() | rpl::map([](const Settings &data) {
-		return data.types;
+		// tele: stories that follow media settings need the media section.
+		return (data.media.storiesFollow && (data.types & Type::Stories))
+			? (data.types | Type::ProfileMusic)
+			: data.types;
 	}) | rpl::distinct_until_changed(
 	) | rpl::on_next([=](Settings::Types types) {
 		mediaWrap->toggle((types & (Type::PersonalChats
@@ -763,6 +776,16 @@ void SettingsWidget::addMediaOptions(
 		tr::lng_export_option_files(tr::now),
 		MediaType::File);
 	addSizeSlider(container, files);
+	Tele::AddExportTotalLimit(
+		container,
+		readData().media.totalLimitEnabled,
+		readData().media.totalLimit,
+		[=](bool enabled, int64 limit) {
+			changeData([&](Settings &data) {
+				data.media.totalLimitEnabled = enabled;
+				data.media.totalLimit = limit;
+			});
+		});
 }
 
 not_null<Ui::Checkbox*> SettingsWidget::addMediaOption(

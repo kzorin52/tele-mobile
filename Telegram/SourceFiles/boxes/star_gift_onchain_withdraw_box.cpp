@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_content.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_session_served.h"
+#include "tele/tele_local_password.h"
 
 #include "styles/style_layers.h"
 
@@ -282,6 +283,11 @@ void WithdrawOnchainGiftOffer(
 		std::shared_ptr<ChatHelpers::Show> show,
 		FullMsgId itemId) {
 	if (!show || !show->valid()) {
+		return;
+	} else if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::BuyGifts,
+			[=] { WithdrawOnchainGiftOffer(show, itemId); })) {
 		return;
 	}
 	const auto session = &show->session();

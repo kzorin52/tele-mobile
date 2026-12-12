@@ -98,6 +98,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_chats_selection.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_corner_buttons.h"
+#include "tele/tele_hidden_words.h"
+#include "tele/tele_list_previews.h"
+#include "tele/tele_local_pins.h"
+#include "tele/tele_options.h"
+#include "tele/tele_search_types.h"
+#include "tele/tele_smooth_scroll.h"
+#include "tele/tele_unsorted_folder.h"
+#include "tele/tele_username_aliases.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
@@ -165,7 +177,7 @@ constexpr auto kPreviewPostsLimit = 3;
 }
 
 [[nodiscard]] UserData *MaybeBotWithApp(Row *row) {
-	if (row) {
+	if (row && !::Tele::HideListPreviews()) {
 		if (const auto history = row->key().history()) {
 			if (const auto user = history->peer->asUser()) {
 				if (user->botInfo && user->botInfo->hasMainApp) {
@@ -182,6 +194,7 @@ constexpr auto kPreviewPostsLimit = 3;
 [[nodiscard]] object_ptr<SearchEmpty> MakeSearchEmpty(
 		QWidget *parent,
 		SearchState state,
+		bool typed,
 		Fn<void()> resetSearchFilters) {
 	const auto query = state.query.trimmed();
 	const auto hashtag = !query.isEmpty() && (query[0] == '#');
@@ -197,7 +210,8 @@ constexpr auto kPreviewPostsLimit = 3;
 		: state.fromPeer;
 	const auto waiting = trimmed.isEmpty()
 		&& state.tags.empty()
-		&& !fromPeer;
+		&& !fromPeer
+		&& !typed;
 	const auto suggestAllChats = !waiting
 		&& state.tab == ChatSearchTab::MyMessages
 		&& (state.filter != ChatTypeFilter::All || !state.fromArchive);
@@ -337,6 +351,36 @@ InnerWidget::InnerWidget(
 
 	_communityViewable.setRepaint([=] { update(); });
 
+	::Tele::StaticUserpicsListChanges(
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
+	::Tele::HideListPreviewsChanges(
+	) | rpl::on_next([=] {
+		_shownList->updateHeights(_narrowRatio);
+		auto top = 0;
+		for (auto &result : _filterResults) {
+			result.top = top;
+			result.row->recountHeight(_narrowRatio, _filterId);
+			top += result.row->height();
+		}
+		if (communityModeShown()) {
+			_communityViewable.recountHeights(_narrowRatio);
+		}
+		refresh();
+	}, lifetime());
+
+	::Tele::CornerButtonsHiddenChanges(
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
+	::Tele::HiddenWordsChanges(
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
+
 	style::PaletteChanged(
 	) | rpl::on_next([=] {
 		_topicJumpCache = nullptr;
@@ -360,11 +404,10 @@ InnerWidget::InnerWidget(
 		refreshListViews();
 	}, lifetime());
 
-	session().downloaderTaskFinished(
-	) | rpl::on_next([=] {
+	::Tele::RepaintAfterDownloads(this, session().downloaderTaskFinished(), [=] {
 		invalidateLoadedUserpics();
 		update();
-	}, lifetime());
+	});
 
 	Core::App().notifications().settingsChanged(
 	) | rpl::on_next([=](Window::Notifications::ChangeType change) {
@@ -435,6 +478,31 @@ InnerWidget::InnerWidget(
 	}) | rpl::on_next([=] {
 		if (_state == WidgetState::Filtered && !_filter.isEmpty()) {
 			refreshFilterResults();
+		}
+		refresh();
+	}, lifetime());
+
+	::Tele::UsernameAliasPeersResolved(
+	) | rpl::filter([=](not_null<Main::Session*> session) {
+		return (session == &this->session())
+			&& (_state == WidgetState::Filtered)
+			&& !_filter.isEmpty();
+	}) | rpl::on_next([=] {
+		const auto selected = base::in_range(
+			_filteredSelected,
+			0,
+			int(_filterResults.size()))
+			? _filterResults[_filteredSelected].key()
+			: Key();
+		refreshFilterResults();
+		if (selected) {
+			const auto i = ranges::find(
+				_filterResults,
+				selected,
+				&FilterResult::key);
+			_filteredSelected = (i != end(_filterResults))
+				? int(i - begin(_filterResults))
+				: -1;
 		}
 		refresh();
 	}, lifetime());
@@ -1198,7 +1266,10 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			bool selected,
 			bool mayBeActive) {
 		const auto &key = row->key();
-		const auto active = mayBeActive && isRowActive(row, activeEntry);
+		const auto active = ::Tele::ChatsSelectionActive(
+			this,
+			row,
+			mayBeActive && isRowActive(row, activeEntry));
 		const auto history = key.history();
 		const auto forum = history && history->peer->displayAsForum();
 		const auto monoforum = history && history->amMonoforumAdmin();
@@ -1232,6 +1303,10 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		}
 
 		context.st = (forum || monoforum) ? &st::forumDialogRow : _st.get();
+		if (const auto compact = ::Tele::CompactListRowSt(row->entry())
+			; compact && !context.narrow) {
+			context.st = compact;
+		}
 
 		const auto videoUserpic = validateVideoUserpic(row);
 		const auto cacheRatio = style::DevicePixelRatio();
@@ -1268,7 +1343,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		}
 
 		auto chatsFilterTags = std::vector<QImage*>();
-		if (context.narrow) {
+		if (context.narrow || ::Tele::CompactListRow(*context.st)) {
 			context.chatsFilterTags = nullptr;
 		} else if (row->entry()->hasChatsFilterTags(context.filter)) {
 			const auto a = active;
@@ -1452,6 +1527,15 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				p.translate(0, removedHeight);
 				removedPainted = true;
 			};
+			const auto exactRows = !reorderingPinned
+				&& !removedHeight
+				&& !archiveShift
+				&& !_pinnedShiftAnimation.animating()
+				&& (e->region().rectCount() > 1);
+			const auto damaged = [&](int top, int height) {
+				return !exactRows || e->region().intersects(
+					QRect(0, skip + top, fullWidth, height));
+			};
 			auto i = list.findByY(dialogsClip.top() - skip - removedHeight);
 			if (_skipTopDialog && i != list.cend() && !(*i)->index()) {
 				++i;
@@ -1476,7 +1560,8 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 					}
 
 					// Skip currently dragged chat to paint it above others after.
-					if (row->index() != promoted + _aboveIndex || _aboveIndex < 0) {
+					if ((row->index() != promoted + _aboveIndex || _aboveIndex < 0)
+						&& damaged(top, row->height())) {
 						paintDialog(row);
 					}
 
@@ -1993,7 +2078,8 @@ Ui::VideoUserpic *InnerWidget::validateVideoUserpic(
 		|| peer->userpicPhotoUnknown()
 		|| !peer->userpicHasVideo()
 		|| peer->isSelf()
-		|| peer->isRepliesChat()) {
+		|| peer->isRepliesChat()
+		|| ::Tele::StaticUserpicsList()) {
 		_videoUserpics.remove(peer);
 		return nullptr;
 	}
@@ -2294,7 +2380,8 @@ void InnerWidget::mouseMoveEvent(QMouseEvent *e) {
 }
 
 bool InnerWidget::skipChatsListFreeze() const {
-	return _dragging != nullptr;
+	return (_dragging != nullptr)
+		|| (!_pressed && ::Tele::ChatListNoReorderAnimation());
 }
 
 void InnerWidget::unfreezeShownList(bool updateIfWasFrozen) {
@@ -2673,6 +2760,14 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 		clearPressed();
 	}
 	selectByMouse(e->globalPos());
+	if (::Tele::ChatsSelectionClick(
+			this,
+			_shownList,
+			(_state == WidgetState::Default) ? _selected : nullptr,
+			e->button(),
+			e->modifiers())) {
+		return;
+	}
 
 	_pressButton = e->button();
 	setPressed(_selected, _selectedTopicJump, _selectedRightButton);
@@ -2993,6 +3088,8 @@ int InnerWidget::countPinnedIndex(Row *ofRow) {
 void InnerWidget::savePinnedOrder() {
 	if (_savedSublists && _savedSublists->parentChat()) {
 		return;
+	} else if (Tele::KeepPinnedOrderLocal(&session())) {
+		return;
 	}
 	const auto &newOrder = pinnedChatsOrder();
 	if (newOrder.size() != _pinnedOnDragStart.size()) {
@@ -3197,7 +3294,7 @@ bool InnerWidget::pinnedShiftAnimationCallback(crl::time now) {
 		if (updateMax < _draggingIndex) updateMax = _draggingIndex;
 	}
 	if (updateMin >= 0) {
-		const auto minHeight = _st->height;
+		const auto minHeight = ::Tele::ListRowMinHeight(_st->height);
 		const auto maxHeight = st::taggedForumDialogRow.height;
 		auto top = pinnedOffset();
 		auto updateFrom = top + minHeight * (updateMin - 1);
@@ -4097,6 +4194,7 @@ void InnerWidget::refreshShownList() {
 		: session().data().chatsList(_openedFolder)->indexed();
 	if (_shownList != list) {
 		clearPressed();
+		::Tele::ClearChatsSelection(this);
 		_shownList->unfreeze();
 		_shownList = list;
 		_shownList->updateHeights(_narrowRatio);
@@ -4798,6 +4896,45 @@ void InnerWidget::refreshFilterResults() {
 			_filterResults.back().row->recountHeight(_narrowRatio, _filterId);
 		}
 	}
+	if (!_searchState.filterChatsList()
+		|| words.isEmpty()
+		|| _savedSublists
+		|| _openedForum) {
+		return;
+	}
+	const auto aliased = ::Tele::UsernameAliasPeers(
+		&session(),
+		_searchState.query,
+		true);
+	if (aliased.empty()) {
+		return;
+	}
+	auto results = std::vector<FilterResult>();
+	for (const auto &peer : aliased) {
+		const auto key = Key(session().data().history(peer));
+		const auto i = ranges::find(_filterResults, key, &FilterResult::key);
+		if (i != end(_filterResults)) {
+			results.push_back(*i);
+			_filterResults.erase(i);
+			continue;
+		}
+		auto &row = _filterResultsGlobal[key];
+		if (!row) {
+			row = std::make_unique<Row>(key, 0, 0);
+			trackResultsHistory(key.owningHistory());
+		}
+		results.emplace_back(row.get());
+	}
+	_filterResults.insert(
+		begin(_filterResults),
+		begin(results),
+		end(results));
+	auto top = 0;
+	for (auto &result : _filterResults) {
+		result.top = top;
+		result.row->recountHeight(_narrowRatio, _filterId);
+		top += result.row->height();
+	}
 }
 
 void InnerWidget::appendToFiltered(Key key) {
@@ -5240,6 +5377,7 @@ void InnerWidget::peerSearchReceived(Api::PeerSearchResult result) {
 	if (_state != WidgetState::Filtered) {
 		return;
 	}
+	Tele::StripCommunities(result);
 
 	_peerSearchQuery = result.query.toLower().trimmed();
 	clearPeerSearchResults();
@@ -5251,7 +5389,11 @@ void InnerWidget::peerSearchReceived(Api::PeerSearchResult result) {
 	const auto inlist = [&](not_null<PeerData*> peer) {
 		if (const auto history = peer->owner().historyLoaded(peer)) {
 			// Skip existing chats.
-			return history->inChatList();
+			return history->inChatList()
+				|| ranges::contains(
+					_filterResults,
+					Key(history),
+					&FilterResult::key);
 		}
 		return false;
 	};
@@ -5369,13 +5511,16 @@ void InnerWidget::refreshEmpty() {
 			&& _searchResults.empty()
 			&& _peerSearchResults.empty()
 			&& _hashtagResults.empty();
+		const auto typed = ::Tele::DialogsSearchTypeChosenAbove(this);
 		if (_searchLoading || _searchWaiting || !empty) {
 			if (_searchEmpty) {
 				_searchEmpty->hide();
 			}
-		} else if (_searchEmptyState != _searchState) {
+		} else if (_searchEmptyState != _searchState
+			|| _searchEmptyTyped != typed) {
 			_searchEmptyState = _searchState;
-			_searchEmpty = MakeSearchEmpty(this, _searchState, [=] {
+			_searchEmptyTyped = typed;
+			_searchEmpty = MakeSearchEmpty(this, _searchState, typed, [=] {
 				_resetSearchRestrictionsRequests.fire({});
 			});
 			if (_controller->session().data().chatsListLoaded()) {
@@ -5453,7 +5598,8 @@ void InnerWidget::refreshEmpty() {
 		: tr::lng_contacts_loading();
 	auto link = (state == EmptyState::NoContacts)
 		? tr::lng_add_contact_button()
-		: (state == EmptyState::EmptyFolder)
+		: (state == EmptyState::EmptyFolder
+			&& !Tele::IsUnsortedFolder(_filterId))
 		? tr::lng_filters_context_edit()
 		: (state == EmptyState::EmptyForum)
 		? tr::lng_forum_create_topic()
@@ -5781,6 +5927,9 @@ void InnerWidget::clearFilter() {
 }
 
 void InnerWidget::setState(WidgetState state) {
+	if (state != WidgetState::Default) {
+		::Tele::ClearChatsSelection(this);
+	}
 	_state = state;
 	updateCommunityRequestableGeometry();
 	refreshListViews();
@@ -6299,7 +6448,7 @@ ChosenRow InnerWidget::computeChosenRow() const {
 
 bool InnerWidget::isUserpicPress() const {
 	return (_lastRowLocalMouseX >= 0)
-		&& (_lastRowLocalMouseX < _st->nameLeft)
+		&& (_lastRowLocalMouseX < ::Tele::ListRowNameLeft(*_st))
 		&& (_collapsedSelected < 0
 			|| _collapsedSelected >= _collapsedRows.size());
 }
@@ -6612,9 +6761,9 @@ void InnerWidget::repaintDialogRowCornerStatus(not_null<History*> history) {
 		? st::dialogsOnlineBadgeSize
 		: st::dialogsCallBadgeSize;
 	const auto stroke = st::dialogsOnlineBadgeStroke;
-	const auto skip = user
+	const auto skip = Tele::AvatarBadgeSkip(user
 		? st::dialogsOnlineBadgeSkip
-		: st::dialogsCallBadgeSkip;
+		: st::dialogsCallBadgeSkip);
 	const auto updateRect = QRect(
 		_st->photoSize - skip.x() - size,
 		_st->photoSize - skip.y() - size,
@@ -6638,7 +6787,7 @@ void InnerWidget::repaintDialogRowCornerStatus(not_null<History*> history) {
 		RowDescriptor(
 			history,
 			FullMsgId()),
-		updateRect.united(ttlUpdateRect),
+		::Tele::ListRowCornerRect(updateRect.united(ttlUpdateRect)),
 		UpdateRowSection::Default | UpdateRowSection::Filtered);
 }
 

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_instance.h"
 
 #include "base/options.h"
+#include "tele/tele_options.h"
 #include "base/power_save_blocker.h"
 #include "base/random.h"
 #include "calls/calls_instance.h"
@@ -55,6 +56,7 @@ constexpr auto kRememberShuffledOrderItems = 16;
 
 constexpr auto kMinLengthForSavePositionVideo = TimeId(60); // 1 minute.
 constexpr auto kMinLengthForSavePositionMusic = 20 * TimeId(60); // 20.
+constexpr auto kMinLengthForSavePositionShort = TimeId(10);
 
 base::options::toggle OptionDisableAutoplayNext({
 	.id = kOptionDisableAutoplayNext,
@@ -127,7 +129,9 @@ void finish(not_null<Audio::Instance*> instance) {
 void SaveLastPlaybackPosition(
 		not_null<DocumentData*> document,
 		const TrackState &state) {
-	const auto limit = document->isVideoFile()
+	const auto limit = Tele::ShortMediaPosition()
+		? kMinLengthForSavePositionShort
+		: document->isVideoFile()
 		? kMinLengthForSavePositionVideo
 		: kMinLengthForSavePositionMusic;
 	const auto time = (state.position == kTimeUnknown

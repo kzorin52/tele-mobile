@@ -445,7 +445,7 @@ void RequestButton(
 			url,
 			displayName,
 			session->user()->name(),
-			bot ? bot->firstName : QString(),
+			bot ? bot->shortName() : QString(),
 			callback),
 		Ui::LayerOption::KeepOther);
 }

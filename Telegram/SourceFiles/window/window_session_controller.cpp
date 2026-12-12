@@ -132,6 +132,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_no_paid_token.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller_link_info.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_compact_folders.h"
+#include "tele/tele_folders.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_options.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_username_aliases.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
@@ -588,6 +598,11 @@ void SessionNavigation::resolveUsername(
 		const QString &username,
 		Fn<void(not_null<PeerData*>)> done,
 		const QString &referral) {
+	if (Tele::ResolveUsernameAlias(this, username, done, [=](QString real) {
+		resolveUsername(real, done, referral);
+	})) {
+		return;
+	}
 	if (referral.isEmpty()) {
 		if (const auto peer = _session->data().peerByUsername(username)) {
 			done(peer);
@@ -1836,7 +1851,9 @@ SessionController::SessionController(
 		session->data().communityAdminPromotions(
 		) | rpl::on_next([=](not_null<ChannelData*> community) {
 			crl::on_main(this, [=] {
-				ShowCommunityAdminBox(this, community);
+				if (!Tele::HideCommunities()) {
+					ShowCommunityAdminBox(this, community);
+				}
 			});
 		}, _lifetime);
 	}
@@ -1902,6 +1919,12 @@ SessionController::SessionController(
 		checkOpenedFilter();
 		crl::on_main(this, processFiltersMenu);
 	}, lifetime());
+	Tele::CompactFolderBarValue(
+	) | rpl::skip(1) | rpl::on_next([=] {
+		toggleFiltersMenu(false);
+		processFiltersMenu();
+	}, lifetime());
+	Tele::SetupFolderTabs(this);
 
 	session->data().itemIdChanged(
 	) | rpl::on_next([=](Data::Session::IdChange change) {
@@ -2366,7 +2389,7 @@ bool SessionController::openCommunityInDifferentWindow(
 }
 
 void SessionController::openCommunity(not_null<Data::CommunityInfo*> info) {
-	if (openCommunityInDifferentWindow(info)) {
+	if (Tele::HideCommunities() || openCommunityInDifferentWindow(info)) {
 		return;
 	} else if (_openedCommunity.current() != info) {
 		resetFakeUnreadWhileOpened();
@@ -3281,12 +3304,14 @@ void SessionController::showCalendar(ShowCalendarDescriptor &&descriptor) {
 		using Factory = Fn<void(QDate, Ui::CalendarImageSetter)>;
 		using CustomJump = Fn<void(const QDate &, Fn<void()>)>;
 		const auto hasMediaFilter = descriptor.mediaPhoto || descriptor.mediaVideo;
-		if (!hasMediaFilter && (topic || sublist)) {
+		if (!hasMediaFilter
+			&& (topic || sublist || Tele::PlainSearchCalendar())) {
 			return {};
 		}
 		const auto search = std::make_shared<Api::SearchCalendarController>(
 			&session(),
 			history->peer->id,
+			sublist ? sublist->sublistPeer()->id : PeerId(),
 			(!hasMediaFilter || (descriptor.mediaPhoto && descriptor.mediaVideo))
 				? Storage::SharedMediaType::PhotoVideo
 				: descriptor.mediaPhoto
@@ -3317,29 +3342,50 @@ void SessionController::showCalendar(ShowCalendarDescriptor &&descriptor) {
 	}();
 	const auto weak = base::make_weak(this);
 	const auto weakThread = base::make_weak(chat.thread());
-	const auto jump = [=](const QDate &date, Fn<void()> close) {
-		const auto open = [=](not_null<PeerData*> peer, MsgId id) {
-			if (const auto strong = weak.get()) {
-				if (performJump) {
-					performJump(FullMsgId(peer->id, id), close);
-				} else if (!topic && !sublist) {
-					strong->showPeerHistory(
-						peer,
-						SectionShow::Way::Forward,
-						id);
-				} else if (const auto strongThread = weakThread.get()) {
-					strong->showThread(
-						strongThread,
-						id,
-						SectionShow::Way::Forward);
-					strong->hideLayer(anim::type::normal);
-				}
+	const auto open = [=](
+			not_null<PeerData*> peer,
+			MsgId id,
+			Fn<void()> close) {
+		if (const auto strong = weak.get()) {
+			if (performJump) {
+				performJump(FullMsgId(peer->id, id), close);
+				return;
 			}
-		};
-		if ((!topic && !sublist) || weakThread) {
-			session().api().resolveJumpToDate(chat, date, open);
+			auto params = SectionShow(SectionShow::Way::Forward);
+			Tele::AddReturnOrigin(params, weakThread.get());
+			if (!topic && !sublist) {
+				strong->showPeerHistory(peer, params, id);
+			} else if (const auto strongThread = weakThread.get()) {
+				strong->showThread(strongThread, id, params);
+				strong->hideLayer(anim::type::normal);
+			}
 		}
 	};
+	const auto jump = [=](const QDate &date, Fn<void()> close) {
+		if ((!topic && !sublist) || weakThread) {
+			session().api().resolveJumpToDate(
+				chat,
+				date,
+				[=](not_null<PeerData*> peer, MsgId id) {
+					open(peer, id, close);
+				});
+		}
+	};
+	const auto rootId = topic ? topic->rootId() : MsgId();
+	const auto jumpToStart = [=] {
+		if (rootId) {
+			if (weakThread) {
+				open(history->peer, rootId, nullptr);
+			}
+		} else if (const auto from = history->peer->migrateFrom()) {
+			open(from, MsgId(1), nullptr);
+		} else {
+			open(history->peer, MsgId(1), nullptr);
+		}
+	};
+	const auto showJumpToStart = Tele::CalendarFirstMessage()
+		&& !performJump
+		&& !sublist;
 	const auto requireImage = !!searchCalendarResult.customJump;
 	show(Box<Ui::CalendarBox>(Ui::CalendarBoxArgs{
 		.month = highlighted,
@@ -3353,6 +3399,14 @@ void SessionController::showCalendar(ShowCalendarDescriptor &&descriptor) {
 		.selectionChanged = selectionChanged,
 		.dynamicImageForDate = std::move(searchCalendarResult.factory),
 		.requireImage = requireImage,
+		.jumpToStartText = !showJumpToStart
+			? QString()
+			: history->peer->isUser()
+			? Tele::Lower(u"First message"_q)
+			: Tele::Lower(u"Go to the first message"_q),
+		.jumpToStart = showJumpToStart
+			? Fn<void()>(jumpToStart)
+			: Fn<void()>(),
 	}));
 }
 
@@ -3532,7 +3586,12 @@ void SessionController::showSection(
 		std::shared_ptr<SectionMemento> memento,
 		const SectionShow &params) {
 	_storyBoostsRequired = params.storyBoostsRequired;
-	if (!params.thirdColumn
+	if (Tele::ShowChangelogProfile(this, memento.get(), params)
+		|| Tele::BlocksCommunitySection(memento.get())) {
+		return;
+	} else if (Tele::Secret::ShowProfile(this, memento.get(), params)) {
+		return;
+	} else if (!params.thirdColumn
 		&& widget()->showSectionInExistingLayer(memento.get(), params)) {
 		return;
 	}
@@ -3602,11 +3661,11 @@ not_null<MainWidget*> SessionController::content() const {
 }
 
 int SessionController::filtersWidth() const {
-	return _filters ? st::windowFiltersWidth : 0;
+	return _filters ? Tele::FiltersWidth() : 0;
 }
 
 bool SessionController::enoughSpaceForFilters() const {
-	return widget()->width() >= widget()->minimumWidth() + st::windowFiltersWidth;
+	return widget()->width() >= widget()->minimumWidth() + Tele::FiltersWidth();
 }
 
 rpl::producer<bool> SessionController::enoughSpaceForFiltersValue() const {
@@ -4489,7 +4548,7 @@ bool CheckAndJumpToNearChatsFilter(
 		bool jump) {
 	const auto id = controller->activeChatsFilterCurrent();
 	const auto session = &controller->session();
-	const auto list = &session->data().chatsFilters().list();
+	const auto list = &Tele::FolderTabs(session);
 	const auto index = int(ranges::find(
 		*list,
 		id,
@@ -4502,7 +4561,9 @@ bool CheckAndJumpToNearChatsFilter(
 	if (changed >= int(list->size()) || changed < 0) {
 		return false;
 	}
-	if (changed > Data::PremiumLimits(session).dialogFiltersCurrent()) {
+	if (changed > Data::PremiumLimits(session).dialogFiltersCurrent()
+			+ Tele::LocalFolderTabs(session)
+			- Tele::HiddenFolderTabs(session)) {
 		return false;
 	}
 	if (jump) {

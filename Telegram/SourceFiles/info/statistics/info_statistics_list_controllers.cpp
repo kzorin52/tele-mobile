@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_session.h"
 #include "settings/settings_credits_graphics.h" // PaintSubscriptionRightLabelCallback
+#include "tele/tele_stars_tools.h"
 #include "ui/effects/credits_graphics.h"
 #include "ui/effects/outline_segments.h" // Ui::UnreadStoryOutlineGradient.
 #include "ui/effects/toggle_arrow.h"
@@ -44,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/vertical_list.h"
+#include "tele/tele_list_dates.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_channel_earn.h"
@@ -1215,6 +1217,9 @@ public:
 	void requestNext(int limit = 0);
 
 	[[nodiscard]] rpl::producer<bool> showMoreShownValue() const;
+	[[nodiscard]] rpl::producer<bool> teleSliceApplied() const {
+		return _teleSliceApplied.events();
+	}
 
 private:
 	struct IconCache {
@@ -1242,6 +1247,7 @@ private:
 	rpl::variable<bool> _allLoaded = false;
 	rpl::variable<int> _loadedCount = 0;
 	bool _requesting = false;
+	rpl::event_stream<bool> _teleSliceApplied;
 
 };
 
@@ -1329,6 +1335,7 @@ void CreditsController::loadMoreRows() {
 }
 
 void CreditsController::applySlice(const Data::CreditsStatusSlice &slice) {
+	Tele::CreditsSliceStarted(delegate(), slice.allLoaded);
 	_allLoaded = slice.allLoaded;
 	_apiToken = _subscription ? slice.tokenSubscriptions : slice.token;
 	_loadedCount = _loadedCount.current()
@@ -1377,6 +1384,7 @@ void CreditsController::applySlice(const Data::CreditsStatusSlice &slice) {
 		delegate()->peerListAppendRow(create({}, item));
 	}
 	delegate()->peerListRefreshRows();
+	_teleSliceApplied.fire_copy(_allLoaded.current());
 }
 
 QImage CreditsController::tonIcon() {
@@ -1564,7 +1572,7 @@ void AddCreditsHistoryList(
 	struct State final {
 		State(CreditsDescriptor d) : controller(std::move(d)) {
 		}
-		std::optional<PeerListContentDelegateShow> creditsDelegate;
+		std::optional<Tele::ListDatesDelegate> creditsDelegate;
 		std::optional<PeerListWidgetsDelegate> subscriptionDelegate;
 		CreditsController controller;
 	};
@@ -1585,6 +1593,21 @@ void AddCreditsHistoryList(
 			object_ptr<PeerListWidgets>(container, &state->controller)));
 		state->controller.setDelegate(&(*state->subscriptionDelegate));
 	} else {
+		Tele::SetupStarsTools({
+			.container = container,
+			.show = show,
+			.delegate = [=]() -> PeerListDelegate* {
+				return state->creditsDelegate
+					? &*state->creditsDelegate
+					: nullptr;
+			},
+			.entry = [](not_null<PeerListRow*> row) {
+				return &static_cast<CreditsRow*>(row.get())->entry();
+			},
+			.requesting = [=] { return state->controller.skipRequest(); },
+			.requestNext = [=] { state->controller.requestNext(); },
+			.sliceApplied = state->controller.teleSliceApplied(),
+		});
 		state->creditsDelegate.emplace(show);
 		state->creditsDelegate->setContent(container->add(
 			object_ptr<PeerListContent>(container, &state->controller)));
@@ -1609,6 +1632,19 @@ void AddCreditsHistoryList(
 		state->controller.showMoreShownValue(),
 		anim::type::instant);
 	wrap->entity()->setClickedCallback(showMore);
+	if (!subs) {
+		Tele::SetupCreditsDates({
+			.container = container,
+			.delegate = &*state->creditsDelegate,
+			.show = show,
+			.date = [](not_null<PeerListRow*> row) {
+				return static_cast<CreditsRow*>(row.get())->entry().date;
+			},
+			.skipRequest = [=] { return state->controller.skipRequest(); },
+			.requestNext = [=] { state->controller.requestNext(); },
+			.allLoaded = firstSlice.allLoaded,
+		});
+	}
 }
 
 not_null<Ui::SlideWrap<Ui::SettingsButton>*> AddShowMoreButton(

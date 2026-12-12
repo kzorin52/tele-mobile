@@ -193,6 +193,7 @@ private:
 	PrepareQueue _archiveQueue;
 
 	base::flat_map<mtpRequestId, Request> _requests;
+	std::vector<Request> _teleRetryParts;
 	std::vector<int> _sentPerDcIndex;
 	int _activeDcIndicesCount = 0;
 

@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/update_checker.h"
 #include "core/sandbox.h"
 #include "core/version.h"
+#include "tele/tele_launch_flags.h"
 #include "base/concurrent_timer.h"
 
 #include <QtCore/QLoggingCategory>
@@ -340,7 +341,7 @@ void Launcher::init() {
 	prepareSettings();
 	initQtMessageLogging();
 
-	QApplication::setApplicationName(u"TelegramDesktop"_q);
+	QApplication::setApplicationName(u"tele"_q);
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 	// fallback session management is useless for tdesktop since it doesn't have
@@ -422,6 +423,7 @@ int Launcher::exec() {
 	Platform::start();
 	ThirdParty::start();
 	auto result = executeApplication();
+	base::options::flush();
 
 	DEBUG_LOG(("Telegram finished, result: %1").arg(result));
 
@@ -600,6 +602,10 @@ void Launcher::processArguments() {
 		{ "-fixprevious"    , KeyFormat::NoValues },
 		{ "-cleanup"        , KeyFormat::NoValues },
 		{ "-noupdate"       , KeyFormat::NoValues },
+		{ "-noteleserver"   , KeyFormat::NoValues },
+		{ "-noteleupdate"   , KeyFormat::NoValues },
+		{ "-teleoffline"    , KeyFormat::NoValues },
+		{ "-teledemo"       , KeyFormat::OneValue },
 		{ "-tosettings"     , KeyFormat::NoValues },
 		{ "-startintray"    , KeyFormat::NoValues },
 		{ "-quit"           , KeyFormat::NoValues },
@@ -649,6 +655,7 @@ void Launcher::processArguments() {
 		: parseResult.contains("-cleanup") ? LaunchModeCleanup
 		: LaunchModeNormal;
 	gNoStartUpdate = parseResult.contains("-noupdate");
+	Tele::ApplyLaunchFlags(parseResult);
 	gStartToSettings = parseResult.contains("-tosettings");
 	gStartInTray = parseResult.contains("-startintray");
 	gQuit = parseResult.contains("-quit");

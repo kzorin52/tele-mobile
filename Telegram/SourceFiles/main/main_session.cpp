@@ -67,6 +67,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_lock_widgets.h"
 #include "window/window_session_controller.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_gift_offers.h"
+#include "tele/tele_money_incoming.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_kept_store.h"
+#include "tele/tele_local_pins.h"
+#include "tele/tele_mute.h"
+#include "tele/tele_no_ai.h"
+#include "tele/tele_notices.h"
+#include "tele/tele_observed_activity.h"
+#include "tele/tele_online_notify.h"
+#include "tele/tele_past_limit.h"
+#include "tele/tele_peek.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_punctual_scheduled.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_send_order.h"
 
 #include "styles/style_layers.h"
 
@@ -279,6 +298,25 @@ Session::Session(
 	) | rpl::on_next([=] {
 		appConfigRefreshed();
 	}, _lifetime);
+
+	Tele::SetupPunctualScheduled(this);
+	Tele::SetupProtectedCopies(this);
+	Tele::SetupCommunities(this);
+	Tele::SetupGiftOffers(this);
+	Tele::SetupMoneyIncoming(this);
+	Tele::SetupLocalPins(this);
+	Tele::SetupBookmarks(this);
+	Tele::SetupNoAi(this);
+	Tele::SetupOnlineNotify(this);
+	Tele::SetupPeekLastSeen(this);
+	Tele::SetupObservedActivity(this);
+	Tele::SetupNotices(this);
+	Tele::SetupMute(this);
+	Tele::SetupMediaPastLimit(this);
+	Tele::SetupKeptStore(this);
+	Tele::SetupKeptChats(this);
+	Tele::Secret::Setup(this);
+	Tele::Scripting::SetupScripts(this);
 }
 
 void Session::appConfigRefreshed() {
@@ -576,7 +614,7 @@ void Session::uploadsStopWithConfirmation(Fn<void()> done) {
 		box->addRow(
 			object_ptr<Ui::FlatLabel>(
 				box.get(),
-				tr::lng_upload_sure_stop(),
+				Tele::WithHeldLossWarning(this, tr::lng_upload_sure_stop()),
 				st::boxLabel),
 			st::boxPadding + QMargins(0, 0, 0, st::boxPadding.bottom()));
 		box->setStyle(st::defaultBox);

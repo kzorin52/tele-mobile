@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "window/window_separate_id.h"
+#include "tele/tele_options.h"
 #include "window/window_session_controller.h"
 
 namespace Api {
@@ -235,6 +236,9 @@ constexpr auto kVisitBackgroundTimeout = 5 * 60 * crl::time(1000);
 } // namespace
 
 bool NewsAvailable(not_null<Main::Session*> session) {
+	if (Tele::NoNews()) {
+		return false;
+	}
 	const auto value = session->appConfig().get<QString>(
 		u"news_feed"_q,
 		u"enabled"_q);
@@ -353,6 +357,9 @@ void NewsFeed::requestForYou(int limit) {
 
 void NewsFeed::requestAds(Fn<void(Data::SponsoredForNews&&)> done) {
 	if (_adsRequestId || _adsFinished || !_query.isEmpty()) {
+		return;
+	} else if (Tele::HideSponsored()) {
+		_adsFinished = true;
 		return;
 	}
 	using Flag = MTPfeed_getSponsoredMessages::Flag;

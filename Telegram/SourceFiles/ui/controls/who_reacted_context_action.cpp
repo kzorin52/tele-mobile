@@ -26,6 +26,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_widgets.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_who_read.h"
 
 #include <QtCore/QLocale>
 
@@ -393,6 +395,7 @@ void Action::resolveMinWidth() {
 		width(maxText),
 		width(maxReacted),
 		width(maxReactionsCount),
+		width(Tele::SeenReactedMaxText(_content)),
 	});
 	const auto maxWidth = st::defaultWhoRead.itemPadding.left()
 		+ maxIconWidth
@@ -512,6 +515,10 @@ void Action::paint(QPainter &p) {
 }
 
 void Action::refreshText() {
+	if (const auto text = Tele::SeenReactedText(_content); !text.isEmpty()) {
+		_text.setMarkedText(_st.itemStyle, { text }, MenuTextOptions);
+		return;
+	}
 	const auto usersCount = int(_content.participants.size());
 	const auto onlySeenCount = ranges::count(
 		_content.participants,
@@ -1094,7 +1101,9 @@ void WhoReactedEntryAction::paint(QPainter &&p) {
 		auto hq = PainterHighQualityEnabler(p);
 		p.setPen(Qt::NoPen);
 		p.setBrush(preloaderBrush);
-		p.drawEllipse(photoLeft, photoTop, photoSize, photoSize);
+		Tele::DrawAvatarShape(
+			p,
+			QRectF(photoLeft, photoTop, photoSize, photoSize));
 	} else if (!_userpic.isNull()) {
 		p.drawImage(photoLeft, photoTop, _userpic);
 		if (_type == WhoReactedType::RefRecipientNow) {
@@ -1103,11 +1112,15 @@ void WhoReactedEntryAction::paint(QPainter &&p) {
 			auto bgPen = bg->p;
 			bgPen.setWidthF(st::lineWidth * 6.);
 			p.setPen(bgPen);
-			p.drawEllipse(photoLeft, photoTop, photoSize, photoSize);
+			Tele::DrawAvatarShape(
+				p,
+				QRectF(photoLeft, photoTop, photoSize, photoSize));
 			auto fgPen = st::windowBgActive->p;
 			fgPen.setWidthF(st::lineWidth * 2.);
 			p.setPen(fgPen);
-			p.drawEllipse(photoLeft, photoTop, photoSize, photoSize);
+			Tele::DrawAvatarShape(
+				p,
+				QRectF(photoLeft, photoTop, photoSize, photoSize));
 		}
 	} else if (!_custom) {
 		st::menuIconReactions.paintInCenter(

@@ -27,6 +27,10 @@ namespace Iv {
 struct RichPage;
 } // namespace Iv
 
+namespace Tele {
+struct InlineResultAccess;
+} // namespace Tele
+
 namespace InlineBots {
 
 class Result;
@@ -292,6 +296,8 @@ public:
 		not_null<History*> history) const override;
 
 private:
+	friend struct Tele::InlineResultAccess;
+
 	PhotoData *_photo;
 	QString _message;
 	EntitiesInText _entities;
@@ -326,6 +332,8 @@ public:
 		not_null<History*> history) const override;
 
 private:
+	friend struct Tele::InlineResultAccess;
+
 	DocumentData *_document;
 	QString _message;
 	EntitiesInText _entities;

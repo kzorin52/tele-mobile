@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include "tele/tele_launch_flags.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -233,6 +234,9 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 		}
 		if (cRestartingToSettings()) {
 			pushArgument(u"-tosettings"_q);
+		}
+		for (const auto &flag : Tele::LaunchFlagArguments()) {
+			pushArgument(flag);
 		}
 	} else {
 		pushArgument(u"-update"_q);

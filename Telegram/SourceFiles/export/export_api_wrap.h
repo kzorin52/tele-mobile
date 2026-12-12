@@ -113,7 +113,8 @@ public:
 		FnMut<bool(int count)> start,
 		Fn<bool(DownloadProgress)> progress,
 		Fn<bool(Data::MessagesSlice&&)> slice,
-		FnMut<void()> done);
+		FnMut<void()> done,
+		const QString &relativePath = QString());
 
 	void finishExport(FnMut<void()> done);
 	void skipFile(uint64 randomId);
@@ -340,6 +341,7 @@ private:
 	Output::Stats *_stats = nullptr;
 
 	std::unique_ptr<Settings> _settings;
+	int64 _teleMediaDownloaded = 0;
 	MTPInputUser _user = MTP_inputUserSelf();
 
 	std::unique_ptr<StartProcess> _startProcess;

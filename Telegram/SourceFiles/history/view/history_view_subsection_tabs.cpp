@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "tele/tele_corner_buttons.h"
+#include "tele/tele_local_pins.h"
 #include "ui/controls/subsection_tabs_slider.h"
 #include "ui/controls/subsection_tabs_slider_reorder.h"
 #include "ui/text/text_utilities.h"
@@ -107,6 +109,10 @@ SubsectionTabs::SubsectionTabs(
 			_loading = false;
 			refreshSlice();
 		}
+	}, _lifetime);
+
+	Tele::CornerButtonsHiddenChanges() | rpl::on_next([=] {
+		scheduleRefresh();
 	}, _lifetime);
 }
 
@@ -997,7 +1003,7 @@ void SubsectionTabs::refreshSlice() {
 		}
 		slice.push_back({
 			.thread = thread,
-			.badges = badges,
+			.badges = Tele::VisibleUnreadBadges(badges),
 			.iconId = topic ? topic->iconId() : DocumentId(),
 			.name = thread->chatListName(),
 		});
@@ -1097,6 +1103,9 @@ void SubsectionTabs::applyReorder(
 					topicIds.push_back(MTP_int(topic->rootId()));
 				}
 			}
+		}
+		if (Tele::ReorderLocalTopicPins(forum, topicIds)) {
+			return;
 		}
 		forum->topicsList()->pinned()->applyList(forum, topicIds);
 		session().api().savePinnedOrder(forum);

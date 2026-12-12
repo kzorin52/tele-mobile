@@ -143,6 +143,7 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"archive_chat"_q                  , Command::ArchiveChat },
 	{ u"record_round"_q                  , Command::RecordRound },
 	{ u"show_admin_log"_q                , Command::ShowAdminLog },
+	{ u"tele_mtp_console"_q              , Command::TeleMtpConsole },
 	//
 };
 
@@ -591,6 +592,8 @@ void Manager::fillDefaults() {
 	set(u"ctrl+insert"_q             , Command::SupportScrollToCurrent);
 	set(u"ctrl+shift+x"_q            , Command::SupportHistoryBack);
 	set(u"ctrl+shift+c"_q            , Command::SupportHistoryForward);
+
+	set(u"ctrl+alt+m"_q              , Command::TeleMtpConsole);
 
 	set(u"ctrl+1"_q                  , Command::ChatPinned1);
 	set(u"ctrl+2"_q                  , Command::ChatPinned2);

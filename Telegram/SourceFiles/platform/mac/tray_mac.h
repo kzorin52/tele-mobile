@@ -52,6 +52,10 @@ public:
 		Fn<void()> &&callback,
 		std::shared_ptr<Ui::DynamicImage> icon,
 		int size);
+	void addCheckableAction(
+		rpl::producer<QString> text,
+		rpl::producer<bool> checked,
+		Fn<void()> &&callback);
 	void addSeparator();
 
 	void showTrayMessage() const;

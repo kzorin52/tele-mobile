@@ -59,6 +59,7 @@ not_null<RpWidget*> CreateTitleSubWidget(
 			? (size.width() + right.width() - width - 2 * skip)
 			: (size.width() - width) / 2;
 		result->setGeometry(x, top, width, height);
+		result->update();
 	}, result->lifetime());
 
 	rpl::merge(

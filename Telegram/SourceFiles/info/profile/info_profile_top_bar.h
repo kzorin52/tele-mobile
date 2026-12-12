@@ -88,6 +88,11 @@ namespace Ui::Menu {
 struct MenuCallback;
 } //namespace Ui::Menu
 
+namespace Tele {
+class ProfilePhotoBg;
+class ProfilePhotoBgFill;
+} // namespace Tele
+
 namespace Info::Profile {
 
 class Badge;
@@ -313,6 +318,8 @@ private:
 	Ui::LabelWithNumbers *_tabSelectionText = nullptr;
 	Ui::IconButton *_tabSelectionForward = nullptr;
 	Ui::IconButton *_tabSelectionDelete = nullptr;
+	Ui::IconButton *_tabSelectionSave = nullptr;
+	base::weak_ptr<Window::SessionController> _tabSaveController;
 	Ui::IconButton *_tabSelectionStoryInProfile = nullptr;
 	Ui::IconButton *_tabSelectionStoryPin = nullptr;
 	SelectedItems _tabSelectedItems;
@@ -417,6 +424,8 @@ private:
 	std::optional<uint8> _localColorProfileIndex;
 	std::optional<DocumentId> _localPatternEmojiId;
 	std::shared_ptr<Data::EmojiStatusCollectible> _localCollectible;
+	std::unique_ptr<Tele::ProfilePhotoBg> _photoBg;
+	std::unique_ptr<Tele::ProfilePhotoBgFill> _photoBgFill;
 
 };
 

@@ -77,6 +77,16 @@ public:
 	Reply &operator=(Reply &&other);
 	~Reply();
 
+	[[nodiscard]] bool preparePromotedQuote(
+		not_null<Element*> view,
+		const HistoryMessageReply *data);
+	[[nodiscard]] int promotedTextPrefix() const {
+		return _promotedTextPrefix;
+	}
+	[[nodiscard]] bool promotedRichBlock() const {
+		return _promotedRichBlock;
+	}
+
 	void update(
 		not_null<Element*> view,
 		not_null<HistoryMessageReply*> data);
@@ -103,6 +113,8 @@ public:
 		int w,
 		bool inBubble) const;
 	void unloadPersistentAnimation();
+	[[nodiscard]] bool hasHeavyPart() const;
+	void clearRichBlockPreview();
 
 	void createRippleAnimation(not_null<const Element*> view, QSize size);
 	void saveRipplePoint(QPoint point) const;
@@ -125,6 +137,8 @@ public:
 		const FullReplyTo &replyTo);
 
 private:
+	struct RichBlockPreview;
+
 	[[nodiscard]] bool hasBackgroundEmoji() const;
 	[[nodiscard]] int nameIconsSkip() const;
 	[[nodiscard]] int previewSkip() const;
@@ -137,6 +151,10 @@ private:
 	void setLinkFrom(
 		not_null<Element*> view,
 		not_null<HistoryMessageReply*> data);
+	void paintRichBlock(
+		QPainter &p,
+		const Ui::ChatPaintContext &context,
+		QRect rect) const;
 
 	[[nodiscard]] PeerData *sender(
 		not_null<const Element*> view,
@@ -150,6 +168,10 @@ private:
 		bool shorten) const;
 
 	ClickHandlerPtr _link;
+	std::shared_ptr<const Iv::RichQuote> _promotedQuote;
+	std::unique_ptr<RichBlockPreview> _richBlockPreview;
+	int _promotedTextPrefix = 0;
+	bool _promotedRichBlock = false;
 	std::unique_ptr<Ui::SpoilerAnimation> _spoiler;
 	mutable QImage _spoilerCache;
 	mutable PeerData *_externalSender = nullptr;
@@ -166,6 +188,7 @@ private:
 	mutable int _minHeight = 0;
 	mutable int _height = 0;
 	mutable int _nameVersion = 0;
+	mutable uint64 _badges = 0;
 	uint8 _hiddenSenderColorIndexPlusOne : 7 = 0;
 	uint8 _hasQuoteIcon : 1 = 0;
 	uint8 _hasBackgroundEmoji : 1 = 0;

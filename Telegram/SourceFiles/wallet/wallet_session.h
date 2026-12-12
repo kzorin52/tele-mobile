@@ -628,6 +628,7 @@ public:
 	[[nodiscard]] std::optional<BackupDisableApproval> backupDisableApproval();
 	[[nodiscard]] VaultRuntime &vault() const;
 	[[nodiscard]] DeviceCustodyState deviceCustodyState() const;
+	[[nodiscard]] bool oldWalletKept() const;
 	[[nodiscard]] auto deviceCustodyStateValue() const
 		-> rpl::producer<DeviceCustodyState>;
 	[[nodiscard]] rpl::producer<> custodyUpdates() const;
@@ -718,6 +719,12 @@ public:
 		std::optional<Core::CloudPasswordResult> password,
 		Fn<void()> done,
 		Fn<void(const QString &error)> fail);
+	void recoverRotatedSecret(
+		const QString &address,
+		std::vector<QString> words,
+		Fn<void(const QString &phrase)> done,
+		Fn<void(const QString &error)> fail);
+	void cancelRotatedSecretRecovery();
 	void restoreFromPhrase(
 		KeyAuthorization auth,
 		std::vector<QString> words,
@@ -1319,6 +1326,7 @@ private:
 	bool _custodyResetting = false;
 	bool _phraseRevealing = false;
 	bool _replacing = false;
+	bool _recoveringSecret = false;
 	bool _backupChanging = false;
 	rpl::variable<DeviceCustodyState> _deviceCustody;
 	rpl::event_stream<> _custodyUpdates;

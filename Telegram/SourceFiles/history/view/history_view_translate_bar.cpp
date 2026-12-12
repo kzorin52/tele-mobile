@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -472,6 +473,11 @@ void TranslateBar::showMenu(base::unique_qptr<Ui::PopupMenu> menu) {
 		tr::lng_translate_menu_hide(tr::now),
 		hideBar,
 		&st::menuIconCancel);
+	if (Tele::NoAi()) {
+		_menu->popup(_wrap.mapToGlobal(
+			QPoint(_wrap.width(), 0) + st::historyTranslateMenuPosition));
+		return;
+	}
 	_menu->addSeparator();
 
 	const auto cocoon = ChatHelpers::GenerateLocalTgsSticker(

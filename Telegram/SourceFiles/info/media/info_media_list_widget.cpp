@@ -72,6 +72,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h" // giftBoxHiddenMark
+#include "tele/tele_list_dates.h"
+#include "tele/tele_save_selected.h"
+#include "tele/tele_select_many.h"
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -177,7 +180,7 @@ ListWidget::ListWidget(
 	_provider->showScrollDateBadge(),
 	[=] { scrollDateCheck(); },
 	[=] { scrollDateHide(); }))
-, _selectedLimit(MaxSelectedItems)
+, _selectedLimit(Tele::MaxSelectedItems())
 , _storiesAddToAlbumId(controller->storiesAddToAlbumId())
 , _hiddenMark(std::make_unique<StickerPremiumMark>(
 		&_controller->session(),
@@ -247,6 +250,9 @@ void ListWidget::start() {
 			? _controller->searchQueryValue()
 			: _controller->mediaSourceQueryValue()
 		) | rpl::on_next([this] {
+			restart();
+		}, lifetime());
+		Tele::SharedMediaDatesChanges(_controller) | rpl::on_next([this] {
 			restart();
 		}, lifetime());
 
@@ -1663,6 +1669,11 @@ void ListWidget::showContextMenu(
 				}),
 				&st::menuIconForward);
 		}
+		Tele::AddSaveSelectedInInfoActions(
+			_contextMenu.get(),
+			_controller,
+			collectSelectedIds(),
+			crl::guard(this, [this] { clearSelected(); }));
 		if (canDeleteAll()) {
 			_contextMenu->addAction(
 				(_controller->isDownloads()

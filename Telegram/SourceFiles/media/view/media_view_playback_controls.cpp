@@ -20,6 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 
 #include "styles/style_media_view.h"
+#include "tele/tele_viewer_loop.h"
+#include "tele/tele_volumes.h"
 
 namespace Media {
 namespace View {
@@ -44,6 +46,7 @@ PlaybackControls::PlaybackControls(
 , _speedToggle((_speedControllable || !_qualitiesList.empty())
 	? object_ptr<Player::SettingsButton>(this, st::mediaviewSpeedButton)
 	: nullptr)
+, _loopToggle(Tele::AddViewerLoopButton(this))
 , _fullScreenToggle(this, st::mediaviewFullScreenButton)
 , _pictureInPicture(this, st::mediaviewPipButton)
 , _playedAlready(this, st::mediaviewPlayProgressLabel)
@@ -100,6 +103,9 @@ PlaybackControls::PlaybackControls(
 		_delegate->playbackControlsVolumeChangeFinished();
 	});
 	updateVolumeToggleIcon();
+	Tele::PlaybackVolumeChanges() | rpl::on_next([=] {
+		updateVolumeToggleIcon();
+	}, lifetime());
 	_volumeToggle->setClickedCallback([=] {
 		_delegate->playbackControlsVolumeToggled();
 		_volumeController->setValue(_delegate->playbackControlsCurrentVolume());
@@ -256,6 +262,7 @@ void PlaybackControls::updatePlaybackVolume(float64 volume) {
 }
 
 void PlaybackControls::updatePlayback(const Player::TrackState &state) {
+	updateVolumeToggleIcon();
 	updatePlayPauseResumeState(state);
 	_playbackProgress->updateState(state, countDownloadedTillPercent(state));
 	updateTimeTexts(state);
@@ -264,6 +271,9 @@ void PlaybackControls::updatePlayback(const Player::TrackState &state) {
 
 void PlaybackControls::updateVolumeToggleIcon() {
 	const auto volume = _delegate->playbackControlsCurrentVolume();
+	if (!_volumeController->isChanging()) {
+		_volumeController->setValue(volume);
+	}
 	_volumeToggle->setIconOverride([&] {
 		return (volume <= 0.)
 			? nullptr
@@ -498,6 +508,8 @@ void PlaybackControls::resizeEvent(QResizeEvent *e) {
 		_speedToggle->moveToRight(right, st::mediaviewButtonsTop);
 		right += _speedToggle->width() + st::mediaviewPipButtonSkip;
 	}
+	_loopToggle->moveToRight(right, st::mediaviewButtonsTop);
+	right += _loopToggle->width() + st::mediaviewPipButtonSkip;
 	_pictureInPicture->moveToRight(right, st::mediaviewButtonsTop);
 	right += _pictureInPicture->width() + st::mediaviewFullScreenButtonSkip;
 	_fullScreenToggle->moveToRight(right, st::mediaviewButtonsTop);
@@ -554,6 +566,7 @@ bool PlaybackControls::dragging() const {
 		|| _playPauseResume->isOver()
 		|| _volumeToggle->isOver()
 		|| (_speedToggle && _speedToggle->isOver())
+		|| _loopToggle->isOver()
 		|| _fullScreenToggle->isOver()
 		|| _pictureInPicture->isOver()
 		|| hasMenu();

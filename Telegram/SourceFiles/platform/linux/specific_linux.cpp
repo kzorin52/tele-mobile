@@ -477,15 +477,16 @@ bool GenerateServiceFile(bool silent = false) {
 	return true;
 }
 
-void InstallLauncher() {
+[[nodiscard]] bool LauncherDisabled() {
 	static const auto DisabledByEnv = !qEnvironmentVariableIsEmpty(
 		"DESKTOPINTEGRATION");
 
-	// don't update desktop file for alpha version or if updater is disabled
-	if (cAlphaVersion()
-			|| Core::UpdaterDisabled()
-			|| KSandbox::isInside()
-			|| DisabledByEnv) {
+	// don't update desktop file for alpha version
+	return cAlphaVersion() || KSandbox::isInside() || DisabledByEnv;
+}
+
+void InstallLauncher() {
+	if (LauncherDisabled()) {
 		return;
 	}
 
@@ -498,15 +499,8 @@ void InstallLauncher() {
 	const auto icons = QStandardPaths::writableLocation(
 		QStandardPaths::GenericDataLocation) + u"/icons/"_q;
 
-	const auto appIcons = icons + u"/hicolor/256x256/apps/"_q;
-	if (!QDir(appIcons).exists()) QDir().mkpath(appIcons);
-
-	const auto icon = appIcons + ApplicationIconName() + u".png"_q;
-	QFile::remove(icon);
 	QFile::remove(icons + u"telegram.png"_q);
-	if (QFile::copy(u":/gui/art/logo_256.png"_q, icon)) {
-		DEBUG_LOG(("App Info: Icon copied to '%1'").arg(icon));
-	}
+	WriteLauncherIcon();
 
 	const auto symbolicIcons = icons + u"/hicolor/symbolic/apps/"_q;
 	if (!QDir().exists(symbolicIcons)) QDir().mkpath(symbolicIcons);
@@ -717,35 +711,12 @@ bool SkipTaskbarSupported() {
 }
 
 QString ExecutablePathForShortcuts() {
-	if (Core::UpdaterDisabled()) {
-		const auto &arguments = Core::Launcher::Instance().arguments();
-		if (!arguments.isEmpty()) {
-			const auto result = QFileInfo(arguments.first()).fileName();
-			if (!result.isEmpty()) {
-				return result;
-			}
-		}
-		return cExeName();
-	}
 	return cExeDir() + cExeName();
 }
 
 } // namespace Platform
 
 QString psAppDataPath() {
-	// Previously we used ~/.TelegramDesktop, so look there first.
-	// If we find data there, we should still use it.
-	auto home = QDir::homePath();
-	if (!home.isEmpty()) {
-		auto oldPath = home + u"/.TelegramDesktop/"_q;
-		auto oldSettingsBase = oldPath + u"tdata/settings"_q;
-		if (QFile::exists(oldSettingsBase + '0')
-			|| QFile::exists(oldSettingsBase + '1')
-			|| QFile::exists(oldSettingsBase + 's')) {
-			return oldPath;
-		}
-	}
-
 	return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + '/';
 }
 
@@ -786,12 +757,8 @@ void start() {
 				+ cExeName();
 		}
 
-		if (!Core::UpdaterDisabled()) {
-			return u"org.telegram.desktop._%1"_q.arg(
-				Core::Launcher::Instance().instanceHash().constData());
-		}
-
-		return u"org.telegram.desktop"_q;
+		return u"dev.starkow.tele._%1"_q.arg(
+			Core::Launcher::Instance().instanceHash().constData());
 	}());
 
 	LOG(("App ID: %1").arg(QGuiApplication::desktopFileName()));
@@ -886,6 +853,26 @@ void NewVersionLaunched(int oldVersion) {
 
 QImage DefaultApplicationIcon() {
 	return Window::Logo();
+}
+
+void WriteLauncherIcon() {
+	if (LauncherDisabled()) {
+		return;
+	}
+	const auto appIcons = QStandardPaths::writableLocation(
+		QStandardPaths::GenericDataLocation) + u"/icons/hicolor/256x256/apps/"_q;
+	if (!QDir(appIcons).exists()) QDir().mkpath(appIcons);
+
+	const auto icon = appIcons + ApplicationIconName() + u".png"_q;
+	QFile::remove(icon);
+	const auto image = Window::Logo().scaled(
+		256,
+		256,
+		Qt::KeepAspectRatio,
+		Qt::SmoothTransformation);
+	if (image.save(icon, "PNG")) {
+		DEBUG_LOG(("App Info: Icon written to '%1'").arg(icon));
+	}
 }
 
 void ActivateThisProcess() {

@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwidget.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_deleted_reply.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
 
@@ -91,8 +92,8 @@ void SessionController::showDrawToReplyFilesBox(
 		Ui::PreparedList &&list) {
 	const auto replyItem = session().data().message(replyTo);
 	if (replyItem
-		&& replyItem->isEphemeral()
-		&& !CanReplyToEphemeral(replyItem)) {
+		&& ((replyItem->isEphemeral() && !CanReplyToEphemeral(replyItem))
+			|| Tele::SkipReplyTo(replyItem))) {
 		replyTo = FullMsgId();
 	}
 	const auto weak = base::make_weak(thread);

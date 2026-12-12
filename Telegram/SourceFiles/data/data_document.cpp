@@ -41,6 +41,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "test/test_transfer.h"
 #include "ui/boxes/confirm_box.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_download_cleanup.h"
+#include "tele/tele_download_folders.h"
+#include "tele/tele_file_names.h"
+#include "tele/tele_download_paths.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_sticker_truth.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QMimeType>
@@ -127,6 +133,13 @@ QString FileNameUnsafe(
 		bool savingAs,
 		const QDir &dir) {
 	name = base::FileNameFromUserString(name);
+	auto subfolders = QString();
+	if (const auto templated = Tele::TemplatedFileName(session, name, prefix);
+		!templated.isEmpty()) {
+		const auto slash = templated.lastIndexOf('/');
+		subfolders = templated.left(slash + 1);
+		name = templated.mid(slash + 1);
+	}
 	const auto toDirectory = !savingAs && (dir.path() != u"."_q);
 	if (savingAs
 		|| (Core::App().settings().askDownloadPath() && !toDirectory)) {
@@ -185,8 +198,11 @@ QString FileNameUnsafe(
 	}();
 	if (toDirectory) {
 		path = dir.absolutePath() + '/';
+	} else {
+		path = Tele::ChatDownloadPath(session, path);
 	}
 	if (path.isEmpty()) return QString();
+	path += subfolders;
 	if (name.isEmpty()) name = u".unknown"_q;
 	if (name.at(0) == QChar::fromLatin1('.')) {
 		if (!QDir().exists(path)) QDir().mkpath(path);
@@ -202,7 +218,7 @@ QString FileNameUnsafe(
 	}
 	QString nameBase = path + nameStart;
 	name = nameBase + extension;
-	for (int i = 0; QFileInfo::exists(name); ++i) {
+	for (int i = 0; Tele::DownloadPathTaken(name); ++i) {
 		name = nameBase + u" (%1)"_q.arg(i + 2) + extension;
 	}
 
@@ -244,6 +260,8 @@ QString DocumentFileNameForSave(
 		bool forceSavingAs,
 		const QString &already,
 		const QDir &dir) {
+	const auto subject = Tele::FileNameSubject(
+		const_cast<DocumentData*>(data.get()));
 	const auto toDirectory = !forceSavingAs && (dir.path() != u"."_q);
 	const auto alreadySavingFilename = data->loadingFilePath();
 	if (!alreadySavingFilename.isEmpty()
@@ -363,6 +381,10 @@ void DocumentData::setattributes(
 		| kStreamingSupportedMask);
 	_flags |= kStreamingSupportedUnknown;
 
+	if (type == StickerDocument && Tele::LacksStickerAttribute(attributes)) {
+		type = FileDocument;
+		_additional = nullptr;
+	}
 	validateLottieSticker();
 
 	auto wasVideoData = isVideoFile() ? std::move(_additional) : nullptr;
@@ -1239,6 +1261,7 @@ void DocumentData::save(
 				file.close();
 				Platform::File::PostprocessDownloaded(
 					QFileInfo(file).absoluteFilePath());
+				Tele::NoteDownloaded(&session(), toFile);
 
 				setLocation(Core::FileLocation(toFile));
 				session().local().writeFileLocation(
@@ -1252,6 +1275,7 @@ void DocumentData::save(
 					if (QFile(alreadyName).copy(toFile)) {
 						Platform::File::PostprocessDownloaded(
 							QFileInfo(toFile).absoluteFilePath());
+						Tele::NoteDownloaded(&session(), toFile);
 						copied = true;
 					}
 				}
@@ -1264,6 +1288,8 @@ void DocumentData::save(
 				}
 			}
 		}
+		return;
+	} else if (Tele::Secret::LoadDocument(this, origin, toFile, autoLoading)) {
 		return;
 	}
 
@@ -1354,7 +1380,9 @@ void DocumentData::handleLoaderUpdates() {
 		_owner->documentLoadProgress(this);
 	}, [=](FileLoader::Error error) {
 		using FailureReason = FileLoader::FailureReason;
-		if (error.started && _loader) {
+		if (error.failureReason == FailureReason::FileWriteFailure) {
+			Tele::DownloadWriteFailed(this, _loader.get(), error.started);
+		} else if (error.started && _loader) {
 			const auto origin = _loader->fileOrigin();
 			const auto failedFileName = _loader->fileName();
 			const auto retry = [=] {
@@ -1365,22 +1393,6 @@ void DocumentData::handleLoaderUpdates() {
 				tr::lng_download_finish_failed(),
 				crl::guard(&session(), retry)
 			}));
-		} else if (error.failureReason == FailureReason::FileWriteFailure) {
-			if (!Core::App().settings().downloadPath().isEmpty()) {
-				InvokeQueued(qApp, [] {
-					static auto box = base::weak_qptr<Ui::GenericBox>();
-					static auto nextWarningAt = crl::time();
-					const auto now = crl::now();
-					if (box || now < nextWarningAt) {
-						return;
-					}
-					nextWarningAt = now + 60 * crl::time(1000);
-					box = Ui::show(
-						Ui::MakeInformBox(
-							tr::lng_download_path_failed(tr::now)),
-						Ui::LayerOption::KeepOther);
-				});
-			}
 		}
 		finishLoad();
 		status = FileDownloadFailed;
@@ -1546,6 +1558,7 @@ bool DocumentData::saveFromDataChecked() {
 	file.close();
 	Platform::File::PostprocessDownloaded(
 		QFileInfo(file).absoluteFilePath());
+	Tele::NoteDownloaded(&session(), path);
 	_location = Core::FileLocation(path);
 	session().local().writeFileLocation(mediaKey(), _location);
 	return true;

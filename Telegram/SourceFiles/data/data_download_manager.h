@@ -122,6 +122,7 @@ public:
 	void clearIfFinished();
 	void deleteFiles(const std::vector<GlobalMsgId> &ids);
 	void deleteAll();
+	void forgetDeletedFiles(Fn<bool(const QString &path)> deleted);
 	[[nodiscard]] bool loadedHasNonCloudFile() const;
 
 	[[nodiscard]] auto loadingList() const

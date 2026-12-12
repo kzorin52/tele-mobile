@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_options.h"
 
 namespace HistoryView {
 namespace {
@@ -177,6 +178,9 @@ void EmojiInteractions::playEffectOnRead(not_null<const Element*> view) {
 }
 
 void EmojiInteractions::playEffect(not_null<const Element*> view) {
+	if (Tele::ReduceMotion()) {
+		return;
+	}
 	if (const auto resolved = resolveEffect(view)) {
 		playEffect(view, resolved);
 	} else if (view->data()->effectId()) {

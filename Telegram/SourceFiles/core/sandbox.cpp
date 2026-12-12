@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/invoke_queued.h"
 #include "base/options.h"
 #include "ui/window_palette.h"
+#include "tele/tele_freeze_watchdog.h"
 #include "ui/style/style_core_palette.h"
 
 #ifdef Q_OS_MACOS
@@ -483,7 +484,7 @@ void Sandbox::singleInstanceChecked() {
 		new NotStartedWindow();
 		return;
 	}
-	const auto result = CrashReports::Start();
+	const auto result = Tele::WithFreezeReport(CrashReports::Start());
 	v::match(result, [&](CrashReports::Status status) {
 		if (status == CrashReports::CantOpen) {
 			new NotStartedWindow();

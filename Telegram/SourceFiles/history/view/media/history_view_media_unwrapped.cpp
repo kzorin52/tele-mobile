@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "tele/tele_sticker_captions.h"
 #include "ui/chat/chat_style.h"
 #include "ui/cached_round_corners.h"
 #include "ui/painter.h"
@@ -47,6 +48,51 @@ UnwrappedMedia::UnwrappedMedia(
 , _content(std::move(content)) {
 }
 
+UnwrappedMedia::~UnwrappedMedia() = default;
+
+int UnwrappedMedia::height() const {
+	return _teleCaption
+		? _teleCaption->bodyHeight(Object::height())
+		: Object::height();
+}
+
+TextForMimeData UnwrappedMedia::selectedText(TextSelection selection) const {
+	return _teleCaption
+		? _teleCaption->selectedText(selection)
+		: TextForMimeData();
+}
+
+SelectedQuote UnwrappedMedia::selectedQuote(TextSelection selection) const {
+	return _teleCaption
+		? _teleCaption->selectedQuote(selection)
+		: SelectedQuote();
+}
+
+TextSelection UnwrappedMedia::selectionFromQuote(
+		const SelectedQuote &quote) const {
+	return _teleCaption
+		? _teleCaption->selectionFromQuote(quote)
+		: TextSelection();
+}
+
+TextSelection UnwrappedMedia::adjustSelection(
+		TextSelection selection,
+		TextSelectType type) const {
+	return _teleCaption
+		? _teleCaption->adjustSelection(selection, type)
+		: selection;
+}
+
+uint16 UnwrappedMedia::fullSelectionLength() const {
+	return _teleCaption ? _teleCaption->length() : 0;
+}
+
+void UnwrappedMedia::parentTextUpdated() {
+	if (_teleCaption) {
+		_teleCaption->invalidate();
+	}
+}
+
 QSize UnwrappedMedia::countOptimalSize() {
 	_content->refreshLink();
 	const auto optimal = _content->countOptimalSize();
@@ -70,6 +116,12 @@ QSize UnwrappedMedia::countOptimalSize() {
 				minHeight,
 				st::historyFastShareBottom + size->height());
 		}
+		::Tele::RefreshStickerCaption(
+			_teleCaption,
+			_parent,
+			(topic || via || reply || forwarded || !_ephemeralText.isEmpty()),
+			maxWidth,
+			minHeight);
 	}
 	return { maxWidth, minHeight };
 }
@@ -140,7 +192,9 @@ QSize UnwrappedMedia::countCurrentSize(int newWidth) {
 			via->resize(availw);
 		}
 	}
-	return { newWidth, newHeight };
+	return ::Tele::ResizeStickerCaption(
+		_teleCaption.get(),
+		{ newWidth, newHeight });
 }
 
 void UnwrappedMedia::draw(QPainter &p, const PaintContext &context) const {
@@ -179,6 +233,9 @@ void UnwrappedMedia::draw(QPainter &p, const PaintContext &context) const {
 		const auto topic = inWebPage ? nullptr : _parent->displayedTopicButton();
 		const auto forwarded = inWebPage ? nullptr : getDisplayedForwardedInfo();
 		drawSurrounding(p, inner, context, topic, reply, via, forwarded);
+		if (_teleCaption) {
+			_teleCaption->draw(p, context);
+		}
 	}
 }
 
@@ -427,6 +484,8 @@ void UnwrappedMedia::drawSurrounding(
 PointState UnwrappedMedia::pointState(QPoint point) const {
 	if (width() < st::msgPadding.left() + st::msgPadding.right() + 1) {
 		return PointState::Outside;
+	} else if (_teleCaption && _teleCaption->covers(point)) {
+		return _teleCaption->pointState(point);
 	}
 
 	const auto rightAligned = _parent->hasRightLayout();
@@ -461,6 +520,8 @@ TextState UnwrappedMedia::textState(QPoint point, StateRequest request) const {
 	auto result = TextState(_parent);
 	if (width() < st::msgPadding.left() + st::msgPadding.right() + 1) {
 		return result;
+	} else if (_teleCaption && _teleCaption->covers(point)) {
+		return _teleCaption->textState(point, request);
 	}
 
 	const auto rightAligned = _parent->hasRightLayout();
@@ -626,15 +687,19 @@ TextState UnwrappedMedia::textState(QPoint point, StateRequest request) const {
 
 	// Link of content can be nullptr (e.g. sticker without stickerpack).
 	// So we have to process it to avoid overriding the previous result.
-	if (_content->link() && inner.contains(point)) {
-		result.link = _content->link();
-		return result;
+	if (inner.contains(point)) {
+		if (const auto link = _content->linkAt(
+				point - inner.topLeft(),
+				inner.width())) {
+			result.link = link;
+			return result;
+		}
 	}
 	return result;
 }
 
 bool UnwrappedMedia::hasTextForCopy() const {
-	return _content->hasTextForCopy();
+	return _content->hasTextForCopy() || (_teleCaption != nullptr);
 }
 
 bool UnwrappedMedia::dragItemByHandler(const ClickHandlerPtr &p) const {

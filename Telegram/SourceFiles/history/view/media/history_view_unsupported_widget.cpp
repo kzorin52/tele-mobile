@@ -11,6 +11,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_element.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat.h"
 
@@ -19,10 +21,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace HistoryView {
 
 UnsupportedWidget::UnsupportedWidget(not_null<Element*> parent)
-: Media(parent)
-, _link(std::make_shared<LambdaClickHandler>([] {
-	Core::UpdateApplication();
-})) {
+: Media(parent) {
+	if (Tele::NoWidgets()) {
+		_card.setTexts(
+			tr::lng_in_dlg_widget(tr::now),
+			Tele::Lower(u"Widgets are turned off."_q),
+			QString());
+		return;
+	}
+	_link = std::make_shared<LambdaClickHandler>([] {
+		Core::UpdateApplication();
+	});
 	_card.setTexts(
 		tr::lng_unsupported_message_title(tr::now),
 		tr::lng_unsupported_message_text(tr::now),
@@ -75,7 +84,7 @@ bool UnsupportedWidget::dragItemByHandler(const ClickHandlerPtr &p) const {
 void UnsupportedWidget::clickHandlerPressedChanged(
 		const ClickHandlerPtr &handler,
 		bool pressed) {
-	if (handler == _link) {
+	if (_link && handler == _link) {
 		_card.buttonPressedChanged(
 			_ripple,
 			pressed,

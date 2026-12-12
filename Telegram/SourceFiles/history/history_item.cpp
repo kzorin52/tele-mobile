@@ -78,6 +78,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "storage/file_upload.h"
 #include "storage/storage_shared_media.h"
+#include "tele/scripting/tele_script_local.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_edit_history.h"
+#include "tele/tele_options.h"
+#include "tele/tele_send_order.h"
+#include "tele/tele_shot.h"
 #include "tgw/tgw_media.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_isolated_emoji.h"
@@ -919,6 +927,7 @@ HistoryItem::HistoryItem(
 	const auto video = document->video();
 	using Args = Data::MediaFile::Args;
 	_media = std::make_unique<Data::MediaFile>(this, document, Args{
+		.ttlSeconds = ::Tele::Secret::HoldMediaTtl(history, id),
 		.hasQualitiesList = video && !video->qualities.empty(),
 		.skipPremiumEffect = !history->session().premium(),
 		.spoiler = mediaSpoiler,
@@ -946,7 +955,10 @@ HistoryItem::HistoryItem(
 	_media = std::make_unique<Data::MediaPhoto>(
 		this,
 		photo,
-		Data::MediaPhoto::Args{ .spoiler = mediaSpoiler });
+		Data::MediaPhoto::Args{
+			.ttlSeconds = ::Tele::Secret::HoldMediaTtl(history, id),
+			.spoiler = mediaSpoiler,
+		});
 	setText(caption);
 	if (groupedId) {
 		setGroupId(MessageGroupId::FromRaw(
@@ -1577,7 +1589,9 @@ void HistoryItem::updateStoryMentionText() {
 }
 
 HistoryMessageReplyMarkup *HistoryItem::inlineReplyMarkup() {
-	if (const auto markup = Get<HistoryMessageReplyMarkup>()) {
+	if (Tele::ShotHidesInlineButtons()) {
+		return nullptr;
+	} else if (const auto markup = Get<HistoryMessageReplyMarkup>()) {
 		if (markup->data.flags & ReplyMarkupFlag::Inline) {
 			return markup;
 		}
@@ -1924,7 +1938,10 @@ bool HistoryItem::isTtlCoveredMedia() const {
 	} else if (media->photo()) {
 		return true;
 	} else if (const auto document = media->document()) {
-		return document->isVideoFile();
+		return document->isVideoFile()
+			|| (::Tele::Secret::IsSecretPeer(_history->peer)
+				&& document->isAnimation()
+				&& !document->isVideoMessage());
 	}
 	return false;
 }
@@ -2451,6 +2468,7 @@ void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
 		return;
 	}
 	history()->session().ephemeralMessages().revertAnchored(this);
+	const auto teleEdit = Tele::EditCapture(this);
 
 	int keyboardTop = -1;
 	//if (!pendingResize()) {// #TODO edit bot message
@@ -2908,6 +2926,7 @@ void HistoryItem::applySentMessage(const MTPDmessage &data) {
 	}
 	setPostAuthor(data.vpost_author().value_or_empty());
 	contributeToSlowmode(data.vdate().v);
+	Tele::ApplySentDate(this, data.vdate().v, _date);
 	if (isRegular() && wasTypes) {
 		// addToSharedMediaIndex() below writes the message's current
 		// (key, mask); this is its inverse. A type the message keeps at
@@ -2986,6 +3005,7 @@ void HistoryItem::applySentMessage(
 			? existingRichPage->fullPage
 			: nullptr);
 	contributeToSlowmode(data.vdate().v);
+	Tele::ApplySentDate(this, data.vdate().v, _date);
 	if (!wasAlready) {
 		addToSharedMediaIndex();
 		addToMessagesIndex();
@@ -3424,7 +3444,7 @@ void HistoryItem::setRealId(MsgId newId) {
 }
 
 bool HistoryItem::canPin() const {
-	if (!isRegular() || isService()) {
+	if (!isRegular() || isService() || Tele::IsKeptDeleted(this)) {
 		return false;
 	} else if (const auto m = media(); m && m->call()) {
 		return false;
@@ -3450,6 +3470,7 @@ bool HistoryItem::allowsForward() const {
 		&& (isRegular() || isEphemeral())
 		&& !forbidsForward()
 		&& history()->peer->allowsForwarding()
+		&& !Tele::IsKeptDeleted(this)
 		&& (!_media || _media->allowsForward());
 }
 
@@ -3471,11 +3492,13 @@ bool HistoryItem::allowsEdit(TimeId now) const {
 		&& !isLegacyMessage()
 		&& !isEditingMedia()
 		&& !IsAnchoredEphemeral(this)
+		&& !Tele::IsKeptDeleted(this)
 		&& (paidType() == PaidPostType::None);
 }
 
 bool HistoryItem::allowsEditMedia() const {
 	return !awaitingVideoProcessing()
+		&& !isLocal()
 		&& !richPage()
 		&& (!_media || _media->allowsEditMedia() || _media->webpage())
 		&& !isWelcomeTemplate();
@@ -3541,6 +3564,9 @@ bool HistoryItem::allowsMediaDownloadControls() const {
 }
 
 bool HistoryItem::canDelete() const {
+	if (Tele::IsKeptDeleted(this) || Tele::Scripting::IsScriptLocal(this)) {
+		return true;
+	}
 	if (isSponsored()) {
 		return false;
 	} else if (isEphemeral()) {
@@ -3585,7 +3611,11 @@ bool HistoryItem::canDeleteForEveryone(TimeId now) const {
 		: peer->isUser()
 		? (now - date() >= config.revokePrivateTimeLimit)
 		: (now - date() >= config.revokeTimeLimit);
-	if (!isRegular() || messageToMyself || messageTooOld || isPost()) {
+	if (!isRegular()
+		|| messageToMyself
+		|| messageTooOld
+		|| isPost()
+		|| Tele::IsKeptDeleted(this)) {
 		return false;
 	}
 	if (peer->isChannel()) {
@@ -3619,7 +3649,7 @@ bool HistoryItem::canDeleteForEveryone(TimeId now) const {
 
 bool HistoryItem::canBeSelected() const {
 	return (isRegular() || isEphemeral())
-		&& !isService()
+		&& (!isService() || canDelete())
 		&& !IsAnchoredEphemeral(this);
 }
 
@@ -3824,7 +3854,7 @@ void HistoryItem::translationDone(
 }
 
 bool HistoryItem::canReact() const {
-	if (!isRegular()) {
+	if (!isRegular() || Tele::IsKeptDeleted(this)) {
 		return false;
 	} else if (isService()) {
 		return (_flags & MessageFlag::ReactionsAllowed);
@@ -4345,7 +4375,7 @@ void HistoryItem::setPostAuthor(const QString &postAuthor) {
 }
 
 void HistoryItem::setReplies(HistoryMessageRepliesData &&data, bool notify) {
-	if (data.isNull) {
+	if (data.isNull || isScheduled()) {
 		return;
 	}
 	auto views = Get<HistoryMessageViews>();
@@ -5507,6 +5537,7 @@ TextWithEntities HistoryItem::withLocalEntities(
 }
 
 void HistoryItem::createComponentsHelper(HistoryItemCommonFields &&fields) {
+	Tele::StripDeletedReply(_history, fields);
 	const auto &replyTo = fields.replyTo;
 	auto config = CreateConfig();
 	config.viaBotId = fields.viaBotId;
@@ -7066,8 +7097,8 @@ void HistoryItem::setServiceMessageByAction(const MTPmessageAction &action) {
 		});
 		const auto peer = isSelf ? history()->peer : _from;
 		const auto user = peer->asUser();
-		const auto name = (user && !user->firstName.isEmpty())
-			? user->firstName
+		const auto name = (user && !user->shortName().isEmpty())
+			? user->shortName()
 			: peer->name();
 		result.links.push_back(peer->createOpenLink());
 		result.text = (isSelf
@@ -7135,8 +7166,8 @@ void HistoryItem::setServiceMessageByAction(const MTPmessageAction &action) {
 		const auto both = action.is_for_both();
 		const auto peer = isSelf ? history()->peer : _from;
 		const auto user = peer->asUser();
-		const auto name = (user && !user->firstName.isEmpty())
-			? user->firstName
+		const auto name = (user && !user->shortName().isEmpty())
+			? user->shortName()
 			: peer->name();
 		auto result = PreparedServiceText{};
 		if (!isSelf) {
@@ -7793,8 +7824,8 @@ void HistoryItem::setServiceMessageByAction(const MTPmessageAction &action) {
 		const auto isSelf = (_from->id == _from->session().userPeerId());
 		const auto peer = isSelf ? history()->peer : _from;
 		const auto user = peer->asUser();
-		const auto name = (user && !user->firstName.isEmpty())
-			? user->firstName
+		const auto name = (user && !user->shortName().isEmpty())
+			? user->shortName()
 			: peer->name();
 		result.links.push_back(peer->createOpenLink());
 		result.text = (isSelf
@@ -8939,7 +8970,7 @@ PreparedServiceText HistoryItem::prepareTonConnectRequestText() {
 			tr::lng_action_ton_connect_expired_unknown);
 	} else {
 		const auto text = Wallet::TonConnectRequestText(request->topic, name);
-		if (TonConnectTopicReviewable(request->topic)) {
+		if (TonConnectTopicReviewable(request->topic) && !Tele::NoMoney()) {
 			request->notificationText = text;
 			result.text = tr::lng_action_ton_connect_review(
 				tr::now,
@@ -9249,7 +9280,9 @@ void HistoryItem::setupTonConnectRequest() {
 	const auto sessionId = request->sessionId;
 	auto &wallet = _history->session().wallet();
 	if (TonConnectRequestPending(request)) {
-		setCustomServiceLink(TonConnectRequestLink(fullId()));
+		if (!Tele::NoMoney()) {
+			setCustomServiceLink(TonConnectRequestLink(fullId()));
+		}
 		// WHY: nothing else loads the wallet for an incoming request, and
 		// the store that names the dApp fills only once the wallet is
 		// Ready, so the first pending request asks for that one load.

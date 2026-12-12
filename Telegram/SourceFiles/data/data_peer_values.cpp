@@ -17,6 +17,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_badges.h"
+#include "tele/tele_changelog_chat.h"
 
 namespace Data {
 namespace {
@@ -50,6 +53,11 @@ int OnlinePhraseChangeInSeconds(LastseenStatus status, TimeId now) {
 }
 
 std::optional<QString> OnlineTextSpecial(not_null<UserData*> user) {
+	if (const auto text = Tele::SupportText(user)) {
+		return text;
+	} else if (const auto secret = Tele::Secret::StatusText(user)) {
+		return secret;
+	}
 	if (user->isNotificationsUser()) {
 		return tr::lng_status_service_notifications(tr::now);
 	} else if (user->isSupport()) {
@@ -213,7 +221,10 @@ inline auto DefaultRestrictionValue(
 		ChatRestrictions rights,
 		bool forbidInForums) {
 	if (const auto user = peer->asUser()) {
-		if (user->isRepliesChat() || user->isVerifyCodes()) {
+		if (user->isRepliesChat()
+			|| user->isVerifyCodes()
+			|| Tele::IsChangelogPeer(user)
+			|| Tele::Secret::IsSecretPeer(user)) {
 			return rpl::single(false);
 		}
 		using namespace rpl::mappers;
@@ -545,6 +556,7 @@ QString OnlineTextFull(not_null<UserData*> user, TimeId now) {
 bool OnlineTextActive(not_null<UserData*> user, TimeId now) {
 	return !user->isServiceUser()
 		&& !user->isBot()
+		&& !Tele::SupportText(user)
 		&& user->lastseen().isOnline(now);
 }
 

@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_checkout_process.h"
 #include "payments/payments_form.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_local_password.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/effects/credits_graphics.h"
@@ -443,7 +444,10 @@ void SendCreditsBox(
 				if (result == Settings::SmallBalanceResult::Cancelled) {
 				} else if (result == Settings::SmallBalanceResult::Success
 					|| result == Settings::SmallBalanceResult::Already) {
-					sendStars();
+					::Tele::RequireLocalPasswordForForm(
+						Main::MakeSessionShow(box->uiShow(), session),
+						*form,
+						sendStars);
 				} else {
 					sent(result);
 				}

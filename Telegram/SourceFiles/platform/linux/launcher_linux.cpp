@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/crash_reports.h"
 #include "core/update_checker.h"
 #include "platform/linux/update_install_linux.h"
+#include "tele/tele_launch_flags.h"
 #include "webview/platform/linux/webview_linux_webkitgtk.h"
 
 #include <QtCore/QDateTime>
@@ -201,6 +202,9 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 		if (customWorkingDir()) {
 			argumentsList.push_back("-workdir");
 			argumentsList.push_back(cWorkingDir().toStdString());
+		}
+		for (const auto &flag : Tele::LaunchFlagArguments()) {
+			argumentsList.push_back(flag.toStdString());
 		}
 	} else {
 		// Don't relaunch Telegram.

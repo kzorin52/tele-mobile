@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/spellcheck_types.h"
 #include "ui/layers/generic_box.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_options.h"
 
 namespace Api {
 namespace {
@@ -409,7 +410,7 @@ void Transcribes::requestResize(FullMsgId id) {
 }
 
 void Transcribes::summarize(not_null<HistoryItem*> item) {
-	if (!item->isHistoryEntry() || item->isLocal()) {
+	if (!item->isHistoryEntry() || item->isLocal() || Tele::NoAi()) {
 		return;
 	}
 
@@ -464,7 +465,7 @@ void Transcribes::summarize(not_null<HistoryItem*> item) {
 
 void Transcribes::checkSummaryToTranslate(FullMsgId id) {
 	const auto i = _summaries.find(id);
-	if (i == _summaries.end() || i->second.result.empty()) {
+	if (i == _summaries.end() || i->second.result.empty() || Tele::NoAi()) {
 		return;
 	}
 	const auto item = _session->data().message(id);

@@ -23,6 +23,7 @@ constexpr auto kSignatureBytes = 64;
 // key's ownership proof in the single reference.
 constexpr auto kRequestBytes = kSignatureBytes + 4 + 4 + 4 + 4 + 32;
 constexpr auto kRequestRefs = 1;
+constexpr auto kRequestRefsWithOldKey = 2;
 constexpr auto kExternalOpcode = quint32(0xFBBA99C8);
 constexpr auto kInternalOpcode = quint32(0xFBBA99C7);
 constexpr auto kMaxCells = 64;
@@ -154,7 +155,8 @@ std::optional<quint64> BitReader::read(int count) {
 	for (auto i = 0, count = int(cells.size()); i != count; ++i) {
 		const auto &cell = cells[i];
 		if (!cell.wholeBytes
-			|| cell.refs != kRequestRefs
+			|| (cell.refs != kRequestRefs
+				&& cell.refs != kRequestRefsWithOldKey)
 			|| cell.dataSize != kRequestBytes) {
 			continue;
 		}

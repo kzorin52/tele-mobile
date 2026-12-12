@@ -40,6 +40,21 @@ void Manager::startTopic(
 	setupPanel(&peer->session());
 }
 
+void Manager::startForum(
+		not_null<PeerData*> peer,
+		std::vector<Tele::ExportForumTopic> topics) {
+	if (_panel) {
+		_panel->activatePanel();
+		return;
+	}
+	_controller = std::make_unique<Controller>(
+		&peer->session().mtp(),
+		peer->input(),
+		uint64(peer->id.value),
+		std::move(topics));
+	setupPanel(&peer->session());
+}
+
 void Manager::start(
 		not_null<Main::Session*> session,
 		const MTPInputPeer &singlePeer) {

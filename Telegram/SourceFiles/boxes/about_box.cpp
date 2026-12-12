@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/update_checker.h"
 #include "core/version.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_mascot.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/buttons.h"
@@ -66,7 +67,7 @@ rpl::producer<TextWithEntities> Text3() {
 } // namespace
 
 void AboutBox(not_null<Ui::GenericBox*> box) {
-	box->setTitle(u"Telegram Desktop"_q);
+	box->setTitle(u"tele"_q);
 
 	auto layout = box->verticalLayout();
 
@@ -115,6 +116,8 @@ void AboutBox(not_null<Ui::GenericBox*> box) {
 		}
 	});
 
+	Ui::AddSkip(layout, st::aboutTopSkip);
+	layout->add(Tele::MakeWatchingMascot(box));
 	Ui::AddSkip(layout, st::aboutTopSkip);
 
 	const auto addText = [&](rpl::producer<TextWithEntities> text) {

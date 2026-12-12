@@ -20,6 +20,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/vertical_layout.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_local_folders.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_window.h"
@@ -559,6 +562,10 @@ auto EditFilterChatsListController::createRow(not_null<History*> history)
 		|| (!_options && !_chatlist);
 	if (business && (history->peer->isSelf() || !history->peer->isUser())) {
 		return nullptr;
+	} else if (Tele::IsChangelogPeer(history->peer)) {
+		return nullptr;
+	} else if (Tele::Secret::IsSecretPeer(history->peer)) {
+		return nullptr;
 	}
 	return history->inChatList()
 		? std::make_unique<ExceptionRow>(history, delegate())
@@ -568,6 +575,6 @@ auto EditFilterChatsListController::createRow(not_null<History*> history)
 void EditFilterChatsListController::updateTitle() {
 	const auto count = delegate()->peerListSelectedRowsCount()
 		- selectedTypesCount();
-	const auto additional = u"%1 / %2"_q.arg(count).arg(_limit);
+	const auto additional = Tele::FolderChatsCount(count, _limit);
 	delegate()->peerListSetAdditionalTitle(rpl::single(additional));
 }

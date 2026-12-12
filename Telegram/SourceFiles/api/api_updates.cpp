@@ -81,6 +81,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_transfer_messages.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_messages.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_send_order.h"
 
 namespace Api {
 namespace {
@@ -554,6 +559,10 @@ void Updates::stateDone(const MTPupdates_State &state) {
 
 	session().api().requestDialogs();
 	updateOnline();
+	if (const auto qts = Tele::Secret::MissedQts(&session(), d.vqts().v)) {
+		_updatesQts = qts;
+		getDifference();
+	}
 }
 
 void Updates::differenceDone(const MTPupdates_Difference &result) {
@@ -563,6 +572,7 @@ void Updates::differenceDone(const MTPupdates_Difference &result) {
 	case mtpc_updates_differenceEmpty: {
 		const auto &d = result.c_updates_differenceEmpty();
 		setState(_ptsWaiter.current(), d.vdate().v, _updatesQts, d.vseq().v);
+		setState(0, 0, Tele::Secret::DifferenceEmpty(&session()), 0);
 
 		_lastUpdateTime = crl::now();
 		_noUpdatesTimer.callOnce(kNoUpdatesTimeout);
@@ -579,6 +589,10 @@ void Updates::differenceDone(const MTPupdates_Difference &result) {
 			d.vtopics());
 
 		const auto &s = d.vintermediate_state().c_updates_state();
+		Tele::Secret::HandleDifference(
+			&session(),
+			d.vnew_encrypted_messages().v,
+			s.vqts().v);
 		setState(s.vpts().v, s.vdate().v, s.vqts().v, s.vseq().v);
 
 		_ptsWaiter.setRequesting(false);
@@ -597,6 +611,10 @@ void Updates::differenceDone(const MTPupdates_Difference &result) {
 			d.vother_updates(),
 			d.vtopics());
 
+		Tele::Secret::HandleDifference(
+			&session(),
+			d.vnew_encrypted_messages().v,
+			d.vstate().c_updates_state().vqts().v);
 		stateDone(d.vstate());
 	} break;
 	case mtpc_updates_differenceTooLong: {
@@ -1085,7 +1103,8 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	});
 
 	const auto &config = _session->serverConfig();
-	bool isOnline = Core::App().hasActiveWindow(&session());
+	bool isOnline = Core::App().hasActiveWindow(&session())
+		&& !Tele::HideOnline();
 	int updateIn = config.onlineUpdatePeriod;
 	Assert(updateIn >= 0);
 	if (isOnline) {
@@ -1409,7 +1428,9 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 		auto needToAdd = true;
 		if (d.vmessage().type() == mtpc_message) { // index forwarded messages to links _overview
 			const auto &data = d.vmessage().c_message();
-			if (_session->data().updateExistingMessage(data)) { // already in blocks
+			const auto existing = _session->data().updateExistingMessage(data);
+			Tele::Scripting::MessageApplied(_session, d.vmessage());
+			if (existing) { // already in blocks
 				LOG(("Skipping message, because it is already in blocks!"));
 				needToAdd = false;
 			}
@@ -1515,7 +1536,9 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 		auto needToAdd = true;
 		if (d.vmessage().type() == mtpc_message) { // index forwarded messages to links _overview
 			const auto &data = d.vmessage().c_message();
-			if (_session->data().updateExistingMessage(data)) { // already in blocks
+			const auto existing = _session->data().updateExistingMessage(data);
+			Tele::Scripting::MessageApplied(_session, d.vmessage());
+			if (existing) { // already in blocks
 				LOG(("Skipping message, because it is already in blocks!"));
 				needToAdd = false;
 			}
@@ -1707,6 +1730,7 @@ void Updates::applyUpdates(
 			if (const auto item = lookupMessage()) {
 				_session->data().fillMessagePeers(item->fullId(), d);
 				item->applySentMessage(sent.text, d, wasAlready);
+				Tele::Scripting::ShortSentArrived(item, d);
 			}
 		}
 
@@ -1820,6 +1844,7 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 								local->date());
 						}
 						local->setRealId(newId);
+						Tele::MoveSentToBottom(local);
 						if (const auto topic = local->topic()) {
 							topic->applyMaybeLast(local);
 						}
@@ -2337,15 +2362,21 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	} break;
 
 	case mtpc_updateNewEncryptedMessage: {
+		if (const auto qts = Tele::Secret::HandleUpdate(&session(), update)) {
+			setState(0, 0, qts, 0);
+		}
 	} break;
 
 	case mtpc_updateEncryptedChatTyping: {
+		Tele::Secret::HandleUpdate(&session(), update);
 	} break;
 
 	case mtpc_updateEncryption: {
+		Tele::Secret::HandleUpdate(&session(), update);
 	} break;
 
 	case mtpc_updateEncryptedMessagesRead: {
+		Tele::Secret::HandleUpdate(&session(), update);
 	} break;
 
 	case mtpc_updatePhoneCall:
@@ -2765,7 +2796,10 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		if (const auto channel = session().data().channelLoaded(d.vchannel_id())) {
 			channel->setAvailableMinId(d.vavailable_min_id().v);
 			if (const auto history = session().data().historyLoaded(channel)) {
-				history->clearUpTill(d.vavailable_min_id().v);
+				Tele::ClearUpTillFromServer(
+					history,
+					d.vavailable_min_id().v,
+					false);
 			}
 		}
 	} break;

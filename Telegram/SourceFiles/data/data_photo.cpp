@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/streaming/media_streaming_loader_mtproto.h"
 #include "storage/file_download.h"
 #include "storage/storage_account.h"
+#include "tele/secret/secret_chats.h"
 
 namespace {
 
@@ -337,6 +338,9 @@ void PhotoData::load(
 		Data::FileOrigin origin,
 		LoadFromCloudSetting fromCloud,
 		bool autoLoading) {
+	if (Tele::Secret::LoadPhoto(this)) {
+		return;
+	}
 	const auto valid = validSizeIndex(size);
 	const auto existing = existingSizeIndex(size);
 

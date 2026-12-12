@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "dialogs/ui/dialogs_layout.h"
 #include "dialogs/dialogs_entry.h"
+#include "tele/tele_avatar_shape.h"
 
 #include "styles/style_dialogs.h"
 
@@ -92,7 +93,10 @@ void VideoUserpic::paintLeft(
 		startReady();
 
 		const auto now = paused ? crl::time(0) : crl::now();
-		p.drawImage(x, y, _video->current(request(size), now));
+		p.drawImage(
+			x,
+			y,
+			Tele::ShapeAvatarFrame(_video->current(request(size), now)));
 	} else {
 		_peer->paintUserpicLeft(p, view, x, y, w, size);
 	}
@@ -103,7 +107,7 @@ Media::Clip::FrameRequest VideoUserpic::request(int size) const {
 		.frame = { size, size },
 		.outer = { size, size },
 		.factor = style::DevicePixelRatio(),
-		.radius = ImageRoundRadius::Ellipse,
+		.radius = Tele::AvatarRoundRadius(),
 	};
 }
 

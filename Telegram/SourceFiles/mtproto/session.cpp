@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "test/test_l10n_seams.h"
+#include "tele/tele_demo.h"
 
 namespace MTP {
 namespace details {
@@ -225,6 +226,9 @@ void Session::watchDcOptionsChanges() {
 }
 
 void Session::start() {
+	if (Tele::Demo::Active()) {
+		return;
+	}
 	killConnection();
 	_private = new SessionPrivate(
 		_instance,
@@ -333,7 +337,9 @@ void Session::sendAnything(crl::time msCanWait) {
 }
 
 void Session::needToResumeAndSend() {
-	if (_killed) {
+	if (Tele::Demo::Active()) {
+		return;
+	} else if (_killed) {
 		DEBUG_LOG(("Session Info: can't resume a killed session"));
 		return;
 	}
@@ -378,6 +384,9 @@ void Session::ping() {
 
 int32 Session::requestState(mtpRequestId requestId) const {
 	int32 result = MTP::RequestSent;
+	if (Tele::Demo::Active()) {
+		return result;
+	}
 
 	bool connected = false;
 	if (_private) {
@@ -408,6 +417,9 @@ int32 Session::requestState(mtpRequestId requestId) const {
 
 int32 Session::getState() const {
 	int32 result = -86400000;
+	if (Tele::Demo::Active()) {
+		return ConnectedState;
+	}
 
 	if (_private) {
 		const auto s = _private->getState();

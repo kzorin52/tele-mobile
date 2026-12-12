@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/bytes.h"
 #include "base/options.h"
 #include "base/random.h"
+#include "tele/tele_export.h"
 #include <set>
 #include <deque>
 
@@ -531,6 +532,7 @@ struct ApiWrap::FileProcess {
 	};
 	std::deque<Request> requests;
 	mtpRequestId requestId = 0;
+	int chunk = Tele::ExportFileChunkSize(kFileChunkSize);
 };
 
 struct ApiWrap::FileProgress {
@@ -763,7 +765,7 @@ auto ApiWrap::fileRequest(const Data::FileLocation &location, int64 offset) {
 			MTP_flags(0),
 			location.data,
 			MTP_long(offset),
-			MTP_int(kFileChunkSize))
+			MTP_int(_fileProcess->chunk))
 	)).fail([=](const MTP::Error &result) {
 		_fileProcess->requestId = 0;
 		if (result.type() == u"TAKEOUT_FILE_EMPTY"_q
@@ -1373,7 +1375,9 @@ void ApiWrap::loadNextStory() {
 			story.file(),
 			origin,
 			[=](FileProgress value) { return loadStoryProgress(value); },
-			[=](const QString &path) { loadStoryDone(path); });
+			[=](const QString &path) { loadStoryDone(path); },
+			nullptr,
+			_settings->media.storiesFollow ? &story : nullptr);
 		if (!ready) {
 			return;
 		}
@@ -3010,7 +3014,8 @@ void ApiWrap::requestTopicMessages(
 		FnMut<bool(int count)> start,
 		Fn<bool(DownloadProgress)> progress,
 		Fn<bool(Data::MessagesSlice&&)> slice,
-		FnMut<void()> done) {
+		FnMut<void()> done,
+		const QString &relativePath) {
 	Expects(_topicProcess == nullptr);
 	Expects(_selfId.has_value());
 
@@ -3024,6 +3029,9 @@ void ApiWrap::requestTopicMessages(
 		+ "/topic_"
 		+ QString::number(topicRootId)
 		+ "/";
+	if (!relativePath.isEmpty()) {
+		_topicProcess->relativePath = relativePath;
+	}
 	_topicProcess->start = std::move(start);
 	_topicProcess->fileProgress = std::move(progress);
 	_topicProcess->handleSlice = std::move(slice);
@@ -3382,6 +3390,12 @@ bool ApiWrap::processFileLoad(
 		return true;
 	} else if (writePreloadedFile(file, origin)) {
 		return !file.relativePath.isEmpty();
+	} else if (Tele::ExportOverTotalLimit(
+			_settings->media,
+			_teleMediaDownloaded,
+			file.size)) {
+		file.skipReason = SkipReason::FileSize;
+		return true;
 	}
 	loadFile(file, origin, std::move(progress), std::move(done));
 	return false;
@@ -3423,11 +3437,20 @@ bool ApiWrap::processFileLoad(
 	if (message && Data::SkipMessageByDate(*message, *_settings)) {
 		file.skipReason = SkipReason::DateLimits;
 		return true;
-	} else if (!story && (_settings->media.types & type) != type) {
+	}
+	const auto limited = !story || _settings->media.storiesFollow;
+	if (limited && (_settings->media.types & type) != type) {
 		file.skipReason = SkipReason::FileType;
 		return true;
-	} else if (!story && fullSize > _settings->media.sizeLimit) {
+	} else if (limited && fullSize > _settings->media.sizeLimit) {
 		// Don't load thumbs for large files that we skip.
+		file.skipReason = SkipReason::FileSize;
+		return true;
+	} else if ((message || (story && limited))
+		&& Tele::ExportOverTotalLimit(
+			_settings->media,
+			_teleMediaDownloaded,
+			file.size)) {
 		file.skipReason = SkipReason::FileSize;
 		return true;
 	}
@@ -3524,7 +3547,7 @@ void ApiWrap::loadFilePart() {
 		_fileProcess->requestId = 0;
 		filePartDone(offset, result);
 	}).send();
-	_fileProcess->offset += kFileChunkSize;
+	_fileProcess->offset += _fileProcess->chunk;
 
 	if (_fileProcess->size > 0
 		&& _fileProcess->requests.size() < kFileRequestsCount) {

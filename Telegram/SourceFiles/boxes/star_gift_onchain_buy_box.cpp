@@ -48,6 +48,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_session_served.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_password.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -2097,6 +2098,20 @@ void ShowBuyOnchainGiftBox(
 		OnchainBuyKind kind,
 		Fn<bool(std::shared_ptr<Data::UniqueGift>)> craft) {
 	if (!ReadyToOpenPurchase(show, gift, to, kind)) {
+		return;
+	} else if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::BuyGifts,
+			[=] {
+				ShowBuyOnchainGiftBox(
+					show,
+					gift,
+					to,
+					memory,
+					bought,
+					kind,
+					craft);
+			})) {
 		return;
 	}
 	const auto lot = (kind == OnchainBuyKind::Lot);

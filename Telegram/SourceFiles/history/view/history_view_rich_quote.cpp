@@ -236,6 +236,16 @@ void AppendDisplayRanges(
 	return Iv::RichQuoteRange{ .from = *quoteFrom, .till = *quoteTill };
 }
 
+[[nodiscard]] bool ValidBlockTarget(
+		not_null<const HistoryMessageRichPage*> rich,
+		not_null<const HistoryItem*> item,
+		const Iv::Markdown::RichBlockQuoteTarget &target) {
+	return target.page
+		&& target.page == rich->page
+		&& target.page == item->richPage()
+		&& &item->translatedText() == &item->originalText();
+}
+
 } // namespace
 
 RichQuotePaint::RichQuotePaint(
@@ -244,6 +254,18 @@ RichQuotePaint::RichQuotePaint(
 		not_null<Iv::Markdown::MarkdownArticlePaintContext*> context) {
 	if (!context->highlightPathCache
 		|| (context->highlight.collapsion <= 0.)) {
+		return;
+	}
+	if (const auto &blocks = context->highlight.richQuote.blocks) {
+		if (ValidBlockTarget(rich, item, *blocks)) {
+			_target = context->highlightPathCache;
+			for (const auto &path : blocks->paths) {
+				const auto rect = rich->article.sourceBlockRect(path);
+				if (!rect.isEmpty()) {
+					_path.addRect(rect);
+				}
+			}
+		}
 		return;
 	}
 	_ranges = RichQuoteDisplayRanges(
@@ -269,10 +291,19 @@ HighlightYRange RichQuoteHighlightYRange(
 		not_null<const HistoryItem*> item,
 		const Ui::ChatPaintRichQuote &quote,
 		int articleTop) {
-	const auto ranges = RichQuoteDisplayRanges(rich, item, quote);
-	const auto rect = ranges.empty()
-		? QRect()
-		: rich->article.displayRangesRect(ranges);
+	auto rect = QRect();
+	if (const auto &blocks = quote.blocks) {
+		if (ValidBlockTarget(rich, item, *blocks)) {
+			for (const auto &path : blocks->paths) {
+				rect = rect.united(rich->article.sourceBlockRect(path));
+			}
+		}
+	} else {
+		const auto ranges = RichQuoteDisplayRanges(rich, item, quote);
+		if (!ranges.empty()) {
+			rect = rich->article.displayRangesRect(ranges);
+		}
+	}
 	if (rect.isEmpty()) {
 		return {};
 	}

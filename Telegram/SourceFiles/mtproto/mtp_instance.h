@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "mtproto/details/mtproto_serialized_request.h"
 #include "mtproto/mtproto_response.h"
+#include "tele/tele_flood_wait.h"
 
 namespace MTP {
 namespace details {
@@ -146,6 +147,7 @@ public:
 		-> rpl::producer<mtpRequestId>;
 	[[nodiscard]] rpl::producer<mtpRequestId> floodDelayedRequests() const;
 	[[nodiscard]] rpl::producer<> frozenErrorReceived() const;
+	[[nodiscard]] rpl::producer<Tele::FloodWait> teleFloodWaits() const;
 
 	void syncHttpUnixtime();
 

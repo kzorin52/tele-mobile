@@ -107,12 +107,11 @@ private:
 		int x,
 		int y,
 		int w,
-		int textWidth,
-		const QString &text,
 		const QColor &color,
 		bool over,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
 		int outerWidth);
+	void paintTagText(QPainter &p, int x, int y, int outerWidth) const;
 	void paintTag(
 		QPainter &p,
 		QRect geometry,
@@ -129,7 +128,7 @@ private:
 
 	Type _type;
 	TagMode _tagMode = TagMode::None;
-	QString _tagText;
+	Ui::Text::String _tagText;
 	int _tagTextWidth = 0;
 	QString _removeText;
 	int _removeTextWidth = 0;

@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -883,7 +884,7 @@ void Generator::paintBubble(const Bubble &bubble) {
 		}
 		if (bubble.attachToBottom) {
 			rounding.bottomRight = Corner::Small;
-		} else if (bubble.tail) {
+		} else if (bubble.tail && !Tele::HideBubbleTails()) {
 			rounding.bottomRight = Corner::Tail;
 		}
 	} else {
@@ -892,7 +893,7 @@ void Generator::paintBubble(const Bubble &bubble) {
 		}
 		if (bubble.attachToBottom) {
 			rounding.bottomLeft = Corner::Small;
-		} else if (bubble.tail) {
+		} else if (bubble.tail && !Tele::HideBubbleTails()) {
 			rounding.bottomLeft = Corner::Tail;
 		}
 	}

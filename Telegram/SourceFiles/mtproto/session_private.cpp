@@ -34,6 +34,7 @@ constexpr auto kIntSize = static_cast<int>(sizeof(mtpPrime));
 constexpr auto kWaitForBetterTimeout = crl::time(2000);
 constexpr auto kMinConnectedTimeout = crl::time(1000);
 constexpr auto kMaxConnectedTimeout = crl::time(8000);
+constexpr auto kMediaConnectTimeoutsBeforeFallback = 2;
 constexpr auto kMinReceiveTimeout = crl::time(4000);
 constexpr auto kMaxReceiveTimeout = crl::time(64000);
 constexpr auto kMarkConnectionOldTimeout = crl::time(192000);
@@ -468,7 +469,11 @@ uint32 SessionPrivate::nextRequestSeqNumber(bool needAck) {
 }
 
 bool SessionPrivate::realDcTypeChanged() {
-	const auto now = _instance->dcOptions().dcType(_shiftedDcId);
+	const auto configured = _instance->dcOptions().dcType(_shiftedDcId);
+	const auto now = (configured == DcType::MediaCluster
+		&& _mediaConnectTimeouts == kMediaConnectTimeoutsBeforeFallback)
+		? DcType::Regular
+		: configured;
 	if (_realDcType == now) {
 		return false;
 	}
@@ -1296,6 +1301,17 @@ void SessionPrivate::waitConnectedFailed() {
 	}
 
 	connectingTimedOut();
+	if (_currentDcType == DcType::MediaCluster
+		&& isDownloadDcId(_shiftedDcId)
+		&& ++_mediaConnectTimeouts == kMediaConnectTimeoutsBeforeFallback) {
+		DEBUG_LOG(("MTP Info: Media route timed out, trying regular DC %1."
+			).arg(BareDcId(_shiftedDcId)));
+		// The regular route uses its own temporary key. Keep the media key
+		// cached for future sessions, but don't carry it to the new route.
+		releaseKeyCreationOnFail();
+		applyAuthKey(nullptr);
+		_waitForConnected = kMinConnectedTimeout;
+	}
 
 	DEBUG_LOG(("MTP Info: immediate restart!"));
 	InvokeQueued(this, [=] { connectToServer(); });
@@ -2475,6 +2491,9 @@ void SessionPrivate::onConnected(
 		return restart();
 	}
 
+	if (_currentDcType == DcType::MediaCluster) {
+		_mediaConnectTimeouts = 0;
+	}
 	_waitForConnected = kMinConnectedTimeout;
 	_waitForConnectedTimer.cancel();
 

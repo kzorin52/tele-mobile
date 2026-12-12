@@ -71,6 +71,7 @@ Ui::ChatPaintHighlight ElementHighlighter::state(
 			.page = _highlighted.richPage,
 			.from = _highlighted.richFrom,
 			.till = _highlighted.richTill,
+			.blocks = _highlighted.richBlocks,
 		};
 		return result;
 	}
@@ -108,7 +109,7 @@ ElementHighlighter::Highlight ElementHighlighter::computeHighlight(
 			quote.highlight.todoItemId,
 			quote.highlight.pollOption,
 		};
-	} else if (quote.highlight.richQuote) {
+	} else if (quote.highlight.richQuote || quote.highlight.richBlockQuote) {
 		auto result = Highlight{
 			item->fullId(),
 			{},
@@ -120,6 +121,7 @@ ElementHighlighter::Highlight ElementHighlighter::computeHighlight(
 				result.richPage = rich.page;
 				result.richFrom = rich.from;
 				result.richTill = rich.till;
+				result.richBlocks = rich.blocks;
 			}
 		}
 		return result;
@@ -161,7 +163,8 @@ void ElementHighlighter::highlight(Highlight data) {
 			_animation.start((!data.part.empty()
 					|| data.todoListId
 					|| !data.pollOption.isEmpty()
-					|| data.richPage)
+					|| data.richPage
+					|| data.richBlocks)
 				&& !IsSubGroupSelection(data.part));
 
 			repaintHighlightedItem(view);

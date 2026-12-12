@@ -18,6 +18,10 @@ class RpWidget;
 void SetWindowPalette(
 	not_null<RpWidget*> window,
 	Fn<const style::palette*(bool child)> resolve);
+void SetWidgetPalette(
+	not_null<const QWidget*> widget,
+	Fn<const style::palette*()> resolve);
+void RemoveWidgetPalette(not_null<const QWidget*> widget);
 [[nodiscard]] bool HasWindowPalettes();
 [[nodiscard]] const style::palette *WindowPaletteFor(
 	not_null<const QWidget*> widget);

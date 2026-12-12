@@ -153,6 +153,12 @@ using AiTooltipManager = ComposeTooltipManager;
 struct VoiceToSend;
 } // namespace HistoryView::Controls
 
+namespace Tele {
+class ComposeDrafts;
+class ComposeDocked;
+class FieldResize;
+} // namespace Tele
+
 class BotKeyboard;
 class HistoryInner;
 
@@ -953,6 +959,7 @@ private:
 	std::unique_ptr<HistoryView::PaysStatus> _paysStatus;
 	std::unique_ptr<HistoryView::ContactStatus> _contactStatus;
 	std::unique_ptr<HistoryView::BusinessBotStatus> _businessBotStatus;
+	std::unique_ptr<Ui::RpWidget> _scriptBanners;
 
 	const std::shared_ptr<Ui::SendButton> _send;
 	rpl::event_stream<bool> _sendLockBadge;
@@ -1076,5 +1083,9 @@ private:
 	rpl::event_stream<> _cancelRequests;
 	// Last, so the handler ends before any members it uses are destroyed.
 	rpl::lifetime _recordingStateLifetime;
+
+	std::unique_ptr<Tele::ComposeDrafts> _teleDrafts;
+	std::unique_ptr<Tele::ComposeDocked> _teleDocked;
+	std::unique_ptr<Tele::FieldResize> _teleFieldResize;
 
 };

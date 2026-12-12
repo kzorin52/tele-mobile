@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "tgw/tgw_renderer.h"
 #include "tgw/tgw_runtime.h"
 #include "tgw/tgw_stopped_badge.h"
@@ -78,7 +79,8 @@ constexpr auto kMaxOpenHold = crl::time(950);
 }
 
 [[nodiscard]] bool PageAllowed(not_null<UserData*> bot) {
-	return bot->computeUnavailableReason().isEmpty();
+	return !Tele::NoWidgets()
+		&& bot->computeUnavailableReason().isEmpty();
 }
 
 [[nodiscard]] bool WalletAvailable(

@@ -43,6 +43,7 @@ public:
 	struct SendingInfoTo {
 		rpl::producer<std::optional<QPoint>> globalEndTopLeft;
 		rpl::producer<std::optional<QPoint>> globalLiveTopLeft;
+		Fn<std::optional<QPoint>()> currentGlobalTopLeft;
 		Fn<HistoryView::Element*()> view;
 		Fn<Ui::ChatPaintContext()> paintContext;
 	};

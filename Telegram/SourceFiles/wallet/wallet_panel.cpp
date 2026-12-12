@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "tele/tele_no_money.h"
+#include "tele/tele_money_incoming.h"
 #include "ui/controls/ton_common.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/separate_panel.h"
@@ -68,6 +70,7 @@ namespace {
 } // namespace
 
 not_null<Ui::SeparatePanel*> ShowWallet(not_null<Main::Session*> session) {
+	Tele::MoneyIncomingSeen(session);
 	auto &wallet = session->wallet();
 	wallet.tonConnect().refreshSessions();
 	RefreshOwnCard(session);
@@ -86,7 +89,7 @@ not_null<Ui::SeparatePanel*> ShowWallet(not_null<Main::Session*> session) {
 	const auto show = Main::MakeSessionShow(panel->uiShow(), session);
 	panel->setWindowFlag(Qt::WindowStaysOnTopHint, false);
 	Shortcuts::Listen(panel); // Main window may be hidden to tray.
-	panel->setInnerSize(st::walletPanelSize);
+	panel->setInnerSize(st::walletPanelSize, true);
 	rpl::single(rpl::empty) | rpl::then(
 		WindowPaletteChanged(panel)
 	) | rpl::on_next([=] {
@@ -150,6 +153,9 @@ bool MinimizeActiveWindow() {
 void OpenTransferLink(
 		not_null<Window::SessionController*> controller,
 		const QString &url) {
+	if (Tele::RefuseMoney(controller)) {
+		return;
+	}
 	if (!TransferLinkValid(url)) {
 		controller->showToast(tr::lng_wallet_send_invalid_address(tr::now));
 		return;
@@ -168,6 +174,9 @@ void OpenSendGramsLink(
 		not_null<Window::SessionController*> controller,
 		const QString &to,
 		const QString &amount) {
+	if (Tele::RefuseMoney(controller)) {
+		return;
+	}
 	const auto amountNano = ParseLinkAmount(amount);
 	if (!amountNano || (to.isEmpty() && !amount.isEmpty())) {
 		controller->showToast(tr::lng_wallet_send_link_invalid(tr::now));
@@ -261,6 +270,9 @@ void OpenSendMoney(
 void OpenTonConnectLink(
 		not_null<Window::SessionController*> controller,
 		const TonConnectLink &link) {
+	if (Tele::RefuseMoney(controller)) {
+		return;
+	}
 	auto &tonConnect = controller->session().wallet().tonConnect();
 	if (link.kind == TonConnectLinkKind::OpenPending) {
 		tonConnect.requests().openPending(controller, link.clientId);
@@ -274,6 +286,9 @@ void OpenTonConnectLink(
 void OpenTonConnectRequest(
 		not_null<Window::SessionController*> controller,
 		FullMsgId itemId) {
+	if (Tele::RefuseMoney(controller)) {
+		return;
+	}
 	controller->session().wallet().tonConnect().requests().open(
 		controller,
 		itemId);

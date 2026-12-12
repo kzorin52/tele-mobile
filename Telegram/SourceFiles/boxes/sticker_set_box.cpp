@@ -69,6 +69,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/tele_peer_id.h"
+#include "tele/tele_sticker_zip.h"
+#include "tele/tele_view_tl.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -500,6 +504,7 @@ public:
 	[[nodiscard]] bool amSetCreator() const {
 		return _amSetCreator;
 	}
+	[[nodiscard]] Tele::StickerZipSet zipSet() const;
 
 	void applySet(const TLStickerSet &set);
 	void chooseCover() { _cover.chooseImage(); }
@@ -1091,6 +1096,11 @@ void StickerSetBox::updateButtons() {
 					tr::lng_context_copy_link(tr::now),
 					copyLink,
 					&st::menuIconCopy);
+				Tele::AddCopySetOwnerAction(raw, _show, _inner->setId());
+				Tele::AddViewTlAction(raw, _show, _set);
+				Tele::AddStickerZipAction(raw, _show, [=] {
+					return _inner->zipSet();
+				});
 				if (fillSetCreatorMenu) {
 					fillSetCreatorMenu(raw);
 				}
@@ -1691,6 +1701,9 @@ void StickerSetBox::Inner::mouseReleaseEvent(QMouseEvent *e) {
 	const auto document = elementDocument(index);
 	if (!document) {
 		return;
+	} else if (_show->sendMenuDetails().type != SendMenu::Type::Disabled
+		&& !Tele::SuggestionClickConfirmed(this, document)) {
+		return;
 	}
 	chosen(index, document, {});
 }
@@ -1786,6 +1799,8 @@ void StickerSetBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
 			&st::menuIconPhoto)->setEnabled(
 				emoji || useBytes || useTgs || !frame.isNull());
 	}
+	Tele::AddViewTlAction(_menu.get(), _show, chosenDocument);
+	Tele::AddStickerSaveActions(_menu.get(), _show, chosenDocument);
 	if (setType() == Data::StickersType::Emoji) {
 		EmojiStatusMenu::AddSetAsStatusAction(
 			Ui::Menu::CreateAddActionCallback(_menu.get()),
@@ -2417,6 +2432,11 @@ void StickerSetBox::Inner::paintSticker(
 				Ui::StickerHoverCorners);
 			p.setOpacity(1);
 		}
+		Tele::PaintSendSelection(
+			p,
+			this,
+			_elements[index].document.get(),
+			style::rtlrect(QRect(position, _singleSize), width()));
 	}
 
 	const auto hasShake = _shakeAnimation.animating();
@@ -2542,6 +2562,31 @@ rpl::producer<TextWithEntities> StickerSetBox::Inner::title() const {
 
 QString StickerSetBox::Inner::shortName() const {
 	return _setShortName;
+}
+
+Tele::StickerZipSet StickerSetBox::Inner::zipSet() const {
+	auto result = Tele::StickerZipSet{
+		.title = _setTitle,
+		.shortName = _setShortName,
+	};
+	result.items.reserve(_pack.size());
+	for (const auto &document : _pack) {
+		auto emoji = QStringList();
+		for (const auto &[key, pack] : _emoji) {
+			if (ranges::contains(pack, document)) {
+				emoji.push_back(key->text());
+			}
+		}
+		if (emoji.isEmpty()) {
+			if (const auto sticker = document->sticker()) {
+				if (!sticker->alt.isEmpty()) {
+					emoji.push_back(sticker->alt);
+				}
+			}
+		}
+		result.items.push_back({ document, std::move(emoji) });
+	}
+	return result;
 }
 
 void StickerSetBox::Inner::install() {

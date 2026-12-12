@@ -54,6 +54,10 @@ public:
 		}
 	}
 
+	void showCustomNotification(
+		not_null<History*> history,
+		const QString &text);
+
 private:
 	friend class internal::Notification;
 	friend class internal::HideAllButton;
@@ -111,6 +115,7 @@ private:
 
 	struct QueuedNotification {
 		QueuedNotification(NotificationFields &&fields);
+		QueuedNotification(not_null<History*> history, const QString &text);
 
 		not_null<History*> history;
 		MsgId topicRootId = 0;
@@ -121,6 +126,7 @@ private:
 		HistoryItem *item = nullptr;
 		int forwardedCount = 0;
 		bool fromScheduled = false;
+		QString text;
 	};
 	std::deque<QueuedNotification> _queuedNotifications;
 
@@ -214,6 +220,7 @@ public:
 		const Data::ReactionId &reaction,
 		int forwardedCount,
 		bool fromScheduled,
+		const QString &text,
 		QPoint startPosition,
 		int shift,
 		Direction shiftDirection);
@@ -301,6 +308,7 @@ private:
 	HistoryItem *_item = nullptr;
 	int _forwardedCount = 0;
 	bool _fromScheduled = false;
+	QString _text;
 	object_ptr<Ui::IconButton> _close;
 	object_ptr<Ui::RoundButton> _reply;
 	object_ptr<Background> _background = { nullptr };

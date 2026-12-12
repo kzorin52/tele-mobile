@@ -297,6 +297,28 @@ TextSelection MediaGeneric::adjustSelection(
 		TextSelectType type) const {
 	if (selection == FullSelection) {
 		return selection;
+	} else if (selection.empty() && type != TextSelectType::Letters) {
+		// A double click selects around one point, which can sit right at
+		// the start or the end of a part: find the part that holds it.
+		auto offset = uint16(0);
+		for (const auto &entry : _entries) {
+			const auto length = entry.object->fullSelectionLength();
+			const auto end = uint16(offset + length);
+			if (length > 0
+				&& selection.from >= offset
+				&& selection.from <= end) {
+				const auto local = uint16(selection.from - offset);
+				const auto result = entry.object->adjustSelection(
+					{ local, local },
+					type);
+				return {
+					uint16(offset + result.from),
+					uint16(offset + result.to),
+				};
+			}
+			offset = end;
+		}
+		return selection;
 	}
 	auto offset = uint16(0);
 	auto firstFrom = std::optional<uint16>();
@@ -570,11 +592,12 @@ void TextDelimeterPart::draw(
 		const auto stroke = st::lineWidth;
 		const auto top = _margins.top()
 			+ st::chatGiveawayPrizesWithLineTop;
-		p.setOpacity(kAdditionalPrizesWithLineOpacity);
+		const auto o = p.opacity();
+		p.setOpacity(o * kAdditionalPrizesWithLineOpacity);
 		p.fillRect(_margins.left(), top, fill, stroke, stm->msgDateFg);
 		const auto start = outerWidth - _margins.right() - fill;
 		p.fillRect(start, top, fill, stroke, stm->msgDateFg);
-		p.setOpacity(1.);
+		p.setOpacity(o);
 	}
 }
 

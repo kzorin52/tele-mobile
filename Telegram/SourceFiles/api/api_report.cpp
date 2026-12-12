@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_select_many.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/layers/show.h"
 
@@ -228,11 +229,13 @@ void ReportSpam(
 		msgIds.push_back(MTP_int(fullId.msg));
 	}
 
-	sender->session().api().request(MTPchannels_ReportSpam(
-		channel->inputChannel(),
-		sender->input(),
-		MTP_vector<MTPint>(msgIds)
-	)).send();
+	for (const auto &part : Tele::SplitIds(msgIds)) {
+		sender->session().api().request(MTPchannels_ReportSpam(
+			channel->inputChannel(),
+			sender->input(),
+			MTP_vector<MTPint>(part)
+		)).send();
+	}
 }
 
 } // namespace Api

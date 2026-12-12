@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_story.h"
 #include "layout/layout_document_generic_preview.h"
 #include "main/main_session.h"
+#include "tele/tele_shot_sharp.h"
 #include "ui/image/image_prepare.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/dynamic_image.h"
@@ -316,7 +317,7 @@ std::shared_ptr<DynamicImage> PeerUserpic::clone() {
 QImage PeerUserpic::image(int size) {
 	Expects(_subscribed != nullptr);
 
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	const auto key = _peer->userpicUniqueKey(_subscribed->view);
 	const auto paletteVersion = style::PaletteVersion();
 	if (!good
@@ -326,7 +327,7 @@ QImage PeerUserpic::image(int size) {
 		_subscribed->key = key;
 		_subscribed->paletteVersion = paletteVersion;
 
-		const auto ratio = style::DevicePixelRatio();
+		const auto ratio = Tele::ShotPixelRatio();
 		if (!good) {
 			_frame = QImage(
 				QSize(size, size) * ratio,
@@ -398,7 +399,7 @@ MediaThumbnail::MediaThumbnail(
 }
 
 QImage MediaThumbnail::image(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (_prepared.width() != size * ratio) {
 		const auto full = QSize(size, size) * ratio;
 		if (_full.isNull()) {
@@ -572,7 +573,7 @@ std::shared_ptr<DynamicImage> CallThumbnail::clone() {
 }
 
 QImage CallThumbnail::image(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto full = QSize(size, size) * ratio;
 	if (_prepared.size() != full) {
 		_prepared = QImage(full, QImage::Format_ARGB32_Premultiplied);
@@ -592,7 +593,7 @@ std::shared_ptr<DynamicImage> EmptyThumbnail::clone() {
 }
 
 QImage EmptyThumbnail::image(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (_cached.width() != size * ratio) {
 		_cached = QImage(
 			QSize(size, size) * ratio,
@@ -611,12 +612,12 @@ std::shared_ptr<DynamicImage> SavedMessagesUserpic::clone() {
 }
 
 QImage SavedMessagesUserpic::image(int size) {
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	const auto paletteVersion = style::PaletteVersion();
 	if (!good || _paletteVersion != paletteVersion) {
 		_paletteVersion = paletteVersion;
 
-		const auto ratio = style::DevicePixelRatio();
+		const auto ratio = Tele::ShotPixelRatio();
 		if (!good) {
 			_frame = QImage(
 				QSize(size, size) * ratio,
@@ -642,12 +643,12 @@ std::shared_ptr<DynamicImage> RepliesUserpic::clone() {
 }
 
 QImage RepliesUserpic::image(int size) {
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	const auto paletteVersion = style::PaletteVersion();
 	if (!good || _paletteVersion != paletteVersion) {
 		_paletteVersion = paletteVersion;
 
-		const auto ratio = style::DevicePixelRatio();
+		const auto ratio = Tele::ShotPixelRatio();
 		if (!good) {
 			_frame = QImage(
 				QSize(size, size) * ratio,
@@ -673,12 +674,12 @@ std::shared_ptr<DynamicImage> HiddenAuthorUserpic::clone() {
 }
 
 QImage HiddenAuthorUserpic::image(int size) {
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	const auto paletteVersion = style::PaletteVersion();
 	if (!good || _paletteVersion != paletteVersion) {
 		_paletteVersion = paletteVersion;
 
-		const auto ratio = style::DevicePixelRatio();
+		const auto ratio = Tele::ShotPixelRatio();
 		if (!good) {
 			_frame = QImage(
 				QSize(size, size) * ratio,
@@ -707,12 +708,12 @@ std::shared_ptr<DynamicImage> IconThumbnail::clone() {
 }
 
 QImage IconThumbnail::image(int size) {
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	const auto paletteVersion = style::PaletteVersion();
 	if (!good || _paletteVersion != paletteVersion) {
 		_paletteVersion = paletteVersion;
 
-		const auto ratio = style::DevicePixelRatio();
+		const auto ratio = Tele::ShotPixelRatio();
 		if (!good) {
 			_frame = QImage(
 				QSize(size, size) * ratio,
@@ -776,8 +777,8 @@ QImage EmojiThumbnail::image(int size) {
 		return QImage();
 	}
 
-	const auto ratio = style::DevicePixelRatio();
-	const auto good = (_frame.width() == size * _frame.devicePixelRatio());
+	const auto ratio = Tele::ShotPixelRatio();
+	const auto good = (_frame.width() == size * Tele::ShotPixelRatio());
 	if (!good) {
 		_frame = QImage(
 			QSize(size, size) * ratio,
@@ -822,7 +823,7 @@ std::shared_ptr<DynamicImage> GeoThumbnail::clone() {
 }
 
 QImage GeoThumbnail::image(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto full = QSize(size, size) * ratio;
 	const auto paletteVersion = style::PaletteVersion();
 	if (_prepared.size() == full && _paletteVersion == paletteVersion) {
@@ -845,7 +846,7 @@ QImage GeoThumbnail::image(int size) {
 			Qt::IgnoreAspectRatio,
 			Qt::SmoothTransformation);
 	}
-	_prepared = Images::Round(
+	_prepared = Tele::ShotRound(
 		std::move(_prepared),
 		ImageRoundRadius::Small);
 	_prepared.setDevicePixelRatio(ratio);
@@ -908,7 +909,7 @@ std::shared_ptr<DynamicImage> DocumentFilePreviewThumbnail::clone() {
 }
 
 QImage DocumentFilePreviewThumbnail::image(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto paletteVersion = style::PaletteVersion();
 	const auto good = (_prepared.width() == size * ratio);
 	if (good && _paletteVersion == paletteVersion) {
@@ -931,7 +932,7 @@ QImage DocumentFilePreviewThumbnail::image(int size) {
 }
 
 QImage DocumentFilePreviewThumbnail::prepareThumbImage(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto thumbnail = _media->thumbnail();
 	const auto blurred = _media->thumbnailInline();
 	const auto image = thumbnail ? thumbnail : blurred;
@@ -946,7 +947,7 @@ QImage DocumentFilePreviewThumbnail::prepareThumbImage(int size) {
 		QSize(size, size) * ratio,
 		Qt::IgnoreAspectRatio,
 		Qt::SmoothTransformation);
-	result = Images::Round(
+	result = Tele::ShotRound(
 		std::move(result),
 		ImageRoundRadius::Small);
 	result.setDevicePixelRatio(ratio);
@@ -954,7 +955,7 @@ QImage DocumentFilePreviewThumbnail::prepareThumbImage(int size) {
 }
 
 QImage DocumentFilePreviewThumbnail::prepareGenericImage(int size) {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	auto result = QImage(
 		QSize(size, size) * ratio,
 		QImage::Format_ARGB32_Premultiplied);

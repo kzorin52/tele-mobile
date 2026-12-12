@@ -46,6 +46,7 @@ struct PreparedFileInformation {
 		bool isWebmSticker = false;
 		bool supportsStreaming = false;
 		bool hasAudio = false;
+		bool silentVideo = false;
 		crl::time duration = -1;
 		// Always the raw frame at |modifications.cover|, never modified.
 		QImage thumbnail;

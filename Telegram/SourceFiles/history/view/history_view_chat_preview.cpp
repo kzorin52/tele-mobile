@@ -206,6 +206,7 @@ private:
 	const std::unique_ptr<Ui::FlatButton> _markRead;
 
 	Info::Profile::Badge _badge;
+	Info::Profile::Badge _verified;
 
 	QPointer<ListWidget> _inner;
 	std::unique_ptr<AboutView> _aboutView;
@@ -266,22 +267,17 @@ struct StatusFields {
 }
 
 [[nodiscard]] rpl::producer<Info::Profile::Badge::Content> ContentForPeer(
-		not_null<PeerData*> peer) {
+		not_null<PeerData*> peer,
+		bool verified) {
 	using namespace Info::Profile;
 	if (peer->isSelf()
 		|| peer->isRepliesChat()
 		|| peer->isSavedHiddenAuthor()) {
 		return rpl::single(Badge::Content{});
 	}
-	return rpl::combine(
-		BadgeContentForPeer(peer),
-		VerifiedContentForPeer(peer)
-	) | rpl::map([](Badge::Content &&content, Badge::Content &&verified) {
-		if (verified.badge == BadgeType::Verified) {
-			content.badge = BadgeType::Verified;
-		}
-		return content;
-	});
+	return verified
+		? VerifiedContentForPeer(peer)
+		: BadgeContentForPeer(peer);
 }
 
 Item::Item(not_null<Ui::Menu::Menu*> parent, not_null<Data::Thread*> thread)
@@ -305,7 +301,15 @@ Item::Item(not_null<Ui::Menu::Menu*> parent, not_null<Data::Thread*> thread)
 		_top.get(),
 		st::settingsInfoPeerBadge,
 		_session,
-		ContentForPeer(_peer),
+		ContentForPeer(_peer, false),
+		nullptr,
+		nullptr,
+		1)
+, _verified(
+		_top.get(),
+		st::settingsInfoPeerBadge,
+		_session,
+		ContentForPeer(_peer, true),
 		nullptr,
 		nullptr,
 		1) {
@@ -439,13 +443,18 @@ void Item::setupTop() {
 	rpl::combine(
 		_top->widthValue(),
 		std::move(nameValue),
-		rpl::single(rpl::empty) | rpl::then(_badge.updated())
+		rpl::single(rpl::empty) | rpl::then(
+			rpl::merge(_badge.updated(), _verified.updated()))
 	) | rpl::on_next([=](int width, const auto &, const auto &) {
 		const auto &st = st::previewTop;
+		const auto badgeWidth = _badge.widget()
+			? _badge.widget()->width()
+			: 0;
 		name->resizeToNaturalWidth(width
 			- st.namePosition.x()
 			- st.photoPosition.x()
-			- (_badge.widget() ? _badge.widget()->width() : 0));
+			- badgeWidth
+			- (_verified.widget() ? _verified.widget()->width() : 0));
 		if (status) {
 			name->move(st::previewTop.namePosition);
 		} else {
@@ -455,6 +464,10 @@ void Item::setupTop() {
 		}
 		_badge.move(
 			name->x() + name->width() + st::normalFont->spacew,
+			name->y(),
+			name->y() + name->height());
+		_verified.move(
+			name->x() + name->width() + st::normalFont->spacew + badgeWidth,
 			name->y(),
 			name->y() + name->height());
 	}, name->lifetime());

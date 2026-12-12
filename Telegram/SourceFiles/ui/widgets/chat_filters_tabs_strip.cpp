@@ -24,6 +24,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "menu/menu_mark_as_read.h"
 #include "settings/sections/settings_folders.h"
+#include "tele/tele_compact_folders.h"
+#include "tele/tele_folders.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_menu_apply.h"
+#include "tele/tele_mute.h"
+#include "tele/tele_unsorted_folder.h"
+#include "tele/tele_view_tl.h"
 #include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/chat_filters_tabs_slider_reorder.h"
@@ -72,7 +79,7 @@ void ShowMenu(
 
 	auto id = FilterId(0);
 	{
-		const auto &list = session->data().chatsFilters().list();
+		const auto &list = Tele::FolderTabs(session);
 		if (index < 0 || index >= list.size()) {
 			return;
 		}
@@ -84,7 +91,9 @@ void ShowMenu(
 	const auto addAction = Ui::Menu::CreateAddActionCallback(
 		state->menu.get());
 
-	if (id) {
+	if (Tele::IsUnsortedFolder(id)) {
+		Tele::AddUnsortedFolderActions(controller, addAction);
+	} else if (id) {
 		addAction(
 			tr::lng_filters_context_edit(tr::now),
 			[=] { EditExistingFilter(controller, id); },
@@ -95,6 +104,7 @@ void ShowMenu(
 			MarkAsReadMenu::ChatListKind::Folder,
 			[=] { return session->data().chatsFilters().chatsList(id); },
 			addAction);
+		Tele::AddMuteFolderAction(session, id, addAction);
 
 		auto showRemoveBox = [=] {
 			state->removeApi.request(base::make_weak(parent), controller, id);
@@ -130,6 +140,8 @@ void ShowMenu(
 			[=] { return session->data().chatsList(); },
 			addAction);
 	}
+	Tele::AddViewFolderTlAction(addAction, controller->uiShow(), id);
+	Tele::ApplyFolderMenuLayout(state->menu.get(), id);
 	if (state->menu->empty()) {
 		state->menu = nullptr;
 		return;
@@ -143,7 +155,7 @@ void ShowFiltersListMenu(
 		not_null<State*> state,
 		int active,
 		Fn<void(int)> changeActive) {
-	const auto &list = session->data().chatsFilters().list();
+	const auto &list = Tele::FolderTabs(session);
 
 	state->menu = base::make_unique_q<Ui::PopupMenu>(
 		parent,
@@ -151,8 +163,10 @@ void ShowFiltersListMenu(
 
 	const auto reorderAll = session->user()->isPremium();
 	const auto maxLimit = (reorderAll ? 1 : 0)
-		+ Data::PremiumLimits(session).dialogFiltersCurrent();
-	const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit;
+		+ Data::PremiumLimits(session).dialogFiltersCurrent()
+		+ Tele::LocalFolderTabs(session);
+	const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit
+		- Tele::HiddenFolderTabs(session);
 
 	for (auto i = 0; i < list.size(); ++i) {
 		const auto title = list[i].title();
@@ -225,13 +239,13 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 	const auto slider = scroll->setOwnedWidget(
 		object_ptr<Ui::ChatsFiltersTabs>(
 			parent,
-			trackActiveFilterAndUnreadAndReorder
+			Tele::FolderTabsStyle(trackActiveFilterAndUnreadAndReorder
 				? st::dialogsSearchTabs
-				: st::chatsFiltersTabs));
+				: st::chatsFiltersTabs)));
 	const auto state = wrap->lifetime().make_state<State>();
 	const auto reassignUnreadValue = [=] {
 		state->reorderLifetime.destroy();
-		const auto &list = session->data().chatsFilters().list();
+		const auto &list = Tele::FolderTabs(session);
 		auto includeMuted = Data::IncludeMutedCounterFoldersValue();
 		for (auto i = 0; i < list.size(); i++) {
 			rpl::combine(
@@ -262,7 +276,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			}
 
 			const auto filters = &session->data().chatsFilters();
-			const auto &list = filters->list();
+			const auto &list = Tele::FolderTabs(session);
 			if (!session->user()->isPremium()) {
 				if (list[0].id() != FilterId()) {
 					filters->moveAllToFront();
@@ -277,6 +291,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 				&Data::ChatFilter::id
 			) | ranges::to_vector;
 			base::reorder(order, oldPosition, newPosition);
+			Tele::RestoreHiddenFolderTabs(session, order);
 
 			state->ignoreRefresh = true;
 			filters->saveOrder(order);
@@ -312,7 +327,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 						: slider->width();
 					if (x >= left && x < right) {
 						const auto &list
-							= session->data().chatsFilters().list();
+							= Tele::FolderTabs(session);
 						return (i < list.size())
 							? list[i].id()
 							: FilterId();
@@ -322,7 +337,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			},
 			[=] { return state->lastFilterId.value_or(FilterId()); },
 			[=](FilterId id) {
-				const auto &list = session->data().chatsFilters().list();
+				const auto &list = Tele::FolderTabs(session);
 				for (auto i = 0; i < list.size(); i++) {
 					if (list[i].id() == id) {
 						slider->selectSection(i);
@@ -370,14 +385,15 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 	};
 
 	const auto filterByIndex = [=](int index) -> const Data::ChatFilter& {
-		const auto &list = session->data().chatsFilters().list();
+		const auto &list = Tele::FolderTabs(session);
 		Assert(index >= 0 && index < list.size());
 		return list[index];
 	};
 
 	const auto rebuild = [=] {
-		const auto &list = session->data().chatsFilters().list();
-		if ((list.size() <= 1 && !slider->width()) || state->ignoreRefresh) {
+		const auto &list = Tele::FolderTabs(session);
+		if ((!session->data().chatsFilters().has() && !slider->width())
+			|| state->ignoreRefresh) {
 			return;
 		}
 		const auto context = Core::TextContext({ .session = session });
@@ -443,8 +459,10 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		{
 			const auto reorderAll = session->user()->isPremium();
 			const auto maxLimit = (reorderAll ? 1 : 0)
-				+ Data::PremiumLimits(session).dialogFiltersCurrent();
-			const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit;
+				+ Data::PremiumLimits(session).dialogFiltersCurrent()
+				+ Tele::LocalFolderTabs(session);
+			const auto premiumFrom = (reorderAll ? 0 : 1) + maxLimit
+				- Tele::HiddenFolderTabs(session);
 			slider->setLockedFrom((premiumFrom >= list.size())
 				? 0
 				: premiumFrom);
@@ -454,7 +472,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			if (state->reorder) {
 				state->reorder->cancel();
 				state->reorder->clearPinnedIntervals();
-				if (!reorderAll) {
+				if (!reorderAll && !Tele::HiddenFolderTabs(session)) {
 					state->reorder->addPinnedInterval(0, 1);
 				}
 				state->reorder->addPinnedInterval(
@@ -497,7 +515,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		if (trackActiveFilterAndUnreadAndReorder) {
 			controller->activeChatsFilter(
 			) | rpl::on_next([=](FilterId id) {
-				const auto &list = session->data().chatsFilters().list();
+				const auto &list = Tele::FolderTabs(session);
 				for (auto i = 0; i < list.size(); ++i) {
 					if (list[i].id() == id) {
 						state->ignoreActivation = true;
@@ -538,14 +556,16 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 					[=](int i) { slider->setActiveSection(i); });
 			}
 		}, state->rebuildLifetime);
-		wrap->toggle((list.size() > 1), anim::type::instant);
+		wrap->toggle(
+			session->data().chatsFilters().has(),
+			anim::type::instant);
 
 		if (state->reorder) {
 			state->reorder->start();
 		}
 	};
 	rpl::combine(
-		session->data().chatsFilters().changed(),
+		Tele::FolderTabsChanges(session),
 		Data::AmPremiumValue(session) | rpl::to_empty
 	) | rpl::on_next(rebuild, wrap->lifetime());
 	state->titleIconResolved.events(

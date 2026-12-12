@@ -30,6 +30,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_folder_archive.h"
 #include "ui/image/image_location_factory.h"
 #include "ui/toast/toast.h"
+#include "base/call_delayed.h"
+#include "tele/tele_download_folders.h"
+#include "tele/tele_upload_retry.h"
+#include "tele/tele_uploads.h"
 
 #include <QtCore/QFileInfo>
 
@@ -116,8 +120,11 @@ struct Uploader::Request {
 	int queued = 0;
 	uchar dcIndex = 0;
 	bool docPart = false;
+	ushort part = 0;
+	bool bigPart = false;
 	bool nonPremiumDelayed = false;
 	bool floodDelayed = false;
+	uchar retries = 0;
 };
 
 Uploader::Entry::Entry(
@@ -369,6 +376,7 @@ void Uploader::upload(
 			&& !document->forbidsFileSave()
 			&& !document->useStreamingLoader()
 			&& Core::App().canSaveFileWithoutAskingForPath()) {
+			const auto chat = Tele::DownloadChat(itemId);
 			const auto path = DocumentFileNameForSave(document);
 			if (!path.isEmpty()) {
 				auto f = QFile(path);
@@ -747,6 +755,16 @@ std::optional<uchar> Uploader::chooseDcIndexForNextRequest(
 }
 
 Uploader::Entry *Uploader::chooseEntryForNextRequest() {
+	if (!_teleRetryParts.empty()) {
+		const auto itemId = _teleRetryParts.front().itemId;
+		const auto i = ranges::find(_queue, itemId, &Entry::itemId);
+		Assert(i != end(_queue));
+		return &*i;
+	}
+	if (::Tele::ParallelUploads()) {
+		return ::Tele::ChooseParallelUpload(_queue, _requests);
+	}
+
 	for (auto i = begin(_queue); i != end(_queue); ++i) {
 		if (i->preparing) {
 			continue;
@@ -761,6 +779,32 @@ Uploader::Entry *Uploader::chooseEntryForNextRequest() {
 
 auto Uploader::sendPart(not_null<Entry*> entry, uchar dcIndex)
 -> SendResult {
+	if (!_teleRetryParts.empty()
+		&& _teleRetryParts.front().itemId == entry->itemId) {
+		auto request = std::move(_teleRetryParts.front());
+		_teleRetryParts.erase(begin(_teleRetryParts));
+		const auto part = request.part;
+		const auto bytes = request.bytes;
+		request.dcIndex = dcIndex;
+		if (request.bigPart) {
+			sendPreparedRequest(MTPupload_SaveBigFilePart(
+				MTP_long(entry->file->id),
+				MTP_int(part),
+				MTP_int(entry->docPartsCount),
+				MTP_bytes(bytes)
+			), std::move(request));
+		} else {
+			const auto id = request.docPart
+				? entry->file->id
+				: entry->partsOfId;
+			sendPreparedRequest(MTPupload_SaveFilePart(
+				MTP_long(id),
+				MTP_int(part),
+				MTP_bytes(bytes)
+			), std::move(request));
+		}
+		return SendResult::Success;
+	}
 	return (entry->partsSent < entry->parts->size())
 		? sendSlicedPart(entry, dcIndex)
 		: sendDocPart(entry, dcIndex);
@@ -810,6 +854,8 @@ auto Uploader::sendDocPart(not_null<Entry*> entry, uchar dcIndex)
 			.bytes = partBytes,
 			.dcIndex = dcIndex,
 			.docPart = true,
+			.part = ushort(part),
+			.bigPart = (entry->docSize > kUseBigFilesFrom),
 		});
 	};
 	if (entry->docSize > kUseBigFilesFrom) {
@@ -849,6 +895,7 @@ auto Uploader::sendSlicedPart(not_null<Entry*> entry, uchar dcIndex)
 		.itemId = itemId,
 		.bytes = partBytes,
 		.dcIndex = dcIndex,
+		.part = ushort(index),
 	});
 	return SendResult::Success;
 }
@@ -931,6 +978,11 @@ void Uploader::cancelRequests(FullMsgId itemId) {
 		_api->request(requestId).cancel();
 		finishRequest(requestId);
 	}
+	_teleRetryParts.erase(ranges::remove(
+		_teleRetryParts,
+		itemId,
+		&Request::itemId
+	), end(_teleRetryParts));
 }
 
 void Uploader::cancelAllRequests() {
@@ -1065,7 +1117,8 @@ void Uploader::partLoaded(const MTPBool &result, mtpRequestId requestId) {
 		_nonPremiumDelays.fire_copy(itemId);
 	}
 
-	if (!_queue.empty() && itemId == _queue.front().itemId) {
+	if (!_queue.empty()
+		&& (itemId == _queue.front().itemId || ::Tele::ParallelUploads())) {
 		maybeFinishFront();
 	}
 	maybeSend();
@@ -1103,7 +1156,7 @@ void Uploader::maybeFinishFront() {
 			&& !entry.partsWaiting
 			&& !entry.docPartsWaiting) {
 			finishFront();
-		} else {
+		} else if (!::Tele::RaiseFinishedUpload(_queue)) {
 			break;
 		}
 	}
@@ -1222,8 +1275,38 @@ void Uploader::finishFront() {
 }
 
 void Uploader::partFailed(const MTP::Error &error, mtpRequestId requestId) {
-	const auto request = finishRequest(requestId);
-	failed(request.itemId);
+	auto request = finishRequest(requestId);
+	const auto itemId = request.itemId;
+	const auto i = ranges::find(_queue, itemId, &Entry::itemId);
+	if (i != end(_queue)) {
+		const auto file = std::weak_ptr(i->file);
+		const auto requeue = [&](Request &&request, crl::time delay) {
+			if (!delay) {
+				_teleRetryParts.push_back(std::move(request));
+				return;
+			}
+			base::call_delayed(delay, this, [=, request = std::move(request)](
+					) mutable {
+				const auto i = ranges::find(_queue, itemId, &Entry::itemId);
+				if (i != end(_queue) && i->file == file.lock()) {
+					_teleRetryParts.push_back(std::move(request));
+					maybeSend();
+				}
+			});
+		};
+		if (::Tele::RetryUploadPart(
+				*i,
+				std::move(request),
+				error,
+				_requests,
+				_teleRetryParts,
+				requeue)) {
+			maybeSend();
+			return;
+		}
+		::Tele::UploadPartFailed(i->file->filename, error);
+	}
+	failed(itemId);
 }
 
 void Uploader::uploadVideoCover(

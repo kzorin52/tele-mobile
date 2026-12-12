@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/text/text_utilities.h"
+#include "tele/tele_search_translit.h"
 
 #include "styles/style_dialogs.h"
 
@@ -507,20 +508,23 @@ void ForumTopic::indexTitleParts() {
 	_titleWords.clear();
 	_titleFirstLetters.clear();
 	auto toIndexList = QStringList();
+	auto translitEntries = QStringList();
 	auto appendToIndex = [&](const QString &value) {
 		if (!value.isEmpty()) {
+			translitEntries.push_back(value);
 			toIndexList.push_back(TextUtilities::RemoveAccents(value));
 		}
 	};
 
 	appendToIndex(_title);
-	const auto appendTranslit = !toIndexList.isEmpty()
-		&& cRussianLetters().match(toIndexList.front()).hasMatch();
-	if (appendTranslit) {
-		appendToIndex(translitRusEng(toIndexList.front()));
+	for (const auto &entry : translitEntries) {
+		for (const auto &form : Tele::SearchTranslitForms(entry)) {
+			toIndexList.push_back(form);
+		}
 	}
 	auto toIndex = toIndexList.join(' ');
 	toIndex += ' ' + rusKeyboardLayoutSwitch(toIndex);
+	toIndex += ' ' + Tele::SearchLooseKeys(toIndexList);
 
 	const auto namesList = TextUtilities::PrepareSearchWords(toIndex);
 	for (const auto &name : namesList) {

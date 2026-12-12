@@ -79,6 +79,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_mute.h"
 #include "settings/settings_common.h"
 #include "support/support_helper.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_birthdays.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_local_names.h"
+#include "tele/tele_mutual_contact.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_name_badges.h"
+#include "tele/tele_options.h"
+#include "tele/tele_peek.h"
+#include "tele/tele_peer_id.h"
+#include "tele/tele_phones.h"
+#include "tele/tele_username_aliases.h"
+#include "tele/tele_verify_details.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/controls/userpic_button.h"
@@ -126,7 +139,6 @@ namespace Profile {
 namespace {
 
 constexpr auto kDay = Data::WorkingInterval::kDay;
-constexpr auto kPeerIdLinkIndex = uint16(1);
 
 class DraggableUrlClickHandler final : public UrlClickHandler {
 public:
@@ -146,8 +158,8 @@ private:
 base::options::toggle ShowPeerIdBelowAbout({
 	.id = kOptionShowPeerIdBelowAbout,
 	.name = "Show Peer IDs in Profile",
-	.description = "Show peer IDs from API below their Bio / Description."
-		" Add contact IDs to exported data.",
+	.description = "Show peer IDs from API as a separate row in their"
+		" profile. Add contact IDs to exported data.",
 });
 
 base::options::toggle ShowChannelJoinedBelowAbout({
@@ -238,26 +250,11 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 	return AboutValue(
 		peer
 	) | rpl::map([=](TextWithEntities &&value) {
-		if (ShowPeerIdBelowAbout.value()) {
-			using namespace Ui::Text;
-			if (!value.empty()) {
-				value.append("\n\n");
-			}
-			value.append(Italic(u"id: "_q));
-			const auto raw = peer->id.value & PeerId::kChatTypeMask;
-			value.append(Link(
-				Italic(Lang::FormatCountDecimal(raw)),
-				kPeerIdLinkIndex));
-		}
 		if (ShowChannelJoinedBelowAbout.value()) {
 			if (const auto channel = peer->asChannel()) {
 				if (!channel->amCreator() && channel->inviteDate) {
 					if (!value.empty()) {
-						if (ShowPeerIdBelowAbout.value()) {
-							value.append("\n");
-						} else {
-							value.append("\n\n");
-						}
+						value.append("\n\n");
 					}
 					using namespace Ui::Text;
 					value.append((channel->isMegagroup()
@@ -275,24 +272,6 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 		}
 		return std::move(value);
 	});
-}
-
-void SetupAboutPeerIdDrag(
-		not_null<Ui::FlatLabel*> label,
-		not_null<PeerData*> peer) {
-	if (!ShowPeerIdBelowAbout.value()) {
-		return;
-	}
-	const auto id = QString::number(peer->id.value & PeerId::kChatTypeMask);
-	AboutValue(
-		peer
-	) | rpl::on_next([=] {
-		label->setLink(
-			kPeerIdLinkIndex,
-			std::make_shared<DraggableUrlClickHandler>(
-				u"internal:~peer_id~:copy:"_q + id,
-				id));
-	}, label->lifetime());
 }
 
 [[nodiscard]] bool AreNonTrivialHours(const Data::WorkingHours &hours) {
@@ -962,7 +941,7 @@ void DeleteContactNote(
 	rpl::duplicate(
 		birthday
 	) | rpl::map([](Data::Birthday value) {
-		return Data::IsBirthdayTodayValue(value);
+		return Tele::BirthdayTodayValue(value);
 	}) | rpl::flatten_latest(
 	) | rpl::distinct_until_changed(
 	) | rpl::on_next([=](bool today) {
@@ -1484,20 +1463,6 @@ BlockPart DetailsFiller::makeInfo() {
 		state->aboutText = AboutValue(peer);
 		label->setContextMenuHook([=](
 				Ui::FlatLabel::ContextMenuRequest request) {
-			if (request.link) {
-				const auto &url = request.link->url();
-				if (url.startsWith(u"internal:~peer_id~:"_q)) {
-					const auto weak = base::make_weak(controller);
-					request.menu->addAction(u"Copy ID"_q, [=] {
-						Core::App().openInternalUrl(
-							url,
-							QVariant::fromValue(ClickHandlerContext{
-								.sessionWindow = weak,
-							}));
-					});
-					return;
-				}
-			}
 			const auto selected = !request.selection.empty();
 			const auto full = state->labelText.current();
 			const auto about = state->aboutText.current();
@@ -1690,9 +1655,15 @@ BlockPart DetailsFiller::makeInfo() {
 				user->session().supportHelper().infoTextValue(user));
 		}
 
+		addInfoOneLine(
+			Tele::Lower(u"Peeked status"_q),
+			Tele::PeekedStatusValue(user),
+			QString());
+
 		const auto phoneLine = addInfoOneLine(
 			tr::lng_info_mobile_label(),
-			PhoneWithSpoilerValue(user, PhoneOrHiddenValue(user)),
+			Tele::ProfilePhoneValue(
+				PhoneWithSpoilerValue(user, PhoneOrHiddenValue(user))),
 			tr::lng_profile_copy_phone(tr::now),
 			st::infoProfileLabeledPadding,
 			st::popupMenuWithIcons);
@@ -1722,7 +1693,6 @@ BlockPart DetailsFiller::makeInfo() {
 			std::move(label),
 			AboutWithAdvancedValue(user));
 		setupAboutContextMenu(about.text, AboutWithAdvancedValue(user));
-		SetupAboutPeerIdDrag(about.text, user);
 
 		const auto usernameLine = addInfoOneLine(
 			UsernamesSubtext(_peer, tr::lng_info_username_label()),
@@ -1904,8 +1874,54 @@ BlockPart DetailsFiller::makeInfo() {
 			: AboutWithAdvancedValue(_peer));
 		if (!_topic) {
 			setupAboutContextMenu(about.text, AboutWithAdvancedValue(_peer));
-			SetupAboutPeerIdDrag(about.text, _peer);
 		}
+	}
+	if (!_topic) {
+		Tele::SetupPeerIdLabel(
+			addInfoOneLine(
+				Tele::Lower(u"ID"_q),
+				Tele::PeerIdTextValue(_peer),
+				QString()).text,
+			_peer,
+			controller);
+		addInfoOneLine(
+			Tele::Lower(u"Real name"_q),
+			Tele::LocalRealNameValue(_peer),
+			Tele::Lower(u"Copy real name"_q));
+		Tele::SetupPeerAliasesLabel(
+			addInfoOneLine(
+				Tele::Lower(u"Aliases"_q),
+				Tele::PeerAliasesTextValue(_peer),
+				QString()).text,
+			_peer,
+			controller);
+		Tele::SetupPeerDcLabel(
+			addInfoOneLine(
+				Tele::Lower(u"DC"_q),
+				Tele::PeerDcTextValue(_peer),
+				QString()).text,
+			_peer,
+			controller);
+		addInfoOneLine(
+			Tele::Lower(u"Contact"_q),
+			Tele::MutualContactTextValue(_peer),
+			QString());
+		Tele::Scripting::AddProfileRows(_peer, [&](
+				QString label,
+				rpl::producer<TextWithEntities> value,
+				Fn<void()> click) {
+			const auto line = addInfoOneLine(
+				std::move(label),
+				std::move(value),
+				QString());
+			if (click) {
+				line.text->setClickHandlerFilter([=](const auto &...) {
+					click();
+					return false;
+				});
+				line.text->setCursor(style::cur_pointer);
+			}
+		});
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());
 	raw->finishAnimating();
@@ -2003,6 +2019,11 @@ BlockPart DetailsFiller::makePersonalChannel(not_null<UserData*> user) {
 			st::infoLabel,
 			st::infoLabeled,
 			st::infoProfilePersonalChannelPadding);
+		Tele::SetupLabelBadges(
+			line.wrap.data(),
+			line.text,
+			rpl::duplicate(channel),
+			window);
 		onlyChannelWrap->entity()->add(std::move(line.wrap));
 
 		line.text->setClickHandlerFilter([=](
@@ -2078,6 +2099,10 @@ BlockPart DetailsFiller::makePersonalChannel(not_null<UserData*> user) {
 				line,
 				NameValue(item->history()->peer),
 				st::infoPersonalChannelNameLabel);
+			const auto placeName = Tele::SetupNameBadges(
+				name,
+				item->history()->peer,
+				window);
 
 			const auto preview = Ui::CreateChild<Ui::RpWidget>(line);
 			auto &lifetime = preview->lifetime();
@@ -2136,12 +2161,11 @@ BlockPart DetailsFiller::makePersonalChannel(not_null<UserData*> user) {
 				const auto top = stLabeled.top();
 				date->moveToRight(right, top, size.width());
 
-				name->resizeToWidth(size.width()
+				placeName(left, top, size.width()
 					- left
 					- date->width()
 					- st::defaultVerticalListSkip
 					- right);
-				name->moveToLeft(left, top);
 
 				preview->resize(
 					size.width() - left - right,
@@ -2418,6 +2442,7 @@ void DetailsFiller::addBotVerify() {
 	_blocks.addNote({
 		.text = std::move(description),
 		.shown = std::move(shown),
+		.setup = Tele::VerifyDescriptionSetup(peer),
 	});
 }
 
@@ -2816,7 +2841,7 @@ void DetailsFiller::buildBlocks() {
 		_blocks.add(makePersonalChannel(user));
 		_blocks.addSeparator();
 	}
-	if (Data::PeerLinkedCommunityId(_peer)) {
+	if (Tele::LinkedCommunityId(_peer)) {
 		_blocks.add(makeCommunityLink(_peer));
 		addCommunityHiddenNote();
 	}

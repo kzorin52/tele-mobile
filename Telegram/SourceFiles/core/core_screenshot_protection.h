@@ -52,6 +52,7 @@ private:
 	base::flat_map<uint64, Reason> _reasons;
 	uint64 _lastReasonId = 0;
 	base::flat_map<not_null<QWidget*>, Applied> _applied;
+	rpl::lifetime _lifetime;
 
 };
 

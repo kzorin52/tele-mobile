@@ -44,6 +44,12 @@ public:
 		int32 topicRootId,
 		uint64 peerId,
 		const QString &topicTitle);
+	ControllerObject(
+		crl::weak_on_queue<ControllerObject> weak,
+		QPointer<MTP::Instance> mtproto,
+		const MTPInputPeer &peer,
+		uint64 peerId,
+		std::vector<Tele::ExportForumTopic> topics);
 
 	rpl::producer<State> state() const;
 
@@ -90,6 +96,9 @@ private:
 	void exportDialogs();
 	void exportNextDialog();
 	void exportTopic();
+	[[nodiscard]] bool nextForumTopic();
+	void prepareForumMigrated();
+	void exportForumMigrated();
 
 	template <typename Callback = const decltype(kNullStateCallback) &>
 	ProcessingState prepareState(
@@ -151,6 +160,9 @@ private:
 	int32 _topicRootId = 0;
 	uint64 _topicPeerId = 0;
 	QString _topicTitle;
+	std::vector<Tele::ExportForumTopic> _forumTopics;
+	int _forumIndex = -1;
+	Data::DialogInfo _forumMigrated;
 
 	rpl::lifetime _lifetime;
 
@@ -208,6 +220,22 @@ ControllerObject::ControllerObject(
 	state.requesting = false;
 	state.singlePeer = peer;
 	setState(std::move(state));
+}
+
+ControllerObject::ControllerObject(
+	crl::weak_on_queue<ControllerObject> weak,
+	QPointer<MTP::Instance> mtproto,
+	const MTPInputPeer &peer,
+	uint64 peerId,
+	std::vector<Tele::ExportForumTopic> topics)
+: ControllerObject(
+	weak,
+	std::move(mtproto),
+	peer,
+	Tele::kExportForumRootId,
+	peerId,
+	QString()) {
+	_forumTopics = std::move(topics);
 }
 
 rpl::producer<State> ControllerObject::state() const {
@@ -320,6 +348,9 @@ void ControllerObject::fillExportSteps() {
 	using Type = Settings::Type;
 	_steps.push_back(Step::Initializing);
 	if (_settings.onlySingleTopic()) {
+		if (!_forumTopics.empty()) {
+			_steps.push_back(Step::DialogsList);
+		}
 		_steps.push_back(Step::Topic);
 		return;
 	}
@@ -390,7 +421,7 @@ void ControllerObject::fillSubstepsInSteps(const ApiWrap::StartInfo &info) {
 		push(Step::Dialogs, info.dialogsCount);
 	}
 	if (_settings.onlySingleTopic()) {
-		push(Step::Topic, 1);
+		push(Step::Topic, std::max(int(_forumTopics.size()), 1));
 	}
 	_substepsInStep = std::move(result);
 	_substepsTotal = ranges::accumulate(_substepsInStep, 0);
@@ -437,7 +468,12 @@ void ControllerObject::initialize() {
 }
 
 void ControllerObject::initialized(const ApiWrap::StartInfo &info) {
-	if (ioCatchError(_writer->start(_settings, _environment, &_stats))) {
+	if (ioCatchError(_writer->start(
+			(_forumTopics.empty()
+				? _settings
+				: Tele::ExportForumWriterSettings(_settings)),
+			_environment,
+			&_stats))) {
 		return;
 	}
 	fillSubstepsInSteps(info);
@@ -762,11 +798,21 @@ int ControllerObject::substepsInStep(Step step) const {
 }
 
 void ControllerObject::exportTopic() {
+	if (!_forumTopics.empty() && !nextForumTopic()) {
+		return;
+	} else if (!_forumTopics.empty()
+		&& _topicRootId == Tele::kExportForumMigratedRootId) {
+		return exportForumMigrated();
+	}
 	auto topicInfo = Data::DialogInfo();
 	topicInfo.type = Data::DialogInfo::Type::PublicSupergroup;
-	topicInfo.name = _topicTitle.toUtf8();
+	topicInfo.name = (_forumTopics.empty()
+		? _topicTitle
+		: _forumTopics[_forumIndex].title).toUtf8();
 	topicInfo.peerId = PeerId(_topicPeerId);
-	topicInfo.relativePath = QString();
+	topicInfo.relativePath = _forumTopics.empty()
+		? QString()
+		: _forumTopics[_forumIndex].relativePath;
 
 	if (ioCatchError(_writer->writeDialogStart(topicInfo))) {
 		return;
@@ -797,6 +843,8 @@ void ControllerObject::exportTopic() {
 		[=] {
 			if (ioCatchError(_writer->writeDialogEnd())) {
 				return;
+			} else if (!_forumTopics.empty()) {
+				return exportTopic();
 			}
 			if (ioCatchError(_writer->finish())) {
 				return;
@@ -804,7 +852,106 @@ void ControllerObject::exportTopic() {
 			_api.finishExport([=] {
 				setFinishedState();
 			});
-		});
+		},
+		topicInfo.relativePath);
+}
+
+bool ControllerObject::nextForumTopic() {
+	if (_forumIndex < 0) {
+		prepareForumMigrated();
+		auto info = Data::DialogsInfo();
+		for (const auto &topic : _forumTopics) {
+			auto &dialog = info.chats.emplace_back();
+			dialog.type = Data::DialogInfo::Type::PublicSupergroup;
+			dialog.name = topic.title.toUtf8();
+			dialog.peerId = PeerId(_topicPeerId);
+			dialog.relativePath = topic.relativePath;
+		}
+		if (ioCatchError(_writer->writeDialogsStart(info))) {
+			return false;
+		}
+	}
+	if (++_forumIndex < int(_forumTopics.size())) {
+		const auto &topic = _forumTopics[_forumIndex];
+		_topicRootId = topic.rootId;
+		_topicTitle = topic.shownTitle;
+		return true;
+	} else if (ioCatchError(_writer->writeDialogsEnd())
+		|| ioCatchError(_writer->finish())) {
+		return false;
+	}
+	_api.finishExport([=] {
+		setFinishedState();
+	});
+	return false;
+}
+
+void ControllerObject::prepareForumMigrated() {
+	const auto peerId = PeerId(_topicPeerId);
+	const auto i = ranges::find(
+		_dialogsInfo.chats,
+		peerId,
+		&Data::DialogInfo::peerId);
+	auto splits = std::vector<int>();
+	if (i != end(_dialogsInfo.chats)) {
+		_forumMigrated = *i;
+		for (const auto split : i->splits) {
+			if (split < 0) {
+				splits.push_back(split);
+			}
+		}
+	}
+	const auto migrated = ranges::find(
+		_forumTopics,
+		Tele::kExportForumMigratedRootId,
+		&Tele::ExportForumTopic::rootId);
+	if (migrated == end(_forumTopics)) {
+		return;
+	} else if (splits.empty()) {
+		_forumTopics.erase(migrated);
+		const auto index = static_cast<int>(Step::Topic);
+		if (index < int(_substepsInStep.size())
+			&& _substepsInStep[index] > 1) {
+			--_substepsInStep[index];
+			--_substepsTotal;
+		}
+		return;
+	}
+	_forumMigrated.name = migrated->title.toUtf8();
+	_forumMigrated.relativePath = migrated->relativePath;
+	_forumMigrated.messagesCountPerSplit = std::vector<int>(
+		splits.size(),
+		0);
+	_forumMigrated.splits = std::move(splits);
+}
+
+void ControllerObject::exportForumMigrated() {
+	_api.requestMessages(_forumMigrated, [=](const Data::DialogInfo &info) {
+		if (ioCatchError(_writer->writeDialogStart(info))) {
+			return false;
+		}
+		_messagesWritten = 0;
+		_messagesCount = ranges::accumulate(
+			info.messagesCountPerSplit,
+			0);
+		setState(stateTopic(DownloadProgress()));
+		return true;
+	}, [=](DownloadProgress progress) {
+		setState(stateTopic(progress));
+		return true;
+	}, [=](Data::MessagesSlice &&result) {
+		if (ioCatchError(_writer->writeDialogSlice(result))) {
+			return false;
+		}
+		_messagesWritten += result.list.size();
+		setState(stateTopic(DownloadProgress()));
+		return true;
+	}, [=] {
+		if (ioCatchError(_writer->writeDialogEnd())) {
+			return;
+		}
+		exportTopic();
+	});
 }
 
 ProcessingState ControllerObject::stateTopic(
@@ -812,8 +959,10 @@ ProcessingState ControllerObject::stateTopic(
 	return prepareState(Step::Topic, [&](ProcessingState &result) {
 		result.entityType = ProcessingState::EntityType::Topic;
 		result.entityName = _topicTitle;
-		result.entityIndex = 0;
-		result.entityCount = 1;
+		result.entityIndex = _forumTopics.empty() ? 0 : _forumIndex;
+		result.entityCount = _forumTopics.empty()
+			? 1
+			: int(_forumTopics.size());
 		result.itemIndex = _messagesWritten + progress.itemIndex;
 		result.itemCount = std::max(_messagesCount, result.itemIndex);
 		result.bytesRandomId = progress.randomId;
@@ -851,6 +1000,18 @@ Controller::Controller(
 	static_cast<int32>(topicRootId),
 	static_cast<uint64>(peerId),
 	topicTitle) {
+}
+
+Controller::Controller(
+	QPointer<MTP::Instance> mtproto,
+	const MTPInputPeer &peer,
+	uint64 peerId,
+	std::vector<Tele::ExportForumTopic> topics)
+: _wrapped(
+	std::move(mtproto),
+	peer,
+	static_cast<uint64>(peerId),
+	std::move(topics)) {
 }
 
 rpl::producer<State> Controller::state() const {

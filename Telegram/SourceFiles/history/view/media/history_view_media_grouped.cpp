@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "layout/layout_selection.h"
 #include "media/streaming/media_streaming_utility.h"
 #include "storage/storage_shared_media.h"
+#include "tele/tele_deleted.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/grouped_layout.h"
@@ -437,6 +438,7 @@ void GroupedMedia::draw(QPainter &p, const PaintContext &context) const {
 		if (!part.cache.isNull()) {
 			wasCache = true;
 		}
+		const auto deleted = Tele::DeletedPartFade(p, part.item);
 		part.content->drawGrouped(
 			p,
 			partContext,
@@ -446,6 +448,10 @@ void GroupedMedia::draw(QPainter &p, const PaintContext &context) const {
 			highlightOpacity,
 			&part.cacheKey,
 			&part.cache);
+		Tele::PaintDeletedPartIcon(
+			p,
+			part.item,
+			part.geometry.translated(0, groupPadding.top()));
 		if (!part.cache.isNull()) {
 			nowCache = true;
 		}

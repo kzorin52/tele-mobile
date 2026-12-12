@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/translate_provider.h"
 #include "main/main_session.h"
 #include "spellcheck/platform/platform_language.h"
+#include "tele/scripting/tele_script_ai.h"
 
 namespace HistoryView {
 namespace {
@@ -65,7 +66,9 @@ void TranslateTracker::setup() {
 	using namespace rpl::mappers;
 	_trackingLanguage = rpl::combine(
 		Core::App().settings().translateChatEnabledValue(),
-		Data::AmPremiumValue(&_history->session()),
+		Tele::Scripting::AiPremiumValue(
+			_history->peer,
+			Tele::Scripting::AiCapability::Translate),
 		std::move(autoTranslationValue),
 		_1 && (_2 || _3));
 	_trackingLanguage.value() | rpl::on_next([=](bool tracking) {

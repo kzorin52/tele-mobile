@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "media/clip/media_clip_reader.h"
 #include "storage/storage_account.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_sticker_formats.h"
 #include "ui/boxes/boost_box.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/ripple_animation.h"
@@ -99,7 +101,8 @@ public:
 	Inner(
 		QWidget *parent,
 		std::shared_ptr<ChatHelpers::Show> show,
-		Section section);
+		Section section,
+		bool emoji = false);
 	Inner(
 		QWidget *parent,
 		std::shared_ptr<ChatHelpers::Show> show,
@@ -128,6 +131,7 @@ public:
 	void setRemovedSets(const StickersSetsOrder &removed);
 
 	void setRowRemovedBySetId(uint64 setId, bool removed);
+	[[nodiscard]] StickersSetsOrder teleArchived() const;
 
 	void setInstallSetCallback(Fn<void(uint64 setId)> callback) {
 		_installSetCallback = std::move(callback);
@@ -277,6 +281,17 @@ private:
 	[[nodiscard]] int countMaxNameWidth(bool installedSet) const;
 	[[nodiscard]] bool skipPremium() const;
 
+	[[nodiscard]] std::vector<Row*> teleRows() const;
+	[[nodiscard]] bool teleRowMatches(not_null<Row*> row) const;
+	[[nodiscard]] bool teleCanDrag() const;
+	[[nodiscard]] int teleShownCount() const;
+	void teleSetView(Tele::StickerSetView view);
+	void teleResetState();
+	void teleUnview();
+	void teleApplyView();
+	void teleRemoveShown();
+	void teleSetHiddenRemoved(uint64 setId, bool removed);
+
 	const style::PeerListItem &_st;
 	const std::shared_ptr<ChatHelpers::Show> _show;
 	const not_null<Main::Session*> _session;
@@ -343,6 +358,13 @@ private:
 	object_ptr<Ui::FlatLabel> _megagroupSubTitle = { nullptr };
 	base::Timer _megagroupSetAddressChangedTimer;
 	mtpRequestId _megagroupSetRequestId = 0;
+
+	Ui::RpWidget *_teleBar = nullptr;
+	Tele::StickerSetView _teleView;
+	Tele::StickerSetView _teleShown;
+	std::vector<std::unique_ptr<Row>> _teleHidden;
+	StickersSetsOrder _teleOrder;
+	base::flat_set<uint64> _teleArchive;
 
 };
 
@@ -485,6 +507,19 @@ StickersBox::StickersBox(
 , _emojiSets(emojiSets) {
 }
 
+StickersBox::StickersBox(
+	QWidget*,
+	std::shared_ptr<ChatHelpers::Show> show,
+	Data::StickersType installed)
+: _show(std::move(show))
+, _session(&_show->session())
+, _api(&_session->mtp())
+, _section(Section::Installed)
+, _isMasks(false)
+, _isEmoji(installed == Data::StickersType::Emoji)
+, _installed(0, this, _show, Section::Installed, _isEmoji) {
+}
+
 Main::Session &StickersBox::session() const {
 	return *_session;
 }
@@ -585,6 +620,8 @@ void StickersBox::prepare() {
 			} else {
 				session().local().readArchivedStickers();
 			}
+		} else if (!_megagroupSet) {
+			setTitle(rpl::single(Tele::Lower(u"Emoji sets you have"_q)));
 		} else {
 			setTitle(_isEmoji
 				? tr::lng_emoji_group_set()
@@ -1083,6 +1120,19 @@ void StickersBox::saveChanges() {
 		rebuildList(&_masks);
 	}
 
+	const auto save = [&](not_null<Inner*> inner, Data::StickersType type) {
+		const auto session = _session;
+		const auto order = inner->order();
+		const auto archived = inner->teleArchived();
+		auto removed = inner->removedSets();
+		for (const auto setId : archived) {
+			removed.removeAll(setId);
+		}
+		Tele::ArchiveStickerSets(session, type, archived, [=] {
+			session->api().saveStickerSets(order, removed, type);
+		});
+	};
+
 	if (_someArchivedLoaded) {
 		if (_isMasks) {
 			session().local().writeArchivedMasks();
@@ -1091,16 +1141,12 @@ void StickersBox::saveChanges() {
 		}
 	}
 	if (installed) {
-		session().api().saveStickerSets(
-			installed->order(),
-			installed->removedSets(),
-			Data::StickersType::Stickers);
+		save(installed, (_isEmoji
+			? Data::StickersType::Emoji
+			: Data::StickersType::Stickers));
 	}
 	if (masks) {
-		session().api().saveStickerSets(
-			masks->order(),
-			masks->removedSets(),
-			Data::StickersType::Masks);
+		save(masks, Data::StickersType::Masks);
 	}
 }
 
@@ -1190,7 +1236,8 @@ bool StickersBox::Inner::Row::isArchived() const {
 StickersBox::Inner::Inner(
 	QWidget *parent,
 	std::shared_ptr<ChatHelpers::Show> show,
-	StickersBox::Section section)
+	StickersBox::Section section,
+	bool emoji)
 : RpWidget(parent)
 , _st(st::stickersRowItem)
 , _show(std::move(show))
@@ -1223,8 +1270,22 @@ StickersBox::Inner::Inner(
 , _undoWidth(st::stickersUndoRemove.style.font->width(_undoText))
 , _installedText(tr::lng_stickers_featured_installed(tr::now))
 , _installedWidth(st::stickersTrendingInstalled.style.font->width(
-	_installedText)) {
+	_installedText))
+, _megagroupSetEmoji(emoji) {
 	setup();
+	if (_isInstalledTab) {
+		_teleBar = Tele::CreateStickerSetsBar({
+			.parent = this,
+			.show = _show,
+			.emoji = emoji,
+			.changed = [=](Tele::StickerSetView view) { teleSetView(view); },
+			.shownCount = [=] { return teleShownCount(); },
+			.removeShown = [=] { teleRemoveShown(); },
+		});
+		if (_teleBar) {
+			_teleBar->move(0, st::lineWidth);
+		}
+	}
 }
 
 StickersBox::Inner::Inner(
@@ -1340,7 +1401,9 @@ void StickersBox::Inner::paintEvent(QPaintEvent *e) {
 		p.setPen(st::noContactsColor);
 		p.drawText(
 			QRect(0, _itemsTop, width(), st::noContactsHeight),
-			tr::lng_contacts_loading(tr::now),
+			((_teleShown.filter != Tele::StickerFormat::All)
+				? Tele::Lower(u"No sets."_q)
+				: tr::lng_contacts_loading(tr::now)),
 			style::al_center);
 	} else {
 		p.translate(0, _itemsTop);
@@ -1497,7 +1560,7 @@ void StickersBox::Inner::paintRow(
 	if (!_megagroupSet && _isInstalledTab) {
 		const auto &icon = st::stickersReorderIcon;
 		stickerSkip += icon.width() + st::stickersReorderSkip;
-		if (!row->isRecentSet()) {
+		if (!row->isRecentSet() && teleCanDrag()) {
 			icon.paint(
 				p,
 				_st.photoPosition.x(),
@@ -2038,7 +2101,10 @@ void StickersBox::Inner::updateSelected() {
 			} else {
 				actionSel = -1;
 			}
-			if (!_megagroupSet && _isInstalledTab && !row->isRecentSet()) {
+			if (!_megagroupSet
+				&& _isInstalledTab
+				&& !row->isRecentSet()
+				&& teleCanDrag()) {
 				const auto dragAreaWidth = _st.photoPosition.x()
 					+ st::stickersReorderIcon.width()
 					+ st::stickersReorderSkip;
@@ -2195,9 +2261,12 @@ void StickersBox::Inner::checkGroupLevel(Fn<void()> done) {
 }
 
 void StickersBox::Inner::setRowRemovedBySetId(uint64 setId, bool removed) {
+	_teleArchive.remove(setId);
 	const auto index = getRowIndex(setId);
 	if (index >= 0) {
 		setRowRemoved(index, removed);
+	} else {
+		teleSetHiddenRemoved(setId, removed);
 	}
 }
 
@@ -2443,7 +2512,8 @@ void StickersBox::Inner::rebuildMegagroupSet() {
 }
 
 void StickersBox::Inner::rebuild(bool masks) {
-	_itemsTop = st::lineWidth;
+	teleUnview();
+	_itemsTop = st::lineWidth + (_teleBar ? _teleBar->height() : 0);
 
 	if (_megagroupSet) {
 		_itemsTop += st::groupStickersFieldPadding.top()
@@ -2493,7 +2563,7 @@ void StickersBox::Inner::rebuild(bool masks) {
 			? tr::lng_emoji_group_from_your(tr::now)
 			: tr::lng_stickers_group_from_your(tr::now));
 		updateControlsGeometry();
-	} else if (_isInstalledTab) {
+	} else if (_isInstalledTab && !_megagroupSetEmoji) {
 		const auto cloudIt = sets.find((_section == Section::Masks)
 			? Data::Stickers::CloudRecentAttachedSetId
 			: Data::Stickers::CloudRecentSetId); // Section::Installed.
@@ -2778,9 +2848,9 @@ Data::StickersSetFlags StickersBox::Inner::fillSetFlags(
 template <typename Check>
 StickersSetsOrder StickersBox::Inner::collectSets(Check check) const {
 	auto result = StickersSetsOrder();
-	result.reserve(_rows.size());
-	for (const auto &row : _rows) {
-		if (check(row.get())) {
+	result.reserve(_rows.size() + _teleHidden.size());
+	for (const auto row : teleRows()) {
+		if (check(row)) {
 			result.push_back(row->set->id);
 		}
 	}
@@ -2825,6 +2895,7 @@ void StickersBox::Inner::repaintRow(int index) {
 }
 
 void StickersBox::Inner::setFullOrder(const StickersSetsOrder &order) {
+	teleUnview();
 	for (const auto setId : order) {
 		const auto index = getRowIndex(setId);
 		if (index >= 0) {
@@ -2839,9 +2910,11 @@ void StickersBox::Inner::setFullOrder(const StickersSetsOrder &order) {
 }
 
 void StickersBox::Inner::setRemovedSets(const StickersSetsOrder &removed) {
+	teleUnview();
 	for (auto i = 0, count = int(_rows.size()); i != count; ++i) {
 		setRowRemoved(i, removed.contains(_rows[i]->set->id));
 	}
+	teleApplyView();
 }
 
 void StickersBox::Inner::visibleTopBottomUpdated(
@@ -2910,6 +2983,172 @@ void StickersBox::Inner::updateScrollbarWidth() {
 		_scrollbar = scrollbar;
 		update();
 	}
+}
+
+std::vector<StickersBox::Inner::Row*> StickersBox::Inner::teleRows() const {
+	auto result = std::vector<Row*>();
+	result.reserve(_rows.size() + _teleHidden.size());
+	if (!_teleShown.active()) {
+		for (const auto &row : _rows) {
+			result.push_back(row.get());
+		}
+		return result;
+	}
+	auto shown = base::flat_set<uint64>();
+	auto hidden = base::flat_map<uint64, Row*>();
+	for (const auto &row : _rows) {
+		shown.emplace(row->set->id);
+	}
+	for (const auto &row : _teleHidden) {
+		hidden.emplace(row->set->id, row.get());
+	}
+	const auto inOrder = (_teleShown.sort == Tele::StickerSetSort::Upstream);
+	auto next = 0;
+	for (const auto setId : _teleOrder) {
+		if (const auto i = hidden.find(setId); i != end(hidden)) {
+			result.push_back(i->second);
+		} else if (shown.contains(setId) && next < int(_rows.size())) {
+			result.push_back(inOrder
+				? _rows[next++].get()
+				: _rows[getRowIndex(setId)].get());
+		}
+	}
+	return result;
+}
+
+bool StickersBox::Inner::teleRowMatches(not_null<Row*> row) const {
+	if (_teleView.filter == Tele::StickerFormat::All) {
+		return true;
+	} else if (row->isRecentSet()) {
+		return false;
+	}
+	return Tele::FormatMatches(_teleView.filter, Tele::SetFormat(row->set));
+}
+
+bool StickersBox::Inner::teleCanDrag() const {
+	return (_teleShown.sort == Tele::StickerSetSort::Upstream);
+}
+
+int StickersBox::Inner::teleShownCount() const {
+	return int(ranges::count_if(_rows, [](const std::unique_ptr<Row> &row) {
+		return !row->removed && !row->isRecentSet();
+	}));
+}
+
+void StickersBox::Inner::teleSetView(Tele::StickerSetView view) {
+	_teleView = view;
+	teleApplyView();
+}
+
+void StickersBox::Inner::teleResetState() {
+	setSelected(SelectedRow());
+	setPressed(SelectedRow());
+	setActionSel(-1);
+	setActionDown(-1);
+	_shiftingAnimation.stop();
+	_aboveShadowFadeStart = 0;
+	_aboveShadowFadeOpacity = anim::value();
+	_above = _dragging = _started = -1;
+	for (const auto &row : _rows) {
+		row->yShift = anim::value();
+	}
+}
+
+void StickersBox::Inner::teleUnview() {
+	if (!_teleShown.active()) {
+		return;
+	}
+	teleResetState();
+	const auto order = teleRows();
+	auto all = base::flat_map<Row*, std::unique_ptr<Row>>();
+	for (auto &row : _rows) {
+		const auto raw = row.get();
+		all.emplace(raw, std::move(row));
+	}
+	for (auto &row : _teleHidden) {
+		const auto raw = row.get();
+		all.emplace(raw, std::move(row));
+	}
+	_rows.clear();
+	_teleHidden.clear();
+	for (const auto row : order) {
+		if (const auto i = all.find(row); i != end(all) && i->second) {
+			_rows.push_back(std::move(i->second));
+		}
+	}
+	for (auto &[raw, row] : all) {
+		if (row) {
+			_rows.push_back(std::move(row));
+		}
+	}
+	_teleOrder.clear();
+	_teleShown = Tele::StickerSetView();
+	_shiftingStartTimes.assign(_rows.size(), 0);
+}
+
+void StickersBox::Inner::teleApplyView() {
+	teleUnview();
+	if (_teleView.active()) {
+		teleResetState();
+		for (const auto &row : _rows) {
+			_teleOrder.push_back(row->set->id);
+		}
+		auto shown = std::vector<std::unique_ptr<Row>>();
+		for (auto &row : _rows) {
+			if (teleRowMatches(row.get())) {
+				shown.push_back(std::move(row));
+			} else {
+				_teleHidden.push_back(std::move(row));
+			}
+		}
+		if (_teleView.sort != Tele::StickerSetSort::Upstream) {
+			const auto sort = _teleView.sort;
+			ranges::stable_sort(shown, [&](
+					const std::unique_ptr<Row> &a,
+					const std::unique_ptr<Row> &b) {
+				if (a->isRecentSet() != b->isRecentSet()) {
+					return a->isRecentSet();
+				}
+				return Tele::SetSortedBefore(
+					sort,
+					a->set,
+					a->count,
+					b->set,
+					b->count);
+			});
+		}
+		_rows = std::move(shown);
+		_shiftingStartTimes.assign(_rows.size(), 0);
+		_teleShown = _teleView;
+	}
+	updateSize();
+	update();
+}
+
+void StickersBox::Inner::teleRemoveShown() {
+	for (auto i = 0, count = int(_rows.size()); i != count; ++i) {
+		const auto row = _rows[i].get();
+		if (row->removed || row->isRecentSet()) {
+			continue;
+		} else if (!_megagroupSetEmoji) {
+			_teleArchive.emplace(row->set->id);
+		}
+		setRowRemoved(i, true);
+	}
+}
+
+void StickersBox::Inner::teleSetHiddenRemoved(uint64 setId, bool removed) {
+	for (const auto &row : _teleHidden) {
+		if (row->set->id == setId) {
+			row->removed = removed;
+		}
+	}
+}
+
+StickersSetsOrder StickersBox::Inner::teleArchived() const {
+	return collectSets([&](Row *row) {
+		return row->removed && _teleArchive.contains(row->set->id);
+	});
 }
 
 StickersBox::Inner::~Inner() {

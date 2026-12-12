@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
+#include "ui/text/text_options.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_info.h"
@@ -34,28 +35,31 @@ void MemberListRow::setType(Type type) {
 	_type = type;
 	_tagRipple = nullptr;
 	_removeRipple = nullptr;
+	auto tagText = QString();
 	if (_type.canAddTag) {
 		_tagMode = TagMode::AddTag;
-		_tagText = tr::lng_context_add_my_tag(tr::now);
+		tagText = tr::lng_context_add_my_tag(tr::now);
 	} else if (!_type.rank.isEmpty()) {
 		_tagMode = (_type.rights == Rights::Admin
 			|| _type.rights == Rights::Creator)
 			? TagMode::AdminPill
 			: TagMode::NormalText;
-		_tagText = _type.rank;
+		tagText = _type.rank;
 	} else if (_type.rights == Rights::Creator) {
 		_tagMode = TagMode::AdminPill;
-		_tagText = tr::lng_owner_badge(tr::now);
+		tagText = tr::lng_owner_badge(tr::now);
 	} else if (_type.rights == Rights::Admin) {
 		_tagMode = TagMode::AdminPill;
-		_tagText = tr::lng_admin_badge(tr::now);
+		tagText = tr::lng_admin_badge(tr::now);
 	} else {
 		_tagMode = TagMode::None;
-		_tagText = QString();
 	}
-	_tagTextWidth = _tagText.isEmpty()
-		? 0
-		: st::normalFont->width(_tagText);
+	if (tagText.isEmpty()) {
+		_tagText.clear();
+	} else {
+		_tagText.setText(st::defaultTextStyle, tagText, Ui::NameTextOptions());
+	}
+	_tagTextWidth = _tagText.maxWidth();
 	if (_type.canRemove) {
 		_removeText = _type.removeText.isEmpty()
 			? tr::lng_profile_kick(tr::now)
@@ -324,8 +328,6 @@ void MemberListRow::paintColoredPill(
 		int x,
 		int y,
 		int w,
-		int textWidth,
-		const QString &text,
 		const QColor &color,
 		bool over,
 		std::unique_ptr<Ui::RippleAnimation> &ripple,
@@ -342,15 +344,22 @@ void MemberListRow::paintColoredPill(
 			ripple.reset();
 		}
 	}
-	p.setFont(st::normalFont);
 	p.setPen(color);
-	Ui::DrawTextLeft(
-		p,
-		x + (w - textWidth) / 2,
-		y + pad.top(),
-		outerWidth,
-		text,
-		textWidth);
+	paintTagText(p, x + (w - _tagTextWidth) / 2, y + pad.top(), outerWidth);
+}
+
+void MemberListRow::paintTagText(
+		QPainter &p,
+		int x,
+		int y,
+		int outerWidth) const {
+	const auto left = style::RightToLeft()
+		? (outerWidth - x - _tagTextWidth)
+		: x;
+	_tagText.draw(p, {
+		.position = QPoint(left, y),
+		.availableWidth = _tagTextWidth,
+	});
 }
 
 void MemberListRow::paintTag(
@@ -377,8 +386,6 @@ void MemberListRow::paintTag(
 			x,
 			y,
 			w,
-			_tagTextWidth,
-			_tagText,
 			nameColor,
 			over,
 			_tagRipple,
@@ -403,19 +410,12 @@ void MemberListRow::paintTag(
 					_tagRipple.reset();
 				}
 			}
-			p.setFont(st::normalFont);
 			p.setPen(st::rankUserFg);
-			Ui::DrawTextLeft(
-				p,
-				x + (w - _tagTextWidth) / 2,
-				y + pad.top(),
-				outerWidth,
-				_tagText,
-				_tagTextWidth);
+			paintTagText(
+				p, x + (w - _tagTextWidth) / 2, y + pad.top(), outerWidth);
 		} else {
-			p.setFont(st::normalFont);
 			p.setPen(st::rankUserFg);
-			Ui::DrawTextLeft(p, x, y, outerWidth, _tagText, _tagTextWidth);
+			paintTagText(p, x, y, outerWidth);
 		}
 	} break;
 	case TagMode::AddTag: {
@@ -432,17 +432,10 @@ void MemberListRow::paintTag(
 				_tagRipple.reset();
 			}
 		}
-		p.setFont(st::normalFont);
 		p.setPen(over
 			? st::lightButtonFgOver
 			: st::lightButtonFg);
-		Ui::DrawTextLeft(
-			p,
-			x + (w - _tagTextWidth) / 2,
-			y + pad.top(),
-			outerWidth,
-			_tagText,
-			_tagTextWidth);
+		paintTagText(p, x + (w - _tagTextWidth) / 2, y + pad.top(), outerWidth);
 	} break;
 	case TagMode::None:
 		break;

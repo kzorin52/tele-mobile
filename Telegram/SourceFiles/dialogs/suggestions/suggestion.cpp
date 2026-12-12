@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/suggestions/suggestion.h"
 
+#include "tele/tele_rate_limits.h"
+
 namespace Dialogs::TopBarSuggestions {
 
 std::vector<Spec> AllSpecs() {
@@ -20,6 +22,7 @@ std::vector<Spec> AllSpecs() {
 	result.push_back(MakePremiumOfferSpec());
 	result.push_back(MakeUnreviewedAuthSpec());
 	result.push_back(MakeUserpicSetupSpec());
+	result.push_back(Tele::MakeRateLimitSpec());
 	return result;
 }
 

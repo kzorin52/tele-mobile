@@ -32,6 +32,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_badge.h"
 #include "info/profile/info_profile_phone_menu.h"
 #include "info/profile/info_profile_values.h"
+#include "tele/tele_account_badges.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_counters.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -110,9 +113,11 @@ public:
 private:
 	rpl::variable<QString> _text;
 	rpl::event_stream<int> _unreadWidth;
+	rpl::event_stream<int> _verifiedWidth;
 	rpl::event_stream<int> _premiumWidth;
 
 	QPointer<Ui::RpWidget> _unread;
+	Info::Profile::Badge _verified;
 	Info::Profile::Badge _badge;
 
 };
@@ -126,6 +131,15 @@ ComposedBadge::ComposedBadge(
 	Fn<bool()> animationPaused)
 : Ui::RpWidget(parent)
 , _text(std::move(text))
+, _verified(
+		this,
+		st::settingsInfoPeerBadge,
+		session,
+		Info::Profile::VerifiedContentForPeer(session->user()),
+		nullptr,
+		animationPaused,
+		kPlayStatusLimit,
+		Info::Profile::BadgeType::Verified)
 , _badge(
 		this,
 		st::settingsInfoPeerBadge,
@@ -154,6 +168,16 @@ ComposedBadge::ComposedBadge(
 			return shown ? width : 0;
 		}) | rpl::start_to_stream(_unreadWidth, _unread->lifetime());
 	}
+
+	_verified.updated(
+	) | rpl::on_next([=] {
+		if (const auto button = _verified.widget()) {
+			button->widthValue(
+			) | rpl::start_to_stream(_verifiedWidth, button->lifetime());
+		} else {
+			_verifiedWidth.fire(0);
+		}
+	}, lifetime());
 
 	_badge.updated(
 	) | rpl::on_next([=] {
@@ -184,6 +208,9 @@ ComposedBadge::ComposedBadge(
 	});
 	rpl::combine(
 		_unreadWidth.events_starting_with(_unread ? _unread->width() : 0),
+		_verifiedWidth.events_starting_with(_verified.widget()
+			? _verified.widget()->width()
+			: 0),
 		_premiumWidth.events_starting_with(_badge.widget()
 			? _badge.widget()->width()
 			: 0),
@@ -192,6 +219,7 @@ ComposedBadge::ComposedBadge(
 		button->sizeValue()
 	) | rpl::on_next([=](
 			int unreadWidth,
+			int verifiedWidth,
 			int premiumWidth,
 			bool showMute,
 			int textWidth,
@@ -201,9 +229,10 @@ ComposedBadge::ComposedBadge(
 		const auto textRightPosition = st.padding.left()
 			+ textWidth
 			+ skip;
-		const auto muteLeft = premiumWidth + (premiumWidth ? skip : 0);
+		const auto badgesWidth = premiumWidth + verifiedWidth;
+		const auto muteLeft = badgesWidth + (badgesWidth ? skip : 0);
 		const auto minWidth = unreadWidth
-			+ (showMute ? muteLeft : premiumWidth)
+			+ (showMute ? muteLeft : badgesWidth)
 			+ skip
 			+ (showMute ? mute->width() : 0);
 		const auto maxTextWidth = buttonSize.width()
@@ -220,6 +249,10 @@ ComposedBadge::ComposedBadge(
 		mute->moveToLeft(muteLeft, (height() - mute->height()) / 2);
 		_badge.move(
 			0,
+			st.padding.top(),
+			buttonSize.height() - st.padding.top());
+		_verified.move(
+			premiumWidth,
 			st.padding.top(),
 			buttonSize.height() - st.padding.top());
 		if (_unread) {
@@ -815,10 +848,6 @@ void SetupAccountsWrap(
 	}
 }
 
-[[nodiscard]] bool IsAltShift(Qt::KeyboardModifiers modifiers) {
-	return (modifiers & Qt::ShiftModifier) && (modifiers & Qt::AltModifier);
-}
-
 [[nodiscard]] object_ptr<Ui::SettingsButton> MakeAccountButton(
 		QWidget *parent,
 		not_null<Window::SessionController*> window,
@@ -839,8 +868,11 @@ void SetupAccountsWrap(
 	auto result = object_ptr<Ui::SettingsButton>(
 		parent,
 		rpl::duplicate(text),
-		st::mainMenuAddAccountButton);
+		Tele::AccountButtonStyle(user));
 	const auto raw = result.data();
+	Tele::AddAccountBotVerify(raw, user, [=] {
+		return window->isGifPausedAtLeastFor(Window::GifPauseReason::Layer);
+	});
 
 	{
 		const auto container = Badge::AddRight(raw, st::mainMenuAccountLine);
@@ -896,7 +928,7 @@ void SetupAccountsWrap(
 			pen.setWidthF(line);
 			p.setPen(pen);
 			p.setBrush(Qt::NoBrush);
-			p.drawEllipse(rect);
+			Tele::DrawAvatarShape(p, rect);
 		}
 	}, state->userpic.lifetime());
 
@@ -954,6 +986,7 @@ void SetupAccountsWrap(
 				window->uiShow(),
 				addAction);
 		}
+		Tele::AddAccountCounterAction(session, addAction);
 
 		if (!isActive) {
 			auto logoutCallback = crl::guard(session, [=] {
@@ -1080,15 +1113,8 @@ not_null<Ui::SlideWrap<Ui::SettingsButton>*> AccountsList::setupAdd() {
 			const auto newWindow = (modifiers & Qt::ControlModifier);
 			add(Environment::Production, newWindow);
 			return;
-		} else if (which != Qt::RightButton
-			|| !IsAltShift(button->clickModifiers())) {
-#ifdef _DEBUG
-			if (which != Qt::RightButton) {
-				return;
-			}
-#else // _DEBUG
+		} else if (which != Qt::RightButton) {
 			return;
-#endif // !_DEBUG
 		}
 		_contextMenu = base::make_unique_q<Ui::PopupMenu>(_outer);
 		_contextMenu->addAction("Production Server", [=] {

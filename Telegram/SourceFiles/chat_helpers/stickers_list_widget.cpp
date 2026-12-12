@@ -56,6 +56,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h" // GifPauseReason.
+#include "tele/tele_sticker_zip.h"
+#include "tele/tele_pin_sets.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/tele_docked_media.h"
+#include "tele/tele_view_tl.h"
+#include "tele/tele_past_limit.h"
+#include "tele/tele_sticker_captions.h"
+#include "tele/tele_sticker_formats.h"
+#include "tele/scripting/tele_script_panels.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_window.h"
@@ -396,7 +405,8 @@ StickersListWidget::StickersListWidget(
 	} else {
 		rpl::merge(
 			Data::AmPremiumValue(&session()) | rpl::to_empty,
-			session().api().premium().cloudSetUpdated()
+			session().api().premium().cloudSetUpdated(),
+			Tele::Scripting::PanelSetsChanged()
 		) | rpl::on_next([=] {
 			refreshStickers();
 		}, lifetime());
@@ -904,6 +914,7 @@ void StickersListWidget::refreshSearchRows(
 			fillFoundStickersRow(foundStickersIt->second);
 		}
 	}
+	teleFilterSearch();
 	if (!cloudSets && _searchNextQuery.isEmpty()) {
 		showStickerSet(!_mySets.empty()
 			? _mySets[0].id
@@ -2691,6 +2702,11 @@ void StickersListWidget::paintSticker(
 		}
 		_overBg.paint(p, QRect(tl, _singleSize));
 	}
+	Tele::PaintSendSelection(
+		p,
+		this,
+		document,
+		myrtlrect(QRect(pos, _singleSize)));
 
 	media->checkStickerSmall();
 
@@ -3093,6 +3109,9 @@ base::unique_qptr<Ui::PopupMenu> StickersListWidget::fillContextMenu(
 	Assert(section >= 0 && section < sets.size());
 	const auto &set = sets[section];
 	Assert(index >= 0 && index < set.stickers.size());
+	if (Tele::Scripting::IsPanelSet(set.id)) {
+		return nullptr;
+	}
 
 	auto menu = base::make_unique_q<Ui::PopupMenu>(this, st().menu);
 
@@ -3116,9 +3135,22 @@ base::unique_qptr<Ui::PopupMenu> StickersListWidget::fillContextMenu(
 	SendMenu::FillSendMenu(
 		menu,
 		nullptr, // showForEffect
-		details,
+		Tele::DockedAttachMenu(details, crl::guard(this, [=] {
+			_chosen.fire({
+				.document = document,
+				.needsCaption = true,
+				.teleAttach = true,
+			});
+		})),
 		SendMenu::DefaultCallback(_show, send),
 		icons);
+	Tele::AddStickerCaptionAction(
+		menu.get(),
+		details,
+		*icons,
+		crl::guard(this, [=] {
+			_chosen.fire({ .document = document, .needsCaption = true });
+		}));
 
 	const auto show = _show;
 	const auto toggleFavedSticker = [=] {
@@ -3149,6 +3181,8 @@ base::unique_qptr<Ui::PopupMenu> StickersListWidget::fillContextMenu(
 				false);
 		}, &icons->menuRecentRemove);
 	}
+	Tele::AddViewTlAction(menu.get(), _show, document);
+	Tele::AddStickerSaveActions(menu.get(), _show, document);
 
 	SendMenu::AttachSendMenuEffect(
 		menu,
@@ -3254,6 +3288,10 @@ base::unique_qptr<Ui::PopupMenu> FillStickerSetContextMenu(
 			});
 		},
 		&icons.menuSetCopyLink);
+	Tele::AddViewTlAction(menu.get(), show, set->identifier());
+	if (isEmoji && installed) {
+		Tele::AddEmojiSetsAction(menu.get(), show);
+	}
 	if (installed) {
 		menu->addSeparator();
 		menu->addAction(
@@ -3352,7 +3390,14 @@ void StickersListWidget::mouseReleaseEvent(QMouseEvent *e) {
 			if (_features.openStickerSets
 				&& (e->modifiers() & Qt::ControlModifier)) {
 				showStickerSetBox(document, set.id);
-			} else {
+			} else if (Tele::PanelStickerClickConfirmed(this, document)
+				&& !Tele::Scripting::PanelStickerChosen(
+					_show,
+					set.id,
+					document,
+					crl::guard(this, [=](not_null<DocumentData*> sent) {
+						_chosen.fire({ .document = sent });
+					}))) {
 				_chosen.fire({
 					.document = document,
 					.options = { .fromStickerSet = (set.set != nullptr) },
@@ -3605,9 +3650,25 @@ void StickersListWidget::refreshMySets() {
 	refreshRecentStickers(false);
 	refreshMegagroupStickers(GroupStickersPlace::Visible);
 
-	for (const auto setId : defaultSetsOrder()) {
+	for (const auto setId : Tele::PinnedSetsFirst(
+			&session(),
+			defaultSetsOrder())) {
 		const auto externalLayout = false;
 		appendSet(_mySets, setId, externalLayout, AppendSkip::Archived);
+	}
+	if (_mode == Mode::Full) {
+		for (const auto set : Tele::Scripting::PanelStickerSets(&session())) {
+			_mySets.emplace_back(
+				set->id,
+				set,
+				set->flags,
+				set->title,
+				set->shortName,
+				set->count,
+				false,
+				PrepareStickers(set->stickers, false));
+			_mySets.back().thumbnailDocument = set->lookupThumbnailDocument();
+		}
 	}
 	refreshMegagroupStickers(GroupStickersPlace::Hidden);
 
@@ -3930,12 +3991,11 @@ void StickersListWidget::refreshFavedStickers() {
 	}
 	clearSelection();
 	const auto &sets = session().data().stickers().sets();
-	const auto it = sets.find(Data::Stickers::FavedSetId);
-	if (it == sets.cend()) {
+	const auto set = Tele::FavedSetPastLimit(&session(), sets);
+	if (!set) {
 		return;
 	}
 	const auto skipPremium = !session().premiumPossible();
-	const auto set = it->second.get();
 	const auto externalLayout = false;
 	const auto shortName = QString();
 	auto elements = PrepareStickers(set->stickers, skipPremium);
@@ -4410,6 +4470,51 @@ void StickersListWidget::setupSearch() {
 	_search = MakeSearch(this, st(), [=](std::vector<QString> &&query) {
 		applySearchQuery(std::move(query));
 	}, session, type);
+	if (_mode == Mode::Full) {
+		_teleFormats = Tele::AddSearchFormatButton(
+			this,
+			_search.get(),
+			st(),
+			[=] {
+				_searchSelectedSetId = 0;
+				showSearchResults();
+			});
+	}
+}
+
+void StickersListWidget::teleFilterSearch() {
+	const auto format = Tele::SearchFormat(_teleFormats);
+	if (format == Tele::StickerFormat::All) {
+		return;
+	}
+	const auto shortcuts = _searchShortcutSets.size();
+	_searchShortcutSets.erase(
+		ranges::remove_if(_searchShortcutSets, [&](const Set &set) {
+			return (set.id != _searchSelectedSetId)
+				&& (!set.set
+					|| !Tele::FormatMatches(
+						format,
+						Tele::SearchSetFormat(set.set)));
+		}),
+		end(_searchShortcutSets));
+	if (_searchShortcutSets.size() != shortcuts) {
+		refreshSearchShortcutsScroll(width());
+	}
+	for (auto &set : _searchSets) {
+		set.stickers.erase(
+			ranges::remove_if(set.stickers, [&](const Sticker &sticker) {
+				return !Tele::FormatMatches(
+					format,
+					Tele::DocumentFormat(sticker.document));
+			}),
+			end(set.stickers));
+		set.count = int(set.stickers.size());
+	}
+	_searchSets.erase(
+		ranges::remove_if(_searchSets, [](const Set &set) {
+			return set.stickers.empty();
+		}),
+		end(_searchSets));
 }
 
 void StickersListWidget::applySearchQuery(std::vector<QString> &&query) {

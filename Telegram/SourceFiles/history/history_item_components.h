@@ -210,7 +210,8 @@ struct HistoryMessageForwarded
 		not_null<const HistoryItem*> item) const;
 	[[nodiscard]] TextWithEntities phrase(
 		const HistoryMessageVia *via,
-		TextWithEntities userpic = {}) const;
+		TextWithEntities userpic = {},
+		bool badges = false) const;
 
 	[[nodiscard]] bool forwardOfForward() const {
 		return savedFromSender || savedFromHiddenSenderInfo;
@@ -584,15 +585,34 @@ public:
 
 	};
 
+	struct ButtonPaintArgs {
+		QRect rect;
+		Ui::BubbleRounding rounding;
+		float64 over = 0.;
+		not_null<const Ui::Text::String*> text;
+		bool paused = false;
+	};
+	using ButtonPainter = Fn<void(QPainter &p, const ButtonPaintArgs &args)>;
+
+	struct ExtraButton {
+		QString text;
+		HistoryMessageMarkupButton::Color color = {};
+		std::shared_ptr<ReplyMarkupClickHandler> link;
+		ButtonPainter paint;
+		int extraWidth = 0;
+	};
+
 	ReplyKeyboard(
 		not_null<const HistoryItem*> item,
-		std::unique_ptr<Style> &&s);
+		std::unique_ptr<Style> &&s,
+		bool withMarkup = true);
 	ReplyKeyboard(const ReplyKeyboard &other) = delete;
 	ReplyKeyboard &operator=(const ReplyKeyboard &other) = delete;
 
 	bool isEnoughSpace(int width, const style::BotKeyboardButton &st) const;
 	void setStyle(std::unique_ptr<Style> &&s);
 	void resize(int width, int height);
+	void appendRows(std::vector<std::vector<ExtraButton>> &&rows);
 
 	// what width and height will best fit this keyboard
 	int naturalWidth() const;
@@ -636,6 +656,8 @@ private:
 		HistoryMessageMarkupButton::Type iconType = {};
 		HistoryMessageMarkupButton::Color color = {};
 		std::shared_ptr<ReplyMarkupClickHandler> link;
+		ButtonPainter paint;
+		int extraWidth = 0;
 		mutable std::unique_ptr<Ui::RippleAnimation> ripple;
 	};
 	struct ButtonCoords {
@@ -651,6 +673,7 @@ private:
 	int _width = 0;
 
 	std::vector<std::vector<Button>> _rows;
+	int _extraRows = 0;
 
 	std::unique_ptr<Style> _st;
 

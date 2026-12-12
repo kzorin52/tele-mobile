@@ -24,6 +24,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/text/format_song_document_name.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_select_many.h"
 
 #include "styles/style_overview.h"
 
@@ -492,7 +494,7 @@ ListItemSelectionData Provider::computeSelectionData(
 		TextSelection selection) {
 	auto result = ListItemSelectionData(selection);
 	result.canDelete = true;
-	result.canForward = item->allowsForward()
+	result.canForward = Tele::AllowsForward(item)
 		&& (&item->history()->session() == &_controller->session());
 	return result;
 }
@@ -521,7 +523,7 @@ void Provider::applyDragSelection(
 	const auto search = !_queryWords.isEmpty();
 	const auto selectLimit = _storiesAddToAlbumId
 		? _controller->session().appConfig().storiesAlbumLimit()
-		: MaxSelectedItems;
+		: Tele::MaxSelectedItems();
 	auto chosen = base::flat_set<not_null<const HistoryItem*>>();
 	chosen.reserve(till - from);
 	for (auto i = from; i != till; ++i) {

@@ -1285,6 +1285,8 @@ CalendarBox::CalendarBox(QWidget*, CalendarBoxArgs &&args)
 , _selectionChanged(std::move(args.selectionChanged)) {
 	_inner->setRequireImage(args.requireImage);
 	_context->setAllowsSelection(args.allowsSelection);
+	_jumpToStartText = std::move(args.jumpToStartText);
+	_jumpToStart = std::move(args.jumpToStart);
 
 	_title->setClickedCallback([=,
 			minDate = args.minDate,
@@ -1502,10 +1504,21 @@ void CalendarBox::processScroll() {
 }
 
 void CalendarBox::createButtons() {
+	const auto addJumpToStart = [&] {
+		if (_jumpToStart) {
+			addButton(rpl::single(_jumpToStartText), [=] {
+				const auto jump = _jumpToStart;
+				closeBox();
+				jump();
+			});
+		}
+	};
 	if (!_context->allowsSelection()) {
 		addButton(tr::lng_close(), [=] { closeBox(); });
+		addJumpToStart();
 	} else if (!_context->selectionMode()) {
 		addButton(tr::lng_close(), [=] { closeBox(); });
+		addJumpToStart();
 		addLeftButton(tr::lng_calendar_select_days(), [=] {
 			_context->toggleSelectionMode(true);
 		});

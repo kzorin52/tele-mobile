@@ -29,6 +29,7 @@ struct EditBotInfoBoxArgs {
 	Fn<void(
 		not_null<Ui::InputField*> field,
 		Fn<QString()> source)> addAiButton;
+	bool noTranslate = false;
 	Fn<void(
 		Fn<void(QByteArray content, QString path)> done)> chooseImportFile;
 	Fn<void(QString name, Fn<void(QString path)> done)> chooseExportFile;

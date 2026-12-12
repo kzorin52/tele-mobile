@@ -26,6 +26,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
+#include "tele/tele_options.h"
+#include "tele/tele_spoilers.h"
 
 #include "styles/style_dialogs.h"
 
@@ -193,6 +195,7 @@ void MessageView::prepare(
 	options.existing = &_imagesCache;
 	options.ignoreTopic = true;
 	options.spoilerLoginCode = true;
+	options.revealSpoilers = ::Tele::RevealSpoilers();
 	auto preview = item->toPreview(options);
 	_leftIcon = (preview.icon == ItemPreview::Icon::ForwardedMessage)
 		? &st::dialogsMiniForward
@@ -332,6 +335,7 @@ void MessageView::prepare(
 		std::move(textToCache),
 		DialogTextOptions(),
 		std::move(context));
+	::Tele::RevealPreviewSpoilers(item, _textCache);
 	_textCachedFor = item;
 	_unreadMedia = item->isUnreadMedia();
 	_imagesCache = std::move(preview.images);

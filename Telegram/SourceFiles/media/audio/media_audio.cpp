@@ -237,7 +237,6 @@ bool SupportsSpeedControl() {
 namespace Player {
 namespace {
 
-constexpr auto kVolumeRound = 10000;
 constexpr auto kPreloadSeconds = 2LL; // preload next part if less than 2 seconds remains
 constexpr auto kFadeDuration = crl::time(500);
 constexpr auto kCheckPlaybackPositionTimeout = crl::time(100); // 100ms per check audio position
@@ -253,17 +252,13 @@ rpl::producer<AudioMsgId> Updated() {
 }
 
 // Thread: Any. Must be locked: AudioMutex.
-float64 ComputeVolume(AudioMsgId::Type type) {
-	const auto gain = [&] {
-		switch (type) {
-		case AudioMsgId::Type::Voice:
-			return VolumeMultiplierAll * mixer()->getSongVolume();
-		case AudioMsgId::Type::Song:
-			return VolumeMultiplierSong * mixer()->getSongVolume();
-		case AudioMsgId::Type::Video: return mixer()->getVideoVolume();
-		}
-		return 1.;
-	}();
+float64 ComputeVolume(AudioMsgId::Type type, Tele::PlaybackCategory category) {
+	const auto volume = Tele::AudioPlaybackVolume(category);
+	const auto gain = (type == AudioMsgId::Type::Voice)
+		? VolumeMultiplierAll * volume
+		: (type == AudioMsgId::Type::Song)
+		? VolumeMultiplierSong * volume
+		: volume;
 	return gain * gain * gain;
 }
 
@@ -372,7 +367,7 @@ void Mixer::Track::reattach(AudioMsgId::Type type) {
 	if (!IsStopped(state.state)
 		&& (state.state != State::PausedAtEnd)
 		&& !state.waitingForData) {
-		alSourcef(stream.source, AL_GAIN, ComputeVolume(type) * volume);
+		alSourcef(stream.source, AL_GAIN, ComputeVolume(type, category) * volume);
 		alSourcePlay(stream.source);
 		if (IsPaused(state.state)) {
 			// We must always start the source if we want the AL_SAMPLE_OFFSET to be applied.
@@ -535,25 +530,16 @@ Mixer::Track::~Track() = default;
 
 Mixer::Mixer(not_null<Audio::Instance*> instance)
 : _instance(instance)
-, _volumeVideo(kVolumeRound)
-, _volumeSong(kVolumeRound)
 , _fader(new Fader(&_faderThread))
 , _loader(new Loaders(&_loaderThread)) {
 	connect(this, SIGNAL(suppressSong()), _fader, SLOT(onSuppressSong()));
 	connect(this, SIGNAL(unsuppressSong()), _fader, SLOT(onUnsuppressSong()));
 	connect(this, SIGNAL(suppressAll(qint64)), _fader, SLOT(onSuppressAll(qint64)));
 
-	Core::App().settings().songVolumeChanges(
+	Tele::PlaybackVolumeChanges(
 	) | rpl::on_next([=] {
 		InvokeQueued(_fader, [fader = _fader] {
-			fader->songVolumeChanged();
-		});
-	}, _lifetime);
-
-	Core::App().settings().videoVolumeChanges(
-	) | rpl::on_next([=] {
-		InvokeQueued(_fader, [fader = _fader] {
-			fader->videoVolumeChanged();
+			fader->volumesChanged();
 		});
 	}, _lifetime);
 
@@ -758,8 +744,8 @@ void Mixer::play(
 	Expects(externalData != nullptr);
 	Expects(audio.externalPlayId() != 0);
 
-	setSongVolume(Core::App().settings().songVolume());
-	setVideoVolume(Core::App().settings().videoVolume());
+	Tele::InitializePlaybackVolumes();
+	const auto category = Tele::PlaybackCategoryFor(audio);
 
 	auto type = audio.type();
 	AudioMsgId stopped;
@@ -798,6 +784,7 @@ void Mixer::play(
 
 		current->clear(); // Clear all previous state.
 		current->state.id = audio;
+		current->category = category;
 		current->lastUpdateWhen = 0;
 		current->lastUpdatePosition = 0;
 		current->setExternalData(std::move(externalData));
@@ -860,7 +847,7 @@ void Mixer::setVolumeFromExternal(
 		alSourcef(
 			track->stream.source,
 			AL_GAIN,
-			ComputeVolume(type) * volume);
+			ComputeVolume(type, track->category) * volume);
 		checkCurrentALError(type);
 	}
 }
@@ -991,7 +978,7 @@ void Mixer::resume(const AudioMsgId &audio, bool fast) {
 					alSourcef(
 						track->stream.source,
 						AL_GAIN,
-						ComputeVolume(type) * track->volume);
+						ComputeVolume(type, track->category) * track->volume);
 					if (!checkCurrentALError(type)) return;
 
 					if (state == AL_STOPPED) {
@@ -1165,22 +1152,6 @@ void Mixer::reattachTracks() {
 	_videoTrack.reattach(AudioMsgId::Type::Video);
 }
 
-void Mixer::setSongVolume(float64 volume) {
-	_volumeSong.storeRelease(int(base::SafeRound(volume * kVolumeRound)));
-}
-
-float64 Mixer::getSongVolume() const {
-	return float64(_volumeSong.loadAcquire()) / kVolumeRound;
-}
-
-void Mixer::setVideoVolume(float64 volume) {
-	_volumeVideo.storeRelease(int(base::SafeRound(volume * kVolumeRound)));
-}
-
-float64 Mixer::getVideoVolume() const {
-	return float64(_volumeVideo.loadAcquire()) / kVolumeRound;
-}
-
 Fader::Fader(QThread *thread) : QObject()
 , _timer(this)
 , _suppressVolumeAll(1., 1.)
@@ -1242,7 +1213,7 @@ void Fader::onTimer() {
 	auto hasFading = (_suppressAll || _suppressSongAnim);
 	auto hasPlaying = false;
 
-	auto updatePlayback = [this, &hasPlaying, &hasFading](AudioMsgId::Type type, int index, float64 volumeMultiplier, bool suppressGainChanged) {
+	auto updatePlayback = [this, &hasPlaying, &hasFading](AudioMsgId::Type type, int index, bool suppressGainChanged) {
 		auto track = mixer()->trackForType(type, index);
 		if (IsStopped(track->state.state) || track->state.state == State::Paused || !track->isStreamCreated()) return;
 
@@ -1250,23 +1221,20 @@ void Fader::onTimer() {
 			track,
 			hasPlaying,
 			hasFading,
-			volumeMultiplier * track->volume,
+			ComputeVolume(type, track->category) * track->volume,
 			suppressGainChanged);
 		if (emitSignals & EmitError) error(track->state.id);
 		if (emitSignals & EmitStopped) audioStopped(track->state.id);
 		if (emitSignals & EmitPositionUpdated) playPositionUpdated(track->state.id);
 		if (emitSignals & EmitNeedToPreload) needToPreload(track->state.id);
 	};
-	auto suppressGainForMusic = ComputeVolume(AudioMsgId::Type::Song);
-	auto suppressGainForMusicChanged = volumeChangedSong || _volumeChangedSong;
-	auto suppressGainForVoice = ComputeVolume(AudioMsgId::Type::Voice);
+	const auto musicChanged = volumeChangedSong || _volumeChangedSong;
+	const auto voiceChanged = volumeChangedAll || _volumeChangedSong;
 	for (auto i = 0; i != kTogetherLimit; ++i) {
-		updatePlayback(AudioMsgId::Type::Voice, i, suppressGainForVoice, suppressGainForMusicChanged);
-		updatePlayback(AudioMsgId::Type::Song, i, suppressGainForMusic, suppressGainForMusicChanged);
+		updatePlayback(AudioMsgId::Type::Voice, i, voiceChanged);
+		updatePlayback(AudioMsgId::Type::Song, i, musicChanged);
 	}
-	auto suppressGainForVideo = ComputeVolume(AudioMsgId::Type::Video);
-	auto suppressGainForVideoChanged = volumeChangedAll || _volumeChangedVideo;
-	updatePlayback(AudioMsgId::Type::Video, 0, suppressGainForVideo, suppressGainForVideoChanged);
+	updatePlayback(AudioMsgId::Type::Video, 0, _volumeChangedVideo);
 
 	_volumeChangedSong = _volumeChangedVideo = false;
 
@@ -1455,13 +1423,8 @@ void Fader::onSuppressAll(qint64 duration) {
 	onTimer();
 }
 
-void Fader::songVolumeChanged() {
-	_volumeChangedSong = true;
-	onTimer();
-}
-
-void Fader::videoVolumeChanged() {
-	_volumeChangedVideo = true;
+void Fader::volumesChanged() {
+	_volumeChangedSong = _volumeChangedVideo = true;
 	onTimer();
 }
 

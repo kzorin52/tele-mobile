@@ -36,6 +36,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "mainwindow.h"
 #include "base/unixtime.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_app_links.h"
+#include "tele/tele_copy_links.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_links.h"
+#include "tele/tele_options.h"
 #include "styles/style_chat_helpers.h"
 
 #include <QtCore/QDateTime>
@@ -358,6 +364,9 @@ bool UiIntegration::screenIsLocked() {
 std::shared_ptr<ClickHandler> UiIntegration::createLinkHandler(
 		const EntityLinkData &data,
 		const Ui::Text::MarkedContext &context) {
+	if (auto tele = Tele::HiddenCharLink(data)) {
+		return tele;
+	}
 	const auto my = std::any_cast<Core::TextContextDetails>(&context.other);
 	switch (data.type) {
 	case EntityType::Url:
@@ -460,11 +469,14 @@ std::shared_ptr<ClickHandler> UiIntegration::createLinkHandler(
 bool UiIntegration::handleUrlClick(
 		const QString &original,
 		const QVariant &context) {
+	if (Tele::Scripting::InterceptLink(original, context)) {
+		return true;
+	}
 	// Only our own token may be added below, never one that came with it,
 	// unless the url itself was given to us by the server for this login.
 	const auto url = context.value<ClickHandlerContext>().keepWebAuthTokens
 		? original
-		: UrlWithoutWebAuthTokens(original);
+		: UrlWithoutWebAuthTokens(Tele::PrepareOpenedLink(original));
 	const auto local = Core::TryConvertUrlToLocal(url);
 	if (Core::InternalPassportOrOAuthLink(local)) {
 		return true;
@@ -525,6 +537,9 @@ bool UiIntegration::handleUrlClick(
 		}
 	}
 
+	if (Tele::OpenInApp(url)) {
+		return true;
+	}
 	auto parsed = UrlForAutoLogin(url);
 	const auto domain = DomainForAutoLogin(parsed);
 	const auto skip = context.value<ClickHandlerContext>().skipBotAutoLogin;
@@ -556,6 +571,17 @@ bool UiIntegration::copyPreOnClick(const QVariant &context) {
 		});
 	}
 	return true;
+}
+
+bool UiIntegration::skipLinkOnCopy(
+		const TextWithEntities &text,
+		int offset,
+		int length) {
+	return Tele::SkipLinkOnCopy(text, offset, length);
+}
+
+bool UiIntegration::cycleCodeFormatting() {
+	return Tele::CycleCodeFormatting();
 }
 
 rpl::producer<> UiIntegration::forcePopupMenuHideRequests() {

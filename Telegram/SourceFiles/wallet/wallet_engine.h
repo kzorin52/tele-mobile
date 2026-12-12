@@ -264,6 +264,10 @@ public:
 	void startClient(const wallet_engine::WalletClientConfig &config);
 	[[nodiscard]] auto client() const
 		-> std::shared_ptr<wallet_engine::WalletClient>;
+	[[nodiscard]] auto recoveryClient(
+		const wallet_engine::WalletClientConfig &config)
+		-> std::shared_ptr<wallet_engine::WalletClient>;
+	void cancelRecovery();
 
 	// The domain's runtime, shared with every other signed-in account.
 	[[nodiscard]] VaultRuntime &vault() const;
@@ -429,6 +433,7 @@ private:
 	const not_null<Main::Session*> _session;
 	const uint64 _accountId;
 	std::shared_ptr<StatuslessHost> _statuslessHost;
+	std::shared_ptr<StatuslessHost> _recoveryHost;
 	const std::shared_ptr<VaultRuntime> _vault;
 	std::shared_ptr<PlatformHost> _platformHost;
 	std::shared_ptr<wallet_engine::WalletLifecycle> _lifecycle;

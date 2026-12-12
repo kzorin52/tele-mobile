@@ -232,13 +232,14 @@ void PaintSlideshowDots(
 	const auto advance = st.dotSkip;
 	const auto cy = dots.core.y() + dots.core.height() / 2;
 	auto cx = dots.core.x() + advance / 2;
+	const auto o = p.opacity();
 	for (auto i = 0; i != dots.visible; ++i, cx += advance) {
-		p.setOpacity((dots.first + i == active)
+		p.setOpacity(o * ((dots.first + i == active)
 			? 1.
-			: kInactiveDotOpacity);
+			: kInactiveDotOpacity));
 		p.drawEllipse(cx - dot / 2, cy - dot / 2, dot, dot);
 	}
-	p.setOpacity(1.);
+	p.setOpacity(o);
 }
 
 } // namespace Iv::Markdown

@@ -28,6 +28,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mtproto/sender.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_gift_collection_link.h"
+#include "tele/tele_gift_grid_import.h"
+#include "tele/tele_gift_search.h"
+#include "tele/tele_list_dates.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/sub_tabs.h"
 #include "ui/effects/animations.h"
@@ -49,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h" // boxRadius
 #include "styles/style_media_player.h" // mediaPlayerMenuCheck
 #include "styles/style_menu_icons.h"
+#include "tele/tele_gift_list.h"
 
 #include <QtWidgets/QApplication>
 
@@ -59,6 +64,7 @@ constexpr auto kPreloadPages = 2;
 constexpr auto kPerPage = 50;
 constexpr auto kScrollFactor = 0.05;
 constexpr auto kPreloadButtonRows = 2;
+constexpr auto kCollectionsRetryDelay = crl::time(3000);
 
 [[nodiscard]] GiftDescriptor DescriptorForGift(
 		not_null<PeerData*> to,
@@ -185,6 +191,12 @@ private:
 		QPoint point;
 		QPoint startPos;
 	};
+	struct RangeSelection {
+		int anchor = -1;
+		QPoint start;
+		QPoint position;
+		bool enabled = false;
+	};
 	struct ShiftAnimation {
 		Ui::Animations::Simple xAnimation;
 		Ui::Animations::Simple yAnimation;
@@ -206,6 +218,7 @@ private:
 		int visibleTop,
 		int visibleBottom) override;
 	void paintEvent(QPaintEvent *e) override;
+	bool eventHook(QEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
@@ -214,6 +227,7 @@ private:
 	void applyUpdateTo(Entries &entries, const Data::GiftUpdate &update);
 	void switchTo(int collectionId);
 	void loadCollections();
+	void retryCollections();
 	void loadMore();
 	void loaded(const MTPpayments_SavedStarGifts &result);
 	void markInCollection(const Data::SavedStarGift &gift);
@@ -225,6 +239,10 @@ private:
 	void showMenuForCollection(int id);
 	void refreshAbout();
 	void refreshCollectionsTabs();
+	void teleShowFound();
+	[[nodiscard]] const Data::SavedStarGift *teleLookupGift(
+		const Data::SavedStarGiftId &id) const;
+	void updateRangeSelection(QPoint global);
 
 	void updateSelected();
 	int giftFromGlobalPos(const QPoint &p) const;
@@ -274,12 +292,17 @@ private:
 	not_null<std::vector<Entry>*> _list;
 	rpl::variable<Data::GiftsUpdate> _collectionChanges;
 	base::flat_set<Data::SavedStarGiftId> _inCollection;
+	std::unique_ptr<Tele::GiftListSearch> _teleSearch;
+	std::unique_ptr<Tele::GiftListDates> _teleDates;
+	Entries _teleFound;
+	int _teleTop = 0;
 
 	MTP::Sender _api;
 	mtpRequestId _loadMoreRequestId = 0;
 	Fn<void()> _collectionsLoadedCallback;
 	QString _offset;
 	bool _collectionsLoaded = false;
+	crl::time _collectionsFailedAt = 0;
 
 	rpl::event_stream<Descriptor> _descriptorChanges;
 	rpl::event_stream<bool> _notifyEnabled;
@@ -296,6 +319,7 @@ private:
 	int _visibleTill = 0;
 
 	DragState _dragging;
+	RangeSelection _rangeSelection;
 	base::flat_map<int, ShiftAnimation> _shiftAnimations;
 	int _selected = -1;
 	int _pressedIndex = -1;
@@ -358,6 +382,22 @@ InnerWidget::InnerWidget(
 , _api(&_peer->session().mtp())
 , _scrollAnimation([=] { updateScrollCallback(); }) {
 	_singleMin = _delegate.buttonSize();
+	Tele::SetupGiftSelection(
+		this,
+		_addingToCollectionId ? nullptr : _scroll,
+		_window,
+		_peer,
+		[=] { cancelDragging(); },
+		[=] { return _collections; },
+		[=](int id) {
+			loadCollections();
+			if (_descriptor.current().collectionId == id) {
+				reloadCollection(id);
+			} else {
+				_perCollection.erase(id);
+			}
+		},
+		[=](const Data::SavedStarGiftId &id) { return teleLookupGift(id); });
 
 	if (peer->canManageGifts()) {
 		subscribeToUpdates();
@@ -400,6 +440,15 @@ InnerWidget::InnerWidget(
 		process(_all);
 	}, lifetime());
 
+	if (!_addingToCollectionId) {
+		_teleSearch = Tele::MakeGiftListSearch(this, _peer, [=] {
+			teleShowFound();
+		});
+		_teleDates = Tele::MakeGiftListDates(this, _window, _peer, [=] {
+			teleShowFound();
+		});
+	}
+
 	_descriptor.value(
 	) | rpl::on_next([=](Descriptor now) {
 		switchTo(now.collectionId);
@@ -407,12 +456,19 @@ InnerWidget::InnerWidget(
 }
 
 void InnerWidget::switchTo(int collectionId) {
+	if ((_teleSearch && _teleSearch->active())
+		|| (_teleDates && _teleDates->active())) {
+		teleShowFound();
+		return;
+	}
 	const auto entries = collectionId
 		? &_perCollection[collectionId]
 		: &_all;
-	if (entries != _entries.get() && _dragging.index >= 0) {
+	if (entries != _entries.get()
+		&& (_dragging.index >= 0 || _rangeSelection.anchor >= 0)) {
 		cancelDragging();
 	}
+	retryCollections();
 	_collectionsLoadedCallback = nullptr;
 	_api.request(base::take(_loadMoreRequestId)).cancel();
 	_entries = entries;
@@ -420,6 +476,51 @@ void InnerWidget::switchTo(int collectionId) {
 	refreshButtons();
 	refreshAbout();
 	loadMore();
+}
+
+void InnerWidget::teleShowFound() {
+	if (_rangeSelection.anchor >= 0) {
+		cancelDragging();
+	}
+	const auto descriptor = _descriptor.current();
+	const auto searching = _teleSearch && _teleSearch->active();
+	const auto dating = _teleDates && _teleDates->active();
+	if (!searching && !dating) {
+		if (_entries == &_teleFound) {
+			_teleFound = Entries();
+			switchTo(descriptor.collectionId);
+		}
+		return;
+	}
+	_collectionsLoadedCallback = nullptr;
+	_api.request(base::take(_loadMoreRequestId)).cancel();
+	const auto filter = descriptor.filter;
+	auto found = !searching
+		? _teleDates->found(descriptor)
+		: _teleSearch->found(
+			descriptor.collectionId,
+			filter.skipSaved,
+			filter.skipUnsaved);
+	if (dating) {
+		_teleDates->filter(found);
+	}
+	_teleFound = Entries{
+		.filter = filter,
+		.total = int(found.size()),
+		.allLoaded = true,
+	};
+	_teleFound.list.reserve(found.size());
+	for (auto &gift : found) {
+		auto giftDescriptor = DescriptorForGift(_peer, gift);
+		_teleFound.list.push_back({
+			.gift = std::move(gift),
+			.descriptor = std::move(giftDescriptor),
+		});
+	}
+	_entries = &_teleFound;
+	_list = &_teleFound.list;
+	refreshButtons();
+	refreshAbout();
 }
 
 void InnerWidget::loadCollections() {
@@ -438,15 +539,25 @@ void InnerWidget::loadCollections() {
 		}, [&](const MTPDpayments_starGiftCollectionsNotModified &) {
 		});
 		_collectionsLoaded = true;
+		_collectionsFailedAt = 0;
 		if (const auto onstack = base::take(_collectionsLoadedCallback)) {
 			onstack();
 		}
 	}).fail([=] {
 		_collectionsLoaded = true;
+		_collectionsFailedAt = crl::now();
 		if (const auto onstack = base::take(_collectionsLoadedCallback)) {
 			onstack();
 		}
 	}).send();
+}
+
+void InnerWidget::retryCollections() {
+	if (_collectionsFailedAt
+		&& crl::now() - _collectionsFailedAt >= kCollectionsRetryDelay) {
+		_collectionsFailedAt = 0;
+		loadCollections();
+	}
 }
 
 void InnerWidget::subscribeToUpdates() {
@@ -475,6 +586,11 @@ void InnerWidget::subscribeToUpdates() {
 				applyUpdateTo(entries, update);
 			}
 		}
+		if (update.action == Action::Convert
+			|| update.action == Action::Transfer
+			|| update.action == Action::Delete) {
+			applyUpdateTo(_teleFound, update);
+		}
 	}, lifetime());
 }
 
@@ -501,6 +617,9 @@ void InnerWidget::applyUpdateTo(
 		return;
 	}
 	const auto index = int(i - begin(list));
+	if (&list == _list.get() && _rangeSelection.anchor >= 0) {
+		cancelDragging();
+	}
 	if (removal) {
 		list.erase(i);
 		if (entries.total > 0) {
@@ -639,6 +758,7 @@ void InnerWidget::markUnpinned(std::vector<Entry>::iterator i) {
 void InnerWidget::visibleTopBottomUpdated(
 		int visibleTop,
 		int visibleBottom) {
+	retryCollections();
 	const auto page = (visibleBottom - visibleTop);
 	if (visibleBottom + page * kPreloadPages >= height()) {
 		loadMore();
@@ -646,6 +766,9 @@ void InnerWidget::visibleTopBottomUpdated(
 	_visibleFrom = visibleTop;
 	_visibleTill = visibleBottom;
 	validateButtons();
+	if (_rangeSelection.enabled) {
+		updateRangeSelection(_rangeSelection.position);
+	}
 }
 
 void InnerWidget::paintEvent(QPaintEvent *e) {
@@ -796,6 +919,33 @@ void InnerWidget::refreshButtons() {
 	_viewsTillRow = 0;
 	resizeToWidth(width());
 	validateButtons();
+	Tele::GiftSelectionRefresh(this);
+	if (_rangeSelection.enabled) {
+		updateRangeSelection(_rangeSelection.position);
+	}
+}
+
+const Data::SavedStarGift *InnerWidget::teleLookupGift(
+		const Data::SavedStarGiftId &id) const {
+	const auto find = [&](const Entries &entries) -> const Data::SavedStarGift* {
+		const auto i = ranges::find(entries.list, id, [](const Entry &entry) {
+			return entry.gift.manageId;
+		});
+		return (i != end(entries.list)) ? &i->gift : nullptr;
+	};
+	if (const auto gift = find(*_entries)) {
+		return gift;
+	} else if (const auto gift = find(_all)) {
+		return gift;
+	} else if (const auto gift = find(_teleFound)) {
+		return gift;
+	}
+	for (const auto &[_, entries] : _perCollection) {
+		if (const auto gift = find(entries)) {
+			return gift;
+		}
+	}
+	return nullptr;
 }
 
 std::unique_ptr<GiftButton> InnerWidget::createGiftButton() {
@@ -833,9 +983,10 @@ void InnerWidget::validateButtons() {
 		return;
 	}
 	const auto padding = st::giftBoxPadding;
-	const auto vskip = (_collectionsTabs && !_collectionsTabs->isHidden())
+	const auto vskip = _teleTop
+		+ ((_collectionsTabs && !_collectionsTabs->isHidden())
 		? (padding.top() + _collectionsTabs->height() + padding.top())
-		: padding.bottom();
+		: padding.bottom());
 	const auto row = _single.height() + st::giftBoxGiftSkip.y();
 	const auto totalRows = (int(_list->size()) + _perRow - 1) / _perRow;
 	const auto fromRow = std::clamp(
@@ -912,6 +1063,7 @@ void InnerWidget::validateButtons() {
 				anim::type::instant);
 		}
 		view.button->setDescriptor(descriptor, _mode);
+		Tele::GiftSelectionApply(this, view.button.get(), manageId);
 		return true;
 	};
 	for (auto j = fromRow; j != tillRow; ++j) {
@@ -1052,6 +1204,8 @@ void InnerWidget::showMenuForCollection(int id) {
 	addAction(tr::lng_gift_collection_add_button(tr::now), [=] {
 		editCollectionGifts(id);
 	}, &st::menuIconGiftPremium);
+	Tele::AddCollectionCopyLink(addAction, _window, _peer, id);
+	Tele::AddCollectionToGiftGrid(addAction, _window, _peer, id);
 	if (const auto username = _peer->username(); !username.isEmpty()) {
 		addAction(tr::lng_gift_collection_share(tr::now), [=] {
 			shareCollectionLink(username, id);
@@ -1268,6 +1422,9 @@ void InnerWidget::showMenuFor(not_null<GiftButton*> button, QPoint point) {
 void InnerWidget::showGift(int index) {
 	Expects(index >= 0 && index < _list->size());
 
+	if (Tele::GiftSelectionToggle(this, (*_list)[index].gift)) {
+		return;
+	}
 	if (const auto id = _addingToCollectionId) {
 		const auto &gift = (*_list)[index].gift;
 		auto changes = _collectionChanges.current();
@@ -1309,6 +1466,14 @@ void InnerWidget::showGift(int index) {
 }
 
 void InnerWidget::refreshAbout() {
+	if (_entries == &_teleFound) {
+		_collectionEmpty = false;
+		_about = (_teleSearch && _teleSearch->active())
+			? _teleSearch->createAbout(this, _list->empty())
+			: _teleDates->createAbout(this, _list->empty());
+		resizeToWidth(width());
+		return;
+	}
 	const auto descriptor = _descriptor.current();
 	const auto filter = descriptor.filter;
 	const auto collectionId = descriptor.collectionId;
@@ -1607,6 +1772,7 @@ void InnerWidget::refreshCollectionsTabs() {
 
 		_collectionsTabs->contextMenuRequests(
 		) | rpl::on_next([=](const QString &id) {
+			Tele::ShowCollectionLinkMenu(_menu, this, _window, _peer, id);
 			if (id == u"add"_q
 				|| id == u"all"_q
 				|| !_peer->canManageGifts()) {
@@ -1691,7 +1857,7 @@ void InnerWidget::removeGiftFromCollection(
 					if (_entries->total > 0) {
 						--_entries->total;
 					}
-					if (_dragging.index >= 0) {
+					if (_dragging.index >= 0 || _rangeSelection.anchor >= 0) {
 						cancelDragging();
 					}
 					refreshButtons();
@@ -1759,7 +1925,12 @@ int InnerWidget::resizeGetHeight(int width) {
 	if (!_perRow) {
 		return 0;
 	}
-	auto result = 0;
+	auto result = _teleTop = _teleSearch
+		? _teleSearch->resizeGetHeight(width)
+		: 0;
+	if (_teleDates) {
+		result = _teleTop += _teleDates->resizeGetHeight(width, _teleTop);
+	}
 	if (_collectionsTabs && !_collectionsTabs->isHidden()) {
 		result += padding.top();
 		_collectionsTabs->resizeToWidth(width);
@@ -1797,7 +1968,8 @@ int InnerWidget::resizeGetHeight(int width) {
 		result += margin.top() + about->height() + margin.bottom();
 	}
 
-	return std::max(result, resultPerCount);
+	return std::max(result, resultPerCount)
+		+ Tele::GiftSelectionBottomSkip(this);
 }
 
 void InnerWidget::saveState(not_null<Memento*> memento) {
@@ -1812,6 +1984,14 @@ void InnerWidget::restoreState(not_null<Memento*> memento) {
 }
 
 void InnerWidget::fillMenu(const Ui::Menu::MenuCallback &addAction) {
+	Tele::FillGiftSelectionMenu(this, addAction);
+	if (!_addingToCollectionId) {
+		const auto now = _descriptor.current();
+		Tele::AddOpenInGiftGrid(addAction, _window, _peer, now);
+	}
+	if (_teleDates) {
+		_teleDates->fillMenu(addAction);
+	}
 	const auto canManage = _peer->canManageGifts();
 	const auto descriptor = _descriptor.current();
 	const auto filter = descriptor.filter;
@@ -1982,6 +2162,16 @@ void InnerWidget::flushCollectionReorder() {
 	_pendingCollectionReorder = false;
 }
 
+bool InnerWidget::eventHook(QEvent *e) {
+	if (_rangeSelection.anchor >= 0
+		&& (e->type() == QEvent::UngrabMouse
+			|| e->type() == QEvent::WindowDeactivate
+			|| e->type() == QEvent::Hide)) {
+		cancelDragging();
+	}
+	return BoxContentDivider::eventHook(e);
+}
+
 void InnerWidget::mousePressEvent(QMouseEvent *e) {
 	if (e->button() != Qt::LeftButton) {
 		return;
@@ -1991,8 +2181,20 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 		return;
 	}
 	_pressedIndex = index;
+	if (Tele::GiftSelectionDragBegin(this, (*_list)[index].gift)) {
+		_rangeSelection = {
+			.anchor = index,
+			.start = e->globalPos(),
+			.position = e->globalPos(),
+		};
+		grabMouse();
+		e->accept();
+		return;
+	}
 	const auto collectionId = _descriptor.current().collectionId;
 	const auto canDrag = !_addingToCollectionId
+		&& !Tele::GiftSelectionActive(this)
+		&& (_entries != &_teleFound)
 		&& _peer->canManageGifts()
 		&& _list->size() > 1
 		&& (collectionId
@@ -2014,6 +2216,23 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 }
 
 void InnerWidget::mouseMoveEvent(QMouseEvent *e) {
+	if (_rangeSelection.anchor >= 0) {
+		if (!(e->buttons() & Qt::LeftButton)
+			|| !Tele::GiftSelectionActive(this)) {
+			cancelDragging();
+			return;
+		}
+		if (!_rangeSelection.enabled
+			&& (e->globalPos() - _rangeSelection.start).manhattanLength()
+				> QApplication::startDragDistance()) {
+			_rangeSelection.enabled = true;
+		}
+		if (_rangeSelection.enabled) {
+			updateRangeSelection(e->globalPos());
+		}
+		e->accept();
+		return;
+	}
 	if (_dragging.index < 0) {
 		updateSelected();
 		return;
@@ -2179,6 +2398,29 @@ void InnerWidget::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void InnerWidget::mouseReleaseEvent(QMouseEvent *e) {
+	if (_rangeSelection.anchor >= 0) {
+		if (e->button() != Qt::LeftButton) {
+			return;
+		}
+		const auto dragged = _rangeSelection.enabled;
+		const auto pressed = _pressedIndex;
+		if (dragged) {
+			updateRangeSelection(e->globalPos());
+		}
+		_rangeSelection = {};
+		_pressedIndex = -1;
+		Tele::GiftSelectionDragEnd(this);
+		_scrollAnimation.stop();
+		if (mouseGrabber() == this) {
+			releaseMouse();
+		}
+		const auto index = giftFromGlobalPos(e->globalPos());
+		if (!dragged && index >= 0 && index == pressed) {
+			showGift(index);
+		}
+		e->accept();
+		return;
+	}
 	const auto pressedIndex = base::take(_pressedIndex);
 	if (mouseGrabber() == this) {
 		releaseMouse();
@@ -2270,6 +2512,39 @@ void InnerWidget::mouseReleaseEvent(QMouseEvent *e) {
 	}
 }
 
+void InnerWidget::updateRangeSelection(QPoint global) {
+	if (!_perRow
+		|| _rangeSelection.anchor < 0
+		|| _rangeSelection.anchor >= _list->size()
+		|| !Tele::GiftSelectionActive(this)) {
+		cancelDragging();
+		return;
+	}
+	_rangeSelection.position = global;
+	const auto extend = _delegate.buttonExtend();
+	const auto origin = posFromIndex(0) + QPoint(extend.left(), extend.top());
+	const auto point = mapFromGlobal(global) - origin;
+	const auto skip = st::giftBoxGiftSkip;
+	const auto row = std::clamp(
+		std::max(point.y(), 0) / (_single.height() + skip.y()),
+		0,
+		(int(_list->size()) - 1) / _perRow);
+	const auto column = std::clamp(
+		std::max(point.x(), 0) / (_single.width() + skip.x()),
+		0,
+		_perRow - 1);
+	const auto target = std::min(row * _perRow + column, int(_list->size()) - 1);
+	const auto anchor = _rangeSelection.anchor;
+	Tele::GiftSelectionDragUpdate(
+		this,
+		std::min(anchor, target),
+		std::max(anchor, target) + 1,
+		[=](int index) -> const Data::SavedStarGift& {
+			return (*_list)[index].gift;
+		});
+	checkForScrollAnimation();
+}
+
 void InnerWidget::updateSelected() {
 	if (_dragging.enabled) {
 		return;
@@ -2286,9 +2561,10 @@ int InnerWidget::giftFromGlobalPos(const QPoint &p) const {
 		return -1;
 	}
 	const auto padding = st::giftBoxPadding;
-	const auto vskip = (_collectionsTabs && !_collectionsTabs->isHidden())
+	const auto vskip = _teleTop
+		+ ((_collectionsTabs && !_collectionsTabs->isHidden())
 		? (padding.top() + _collectionsTabs->height() + padding.top())
-		: padding.bottom();
+		: padding.bottom());
 	const auto row = (l.y() >= vskip)
 		? ((l.y() - vskip) / (_single.height() + st::giftBoxGiftSkip.y()))
 		: -1;
@@ -2311,9 +2587,10 @@ QPoint InnerWidget::posFromIndex(int index) const {
 		return {};
 	}
 	const auto padding = st::giftBoxPadding;
-	const auto vskip = (_collectionsTabs && !_collectionsTabs->isHidden())
+	const auto vskip = _teleTop
+		+ ((_collectionsTabs && !_collectionsTabs->isHidden())
 		? (padding.top() + _collectionsTabs->height() + padding.top())
-		: padding.bottom();
+		: padding.bottom());
 	const auto available = width() - padding.left() - padding.right();
 	const auto skipw = st::giftBoxGiftSkip.x();
 	const auto skiph = st::giftBoxGiftSkip.y();
@@ -2388,13 +2665,15 @@ void InnerWidget::reorderCollections(
 }
 
 void InnerWidget::focusOutEvent(QFocusEvent *e) {
-	if (_dragging.enabled) {
+	if (_dragging.enabled || _rangeSelection.anchor >= 0) {
 		cancelDragging();
 	}
 	BoxContentDivider::focusOutEvent(e);
 }
 
 void InnerWidget::cancelDragging() {
+	_rangeSelection = {};
+	Tele::GiftSelectionDragEnd(this);
 	if (mouseGrabber() == this) {
 		releaseMouse();
 	}
@@ -2416,6 +2695,9 @@ void InnerWidget::updateScrollCallback() {
 	const auto oldTop = _scroll->scrollTop();
 	_scroll->scrollToY(oldTop + delta);
 	const auto newTop = _scroll->scrollTop();
+	if (_rangeSelection.enabled) {
+		updateRangeSelection(_rangeSelection.position);
+	}
 
 	if (newTop == 0 || newTop == _scroll->scrollTopMax()) {
 		_scrollAnimation.stop();
@@ -2424,24 +2706,31 @@ void InnerWidget::updateScrollCallback() {
 
 void InnerWidget::checkForScrollAnimation() {
 	const auto delta = deltaFromEdge();
-	if (!_scroll || !delta || _scrollAnimation.animating()) {
+	if (!_scroll || !delta) {
+		_scrollAnimation.stop();
+		return;
+	} else if (_scrollAnimation.animating()) {
 		return;
 	}
 	_scrollAnimation.start();
 }
 
 int InnerWidget::deltaFromEdge() {
-	if (!_dragging.enabled || _dragging.index < 0 || !_scroll) {
+	const auto selecting = _rangeSelection.enabled
+		&& _rangeSelection.anchor >= 0
+		&& Tele::GiftSelectionActive(this);
+	if ((!selecting && (!_dragging.enabled || _dragging.index < 0)) || !_scroll) {
 		return 0;
 	}
 
-	const auto mousePos = QCursor::pos();
+	const auto mousePos = selecting ? _rangeSelection.position : QCursor::pos();
 	const auto scrollGlobalRect = QRect(
 		_scroll->mapToGlobal(QPoint(0, 0)),
 		_scroll->size());
 
 	const auto scrollTop = scrollGlobalRect.top();
-	const auto scrollBottom = scrollGlobalRect.bottom();
+	const auto scrollBottom = scrollGlobalRect.bottom()
+		- (selecting ? Tele::GiftSelectionBottomSkip(this) : 0);
 
 	const auto scrollZone = 50;
 	const auto topDistance = mousePos.y() - scrollTop;

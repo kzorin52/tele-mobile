@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/text/text_options.h"
 #include "ui/painter.h"
 
@@ -270,7 +271,7 @@ void Folder::paintUserpic(
 	p.setBrush(overrideBg ? *overrideBg : st::historyPeerArchiveUserpicBg);
 	{
 		auto hq = PainterHighQualityEnabler(p);
-		p.drawEllipse(x, y, size, size);
+		Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 	}
 	if (size == st::defaultDialogRow.photoSize) {
 		const auto rect = QRect{ x, y, size, size };

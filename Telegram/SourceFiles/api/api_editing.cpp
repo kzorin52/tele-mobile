@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mtproto/mtproto_response.h"
+#include "tele/tele_upload_edit.h"
 #include "ui/boxes/confirm_box.h"
 
 namespace Api {
@@ -576,6 +577,9 @@ mtpRequestId EditTextMessage(
 			albumOrder,
 			done,
 			fail);
+	}
+	if (Tele::EditUploadingMessage(item, caption, done, fail)) {
+		return 0;
 	}
 	if (item->isWelcomeTemplate()) {
 		const auto history = item->history();

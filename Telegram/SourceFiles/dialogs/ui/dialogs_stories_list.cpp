@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/flat_set.h"
 #include "base/qt_signal_producer.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/effects/outline_segments.h"
 #include "ui/effects/round_checkbox.h"
 #include "ui/text/text_utilities.h"
@@ -645,7 +646,7 @@ void List::paint(
 			if (uploading && element->uploadFailed) {
 				p.setOpacity(failFadeProgress(id, now));
 				p.setPen(QPen(st::attentionButtonFg->c, line));
-				p.drawEllipse(outer);
+				Tele::DrawAvatarShape(p, outer);
 			} else {
 				const auto passed = (now - _uploadStarted)
 					% kUploadRotationDuration;
@@ -748,7 +749,7 @@ void List::paint(
 					p.setPen(QPen(gradient, line));
 				}
 				p.setBrush(Qt::NoBrush);
-				p.drawEllipse(outer);
+				Tele::DrawAvatarShape(p, outer);
 			} else {
 				validateSegments(itemFull, gradient, line, true);
 				Ui::PaintOutlineSegments(
@@ -793,7 +794,7 @@ void List::paint(
 			p.setCompositionMode(QPainter::CompositionMode_Source);
 			p.setPen(Qt::NoPen);
 			p.setBrush(st::transparent);
-			p.drawEllipse(rect);
+			Tele::DrawAvatarShape(p, rect);
 			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 		}
 		if (hasReadLine) {

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "data/data_session.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_shot_sharp.h"
 
 using namespace Images;
 
@@ -91,7 +92,7 @@ const QPixmap &Image::cached(
 		int h,
 		const Images::PrepareArgs &args,
 		bool single) const {
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (w <= 0 || !width() || !height()) {
 		w = width();
 	} else if (h <= 0) {
@@ -120,10 +121,10 @@ QPixmap Image::prepare(int w, int h, const Images::PrepareArgs &args) const {
 
 	auto outer = args.outer;
 	if (!isNull() || outer.isEmpty()) {
-		return Ui::PixmapFromImage(Prepare(_data, w, h, args));
+		return Ui::PixmapFromImage(Tele::ShotPrepare(_data, w, h, args));
 	}
 
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	const auto outerw = outer.width() * ratio;
 	const auto outerh = outer.height() * ratio;
 

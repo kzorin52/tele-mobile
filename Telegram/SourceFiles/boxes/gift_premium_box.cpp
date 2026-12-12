@@ -41,6 +41,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_form.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_gift_roll_number.h"
+#include "tele/tele_gifts.h"
 #include "ui/boxes/boost_box.h" // StartFireworks.
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/table_rows.h"
@@ -1508,6 +1510,7 @@ void AddStarGiftTable(
 		&& (entry.in || entry.bareGiftOwnerId == selfBareId);
 	const auto giftToChannel = entry.giftChannelSavedId
 		&& peerIsChannel(PeerId(entry.bareEntryOwnerId));
+	Tele::AddGiftIdRow(show, table, entry);
 
 	const auto tooltip = std::make_shared<TableRowTooltipData>(
 		TableRowTooltipData{ .parent = container });
@@ -1710,7 +1713,7 @@ void AddStarGiftTable(
 					? tr::lng_gift_unique_availability
 					: tr::lng_gift_availability_left)(
 						lt_count_decimal,
-						rpl::single(count * 1.),
+						::Tele::RollGiftCount(count, spinner),
 						lt_amount,
 						std::move(amount),
 						tr::marked)));

@@ -109,6 +109,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 #include "core/cached_webview_availability.h"
 #include "test/test_agent.h"
+#include "tele/tele_app_icons.h"
+#include "tele/tele_updater.h"
+#include "tele/tele_changelog.h"
+#include "tele/tele_badges.h"
+#include "tele/tele_reduce_motion.h"
+#include "tele/tele_list_keys.h"
+#include "tele/tele_mtp_console.h"
+#include "tele/tele_mtp_inspector.h"
+#include "tele/tele_counters.h"
+#include "tele/tele_download_cleanup.h"
+#include "tele/tele_bubble_padding.h"
+#include "tele/tele_demo.h"
+#include "tele/tele_freeze_watchdog.h"
+#include "tele/tele_options.h"
+#include "tele/tele_smooth_scroll.h"
+#include "tele/tele_start_menu.h"
+#include "tele/tele_silent.h"
+#include "tele/tele_window_corners.h"
+#include "tele/scripting/tele_script_hooks.h"
 
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
@@ -264,6 +283,7 @@ void Application::closeAdditionalWindows() {
 }
 
 Application::~Application() {
+	Tele::Scripting::FinishAppScripts();
 	if (_savedWindows) {
 		_savedWindows->writeNow();
 	}
@@ -318,8 +338,13 @@ void Application::run() {
 	_notifications = std::make_unique<Window::Notifications::System>();
 
 	startLocalStorage();
+	Tele::Demo::Prepare();
 
 	style::SetCustomFont(settings().customFontFamily());
+	style::SetCustomFontFix(Tele::FontFix());
+	if (Tele::ClassicOpenSans()) {
+		style::SetOpenSansFolder(u":/tele/fonts/"_q);
+	}
 	style::internal::StartFonts();
 
 	if (!Test::ApplyStartupOverrides()) {
@@ -350,6 +375,7 @@ void Application::run() {
 	QCoreApplication::instance()->installTranslator(_translator.get());
 
 	style::StartManager(cScale());
+	Tele::ApplyBubblePadding();
 	Ui::Accessible::Init();
 	Ui::InitTextOptions();
 	Ui::StartCachedCorners();
@@ -362,6 +388,20 @@ void Application::run() {
 	Media::Encode::ClearStaleTempFiles();
 	Storage::ClearStaleArchiveFiles();
 	Webview::ClearStaleTemporaryStorage();
+	Tele::StartUpdater();
+	Tele::StartChangelog();
+	Tele::StartBadges();
+	Tele::StartReduceMotion();
+	Tele::StartSmoothScroll();
+	Tele::StartListKeys();
+	Tele::StartMtpConsole();
+	Tele::StartFreezeWatchdog();
+	Tele::StartStartMenuShortcut();
+	Tele::StartSilent();
+	Tele::StartAppIcons(_lifetime);
+	Tele::StartDownloadCleanup(_lifetime);
+	Tele::StartRoundedWindowCorners();
+	Tele::Scripting::StartAppScripts(_lifetime);
 
 	if (MediaControlsManager::Supported()) {
 		_mediaControlsManager = std::make_unique<MediaControlsManager>();
@@ -685,7 +725,9 @@ void Application::activate() {
 			widget->setWindowState(state & ~Qt::WindowMinimized);
 		}
 		widget->setVisible(true);
-		widget->activateWindow();
+		if (!Tele::Demo::Active()) {
+			widget->activateWindow();
+		}
 		if (wasHidden) {
 			if (const auto session = window->sessionController()) {
 				session->content()->windowShown();
@@ -1271,7 +1313,7 @@ bool Application::preventsQuit(QuitReason reason) {
 }
 
 int Application::unreadBadge() const {
-	return _domain->unreadBadge();
+	return Tele::AppUnreadBadge(_domain->unreadBadge());
 }
 
 bool Application::unreadBadgeMuted() const {
@@ -1973,7 +2015,8 @@ bool Application::closeActiveWindow() {
 		|| Iv::Editor::CloseActiveWindow()
 		|| calls().closeCurrentActiveCall()
 		|| (_savedWindows && _savedWindows->closeActiveShell())
-		|| Wallet::CloseActiveWindow()) {
+		|| Wallet::CloseActiveWindow()
+		|| Tele::CloseActiveMtpPanel()) {
 		return true;
 	} else if (const auto window = activeWindow()) {
 		if (window->widget()->isActive()) {
@@ -1991,7 +2034,8 @@ bool Application::minimizeActiveWindow() {
 	} else if (_iv->minimizeActive()
 		|| Iv::Editor::MinimizeActiveWindow()
 		|| calls().minimizeCurrentActiveCall()
-		|| Wallet::MinimizeActiveWindow()) {
+		|| Wallet::MinimizeActiveWindow()
+		|| Tele::MinimizeActiveMtpPanel()) {
 		return true;
 	} else if (const auto window = activeWindow()) {
 		if (window->widget()->isActive()) {

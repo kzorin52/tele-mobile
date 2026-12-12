@@ -45,6 +45,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_panel.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_links.h"
+#include "tele/tele_options.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_ton_links.h"
 #include "window/window_session_controller_link_info.h"
 
 #include "styles/style_calls.h" // groupCallBoxLabel
@@ -511,6 +515,7 @@ void HiddenUrlClickHandler::Open(QString url, QVariant context) {
 		url = external;
 	}
 	url = Core::TryConvertUrlToLocal(url);
+	url = Tele::PrepareOpenedLink(url);
 	if (Core::InternalPassportOrOAuthLink(url)) {
 		return;
 	}
@@ -547,7 +552,8 @@ void HiddenUrlClickHandler::Open(QString url, QVariant context) {
 		auto openContext = context;
 		const auto forceConfirmation = my.forceExternalUrlConfirmation
 			&& my.ignoreIv;
-		const auto skipConfirmation = base::IsCtrlPressed();
+		const auto skipConfirmation = base::IsCtrlPressed()
+			|| Tele::NoLinkWarning();
 		if (forceConfirmation) {
 			my.forceExternalUrlConfirmation = false;
 			openContext = QVariant::fromValue(my);
@@ -956,8 +962,8 @@ void FormattedDateClickHandler::onClick(ClickContext context) const {
 		&st::menuIconSchedule);
 
 	const auto canForward = item
-		&& !item->forbidsForward()
-		&& item->history()->peer->allowsForwarding();
+		&& !Tele::ForbidsForward(item)
+		&& Tele::AllowsForwarding(item->history()->peer);
 	if (canForward) {
 		menu->addAction(
 			tr::lng_context_set_reminder(tr::now),
@@ -1016,6 +1022,9 @@ TonAddressClickHandler::TonAddressClickHandler(QString address)
 
 void TonAddressClickHandler::onClick(ClickContext context) const {
 	if (context.button != Qt::LeftButton) {
+		return;
+	}
+	if (Tele::OpenTonAddressInExplorer(_address)) {
 		return;
 	}
 	const auto my = context.other.value<ClickHandlerContext>();

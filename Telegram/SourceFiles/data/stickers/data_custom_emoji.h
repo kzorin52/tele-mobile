@@ -153,6 +153,11 @@ private:
 			DocumentId,
 			std::unique_ptr<Ui::CustomEmoji::Instance>>,
 		kSizeCount> _instances;
+	base::flat_map<
+		int,
+		std::unordered_map<
+			DocumentId,
+			std::unique_ptr<Ui::CustomEmoji::Instance>>> _teleSizedSetIcons;
 	std::array<
 		base::flat_map<
 			DocumentId,

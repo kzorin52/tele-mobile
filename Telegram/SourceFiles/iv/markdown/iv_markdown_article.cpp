@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/markdown/iv_markdown_media_reuse.h"
 #include "iv/markdown/iv_markdown_prepare_links.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_custom_emoji.h"
 #include "ui/style/style_core_color.h"
 #include "ui/style/style_core_scale.h"
 #include "ui/text/text_extended_data.h"
@@ -26,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_math.h"
 #include "ui/basic_click_handlers.h"
 #include "ui/dynamic_image.h"
+#include "tele/tele_table_selection.h"
 
 #include "styles/style_iv.h"
 #include "styles/style_widgets.h"
@@ -3924,9 +3926,11 @@ public:
 		const PreparedEditSelection *structuralSelection) const;
 
 	[[nodiscard]] std::vector<RichPage::Block> richPageSliceForSelection(
-		MarkdownArticleSelection selection) const;
+		MarkdownArticleSelection selection,
+		const MarkdownArticleSelectionEndpoints *endpoints) const;
 
 	[[nodiscard]] bool richPageRtl() const;
+	[[nodiscard]] QRect sourceBlockRect(const PreparedEditBlockPath &path);
 
 	[[nodiscard]] bool highlightProcessDone(
 		Spellchecker::HighlightProcessId processId);
@@ -4703,6 +4707,14 @@ MarkdownArticleHitTestResult MarkdownArticle::Impl::hitTest(
 		QPoint point,
 		Ui::Text::StateRequest::Flags flags) const {
 	auto result = hitTestSegments(point, flags);
+	if (result.inlineButton) {
+		const auto custom = dynamic_cast<Ui::Text::CustomEmojiClickHandler*>(
+			result.state.link.get());
+		if (custom && Tele::CustomEmojiClickable(custom->entityData())) {
+			result.inlineButton = std::nullopt;
+			result.buttonUrl = QString();
+		}
+	}
 	if ((flags & Ui::Text::StateRequest::Flag::LookupLink)
 		&& !result.state.link
 		&& !result.preparedLink
@@ -5333,6 +5345,11 @@ bool MarkdownArticle::Impl::selectionContains(
 		.selection = selection,
 		.endpoints = endpoints,
 	};
+	if (const auto inRange = Tele::TableCellRangeContains(
+			selectionState,
+			segment->index)) {
+		return *inRange;
+	}
 	if (segment->tableSegmentIndex >= 0
 		&& TableSegmentSelected(selectionState, segment->tableSegmentIndex)) {
 		return true;
@@ -5369,18 +5386,26 @@ TextForMimeData MarkdownArticle::Impl::textForSelection(
 }
 
 std::vector<RichPage::Block> MarkdownArticle::Impl::richPageSliceForSelection(
-		MarkdownArticleSelection selection) const {
+		MarkdownArticleSelection selection,
+		const MarkdownArticleSelectionEndpoints *endpoints) const {
 	if (!_content.richPage) {
 		return {};
 	}
 	return RichPageBlocksForSelectedSegments(
 		*_content.richPage,
 		_segments,
-		selection);
+		selection,
+		endpoints);
 }
 
 bool MarkdownArticle::Impl::richPageRtl() const {
 	return _content.richPage && _content.richPage->rtl;
+}
+
+QRect MarkdownArticle::Impl::sourceBlockRect(
+		const PreparedEditBlockPath &path) {
+	const auto block = FindLaidOutArticleBlockByPath(&_blocks, path);
+	return block ? block->outer : QRect();
 }
 
 bool MarkdownArticle::Impl::highlightProcessDone(
@@ -7288,6 +7313,11 @@ QRect MarkdownArticle::segmentRect(int segmentIndex) const {
 	return _impl->segmentRect(segmentIndex);
 }
 
+QRect MarkdownArticle::sourceBlockRect(
+		const PreparedEditBlockPath &path) const {
+	return _impl->sourceBlockRect(path);
+}
+
 std::vector<MarkdownArticleMediaGeometry>
 MarkdownArticle::mediaBlockGeometries() const {
 	return _impl->mediaBlockGeometries();
@@ -7398,8 +7428,9 @@ TextForMimeData MarkdownArticle::textForSelection(
 }
 
 std::vector<RichPage::Block> MarkdownArticle::richPageSliceForSelection(
-		MarkdownArticleSelection selection) const {
-	return _impl->richPageSliceForSelection(selection);
+		MarkdownArticleSelection selection,
+		const MarkdownArticleSelectionEndpoints *endpoints) const {
+	return _impl->richPageSliceForSelection(selection, endpoints);
 }
 
 bool MarkdownArticle::richPageRtl() const {

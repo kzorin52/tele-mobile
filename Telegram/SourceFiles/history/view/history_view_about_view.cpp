@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/business/settings_chat_intro.h"
 #include "settings/sections/settings_credits.h" // BuyStarsHandler
 #include "settings/sections/settings_premium.h"
+#include "tele/tele_invisible.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/premium_stars.h"
 #include "ui/image/image_location_factory.h"
@@ -265,10 +266,11 @@ auto GenerateChatIntro(
 				return;
 			}
 			push(std::make_unique<MediaGenericTextPart>(
-				std::move(text),
+				Tele::WithHiddenChars(std::move(text)),
 				margins,
 				st::defaultTextStyle,
-				links));
+				links,
+				Tele::HiddenCharsContext()));
 		};
 		const auto title = data.customPhrases()
 			? data.title

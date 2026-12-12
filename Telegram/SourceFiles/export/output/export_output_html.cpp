@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "countries/countries_instance.h"
 #include "export/data/export_data_types.h"
 #include "export/output/export_output_result.h"
+#include "tele/tele_export.h"
 #include "ui/grouped_layout_geometry.h"
 #include "ui/text/format_values.h"
 
@@ -3933,7 +3934,7 @@ auto HtmlWriter::Wrap::pushMessage(
 			dialog,
 			basePath,
 			"This message is not supported by this version "
-			"of Telegram Desktop. Please update the application.") };
+			"of tele. Please update the application.") };
 	}
 
 	const auto wrapReplyToLink = [&](const QByteArray &text) {
@@ -6447,6 +6448,7 @@ Result HtmlWriter::writeDialogStart(const Data::DialogInfo &data) {
 	_chat = fileWithRelativePath(data.relativePath + messagesFile(0));
 	_chatFileEmpty = true;
 	_messagesCount = 0;
+	_messagesInFile = Tele::ExportMessagesInFile(kMessagesInFile);
 	_dateMessageId = 0;
 	_lastMessageInfo = nullptr;
 	_lastMessageIdsPerFile.clear();
@@ -6462,7 +6464,7 @@ Result HtmlWriter::writeDialogSlice(const Data::MessagesSlice &data) {
 		return wrapMessageLink(messageId, text);
 	};
 	auto oldIndex = (_messagesCount > 0)
-		? ((_messagesCount - 1) / kMessagesInFile)
+		? ((_messagesCount - 1) / _messagesInFile)
 		: 0;
 	auto previous = _lastMessageInfo.get();
 	auto saved = std::optional<MessageInfo>();
@@ -6471,7 +6473,7 @@ Result HtmlWriter::writeDialogSlice(const Data::MessagesSlice &data) {
 		if (Data::SkipMessageByDate(message, _settings)) {
 			continue;
 		}
-		const auto newIndex = (_messagesCount / kMessagesInFile);
+		const auto newIndex = (_messagesCount / _messagesInFile);
 		if (oldIndex != newIndex) {
 			if (const auto result = _chat->writeBlock(block); !result) {
 				return result;

@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_compact_folders.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
@@ -285,7 +286,8 @@ void FolderFavoriteButton::paintEvent(QPaintEvent *e) {
 	using Mode = Ui::ChatsFiltersTabsMode;
 	const auto mode = tabsMode();
 	if (_thumbnail && mode != Mode::TextOnly) {
-		const auto size = st::foldersFavorite.width();
+		const auto size = Tele::FolderBarIconSize(
+			st::foldersFavorite.width());
 		const auto x = (width() - size) / 2;
 		const auto y = (_st.iconPosition.y() < 0)
 			? (height() - size) / 2

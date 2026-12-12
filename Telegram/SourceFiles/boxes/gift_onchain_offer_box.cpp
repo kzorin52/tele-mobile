@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_session_served.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_password.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
@@ -850,6 +851,15 @@ void ShowGiftOnchainOfferReview(
 		FullMsgId itemId) {
 	const auto terms = LookupOfferTerms(&controller->session(), itemId);
 	if (!terms) {
+		return;
+	} else if (::Tele::InterceptLocalPassword(
+			controller->uiShow(),
+			::Tele::LocalPasswordAction::SellGifts,
+			[weak = base::make_weak(controller), itemId] {
+				if (const auto strong = weak.get()) {
+					ShowGiftOnchainOfferReview(strong, itemId);
+				}
+			})) {
 		return;
 	} else if (!Data::PriceAfterSaleFee(terms->amount, terms->feeBps)) {
 		LOG(("API Error: Bad on-chain gift offer amount %1 with fee %2."

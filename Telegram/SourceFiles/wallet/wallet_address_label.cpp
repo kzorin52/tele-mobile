@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_address_label.h"
 
 #include "lang/lang_text_entity.h"
+#include "tele/tele_wallet_address.h"
 #include "ui/widgets/labels.h"
 
 namespace Wallet {
@@ -69,13 +70,13 @@ private:
 }
 
 [[nodiscard]] TextWithEntities DetailsAddressValue(const QStringList &lines) {
-	auto result = tr::marked(lines.join(QChar('\n')));
+	auto result = Tele::WalletAddressLines(lines);
 	if (result.empty()) {
 		return result;
 	}
 	// WHY: a Code entity spanning newlines gets no click handler, so one
 	// link over all lines makes the whole address a single press target.
-	result.entities.push_back({
+	result.entities.push_front({
 		EntityType::Code,
 		0,
 		int(result.text.size()),
@@ -91,6 +92,7 @@ AddressLabel::AddressLabel(
 : FlatLabel(parent, st)
 , _address(address)
 , _link(std::make_shared<LambdaClickHandler>(std::move(clicked))) {
+	Tele::SetupWalletAddressColors(this);
 	setLines(DetailsAddressLines(_address, st.style.font->monospace(), 0));
 	_unwrappedWidth = textMaxWidth();
 	_refreshing = false;

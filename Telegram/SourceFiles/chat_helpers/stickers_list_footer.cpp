@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/painter.h"
 #include "ui/rect_part.h"
+#include "tele/tele_pin_sets.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -954,6 +955,14 @@ bool StickersListFooter::eventHook(QEvent *e) {
 			&& (_pressed == SpecialOver::None)) {
 			scrollByWheelEvent(static_cast<QWheelEvent*>(e));
 		}
+	} else if (e->type() == QEvent::ContextMenu
+		&& v::is<IconId>(_selected)
+		&& Tele::ShowPinSetMenu(
+			this,
+			st().menu,
+			_session,
+			_icons[v::get<IconId>(_selected).index].setId)) {
+		return true;
 	}
 	return InnerFooter::eventHook(e);
 }

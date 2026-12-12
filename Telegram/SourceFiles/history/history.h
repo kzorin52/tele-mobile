@@ -51,6 +51,13 @@ namespace HistoryView {
 class Element;
 } // namespace HistoryView
 
+namespace Tele {
+void MoveSentToBottom(not_null<HistoryItem*> item);
+void ReinsertDeleted(not_null<HistoryItem*> item);
+std::vector<not_null<HistoryItem*>> HistoryLoadedItems(
+	not_null<History*> history);
+} // namespace Tele
+
 enum class NewMessageType {
 	Unread,
 	Last,
@@ -584,6 +591,10 @@ private:
 	void applyStreamedDraftFinish(not_null<HistoryItem*> item);
 
 	friend class Data::SponsoredMessages;
+	friend void Tele::MoveSentToBottom(not_null<HistoryItem*> item);
+	friend void Tele::ReinsertDeleted(not_null<HistoryItem*> item);
+	friend std::vector<not_null<HistoryItem*>> Tele::HistoryLoadedItems(
+		not_null<History*> history);
 	not_null<HistoryItem*> addNewInTheMiddle(
 		not_null<HistoryItem*> item,
 		int blockIndex,

@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/swipe_handler_data.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/scroll_area.h"
+#include "tele/tele_options.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
@@ -253,7 +254,9 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 				* state->finishByTopData.speedRatio;
 			if (!state->finishByTopData.callback
 				|| (state->finishByTopData.msgBareId == kMsgBareIdSwipeBack
-					&& !base::Platform::IsSwipeBackEnabled())) {
+					&& !base::Platform::IsSwipeBackEnabled())
+				|| (state->finishByTopData.msgBareId == kMsgBareIdSwipeBack
+					&& Tele::NoSwipeBack())) {
 				setOrientation(Qt::Vertical);
 			}
 		};

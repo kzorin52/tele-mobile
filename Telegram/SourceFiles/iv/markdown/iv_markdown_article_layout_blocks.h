@@ -112,6 +112,8 @@ struct LaidOutBlock {
 	std::vector<PreparedLink> codeLinks;
 	QString labelText;
 	QString codeLanguage;
+	int codeLineStart = 0;
+	int codeLineTotal = 0;
 	std::optional<PreparedLink> preparedLink;
 	ClickHandlerPtr preparedLinkHandler;
 	PreparedPlaceholderBlockId placeholderId;

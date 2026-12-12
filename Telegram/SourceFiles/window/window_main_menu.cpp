@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_stories.h"
 #include "data/data_user.h"
 #include "info/profile/info_profile_badge.h"
+#include "tele/tele_account_badges.h"
 #include "info/profile/info_profile_emoji_status_panel.h"
 #include "info/stories/info_stories_widget.h"
 #include "info/info_memento.h"
@@ -67,6 +68,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_main_menu_helpers.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_build.h"
+#include "tele/tele_counters.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_gift_studio_menu.h"
+#include "tele/tele_money_incoming.h"
+#include "tele/tele_new_settings.h"
+#include "tele/tele_side_menu.h"
+#include "tele/tele_streamer_mode.h"
+#include "tele/scripting/tele_script_menus_ui.h"
 
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_menu_icons.h"
@@ -324,6 +334,10 @@ MainMenu::MainMenu(
 	[=] { return controller->isGifPausedAtLeastFor(GifPauseReason::Layer); },
 	kPlayStatusLimit,
 	Info::Profile::BadgeType::Premium))
+, _teleBadges(std::make_unique<Tele::CoverBadges>(
+	this,
+	controller->session().user(),
+	[=] { return controller->isGifPausedAtLeastFor(GifPauseReason::Layer); }))
 , _scroll(this, st::defaultSolidScroll)
 , _inner(_scroll->setOwnedWidget(
 	object_ptr<Ui::VerticalLayout>(_scroll.data())))
@@ -384,8 +398,8 @@ MainMenu::MainMenu(
 	parentResized();
 
 	_telegram->setMarkedText(tr::link(
-		u"Telegram Desktop"_q,
-		u"https://desktop.telegram.org"_q));
+		u"tele"_q,
+		u"https://github.com/nitreojs/tele"_q));
 	_telegram->setLinksTrusted();
 	// The canary version is too long for the "Version {version}" form.
 	_version->setMarkedText(
@@ -397,6 +411,8 @@ MainMenu::MainMenu(
 					lt_version,
 					currentVersionShortText()),
 			1) // Link 1.
+		.append(u" \u00B7 "_q)
+		.append(tr::link(Tele::BuildLabel(), 3))
 		.append(QChar(' '))
 		.append(QChar(8211))
 		.append(QChar(' '))
@@ -409,10 +425,16 @@ MainMenu::MainMenu(
 		std::make_shared<LambdaClickHandler>([=] {
 			controller->show(Box(AboutBox));
 		}));
+	_version->setLink(
+		3,
+		std::make_shared<LambdaClickHandler>([=] {
+			Tele::ShowWhatsNew(controller);
+		}));
 
 	rpl::combine(
 		_toggleAccounts->rightSkipValue(),
-		rpl::single(rpl::empty) | rpl::then(_badge->updated())
+		rpl::single(rpl::empty) | rpl::then(
+			rpl::merge(_badge->updated(), _teleBadges->updated()))
 	) | rpl::on_next([=] {
 		moveBadge();
 	}, lifetime());
@@ -469,19 +491,19 @@ MainMenu::MainMenu(
 MainMenu::~MainMenu() = default;
 
 void MainMenu::moveBadge() {
-	if (!_badge->widget()) {
-		return;
-	}
+	const auto nameLeft = st::mainMenuCoverNameLeft + _teleBadges->leftSkip();
+	const auto badge = _badge->widget() ? _badge->widget()->width() : 0;
 	const auto available = width()
-		- st::mainMenuCoverNameLeft
+		- nameLeft
 		- _toggleAccounts->rightSkip()
-		- _badge->widget()->width();
-	const auto left = st::mainMenuCoverNameLeft
+		- badge
+		- _teleBadges->rightWidth();
+	const auto left = nameLeft
 		+ std::min(_name.maxWidth() + st::semiboldFont->spacew, available);
-	_badge->move(
-		left,
-		st::mainMenuCoverNameTop,
-		st::mainMenuCoverNameTop + st::semiboldFont->height);
+	const auto top = st::mainMenuCoverNameTop;
+	const auto bottom = top + st::semiboldFont->height;
+	_badge->move(left, top, bottom);
+	_teleBadges->move(st::mainMenuCoverNameLeft, left + badge, top, bottom);
 }
 
 void MainMenu::setupArchive() {
@@ -511,6 +533,7 @@ void MainMenu::setupArchive() {
 			&& controller->session().settings().archiveInMainMenu();
 	};
 
+	Tele::MarkSideMenuItem(_menu, u"archive"_q);
 	const auto wrap = _menu->add(
 		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
 			_menu,
@@ -545,6 +568,10 @@ void MainMenu::setupArchive() {
 				.section = Dialogs::EntryState::Section::ContextMenu,
 			},
 			Ui::Menu::CreateAddActionCallback(_contextMenu));
+		Tele::AddSideMenuRowActions(
+			_contextMenu.get(),
+			u"archive"_q,
+			_controller);
 		_contextMenu->popup(QCursor::pos());
 	}, button->lifetime());
 
@@ -688,6 +715,7 @@ void MainMenu::setupMenu() {
 		return result->entity();
 	};
 	if (!_controller->session().supportMode()) {
+		Tele::MarkSideMenuItem(_menu, u"my_profile"_q);
 		_menu->add(
 			CreateButtonWithIcon(
 				_menu,
@@ -699,12 +727,14 @@ void MainMenu::setupMenu() {
 				Info::Stories::MakeMyProfile(controller->session().user()));
 		});
 
+		Tele::MarkSideMenuItem(_menu, u"bots"_q);
 		SetupMenuBots(_menu, controller);
 
 		_menu->add(
 			object_ptr<Ui::PlainShadow>(_menu),
 			{ 0, st::mainMenuSkip, 0, st::mainMenuSkip });
 
+		Tele::MarkSideMenuItem(_menu, u"new_group"_q);
 		AddMyChannelsBox(addAction(
 			tr::lng_create_group_title(),
 			{ &st::menuIconGroups }
@@ -714,6 +744,7 @@ void MainMenu::setupMenu() {
 			}
 		});
 
+		Tele::MarkSideMenuItem(_menu, u"new_channel"_q);
 		AddMyChannelsBox(addAction(
 			tr::lng_create_channel_title(),
 			{ &st::menuIconChannel }
@@ -723,18 +754,21 @@ void MainMenu::setupMenu() {
 			}
 		});
 
+		Tele::MarkSideMenuItem(_menu, u"contacts"_q);
 		addAction(
 			tr::lng_menu_contacts(),
 			{ &st::menuIconUserShow }
 		)->setClickedCallback([=] {
 			controller->show(PrepareContactsBox(controller));
 		});
+		Tele::MarkSideMenuItem(_menu, u"calls"_q);
 		addAction(
 			tr::lng_menu_calls(),
 			{ &st::menuIconPhone }
 		)->setClickedCallback([=] {
 			::Calls::ShowCallsBox(controller);
 		});
+		Tele::MarkSideMenuItem(_menu, u"saved"_q);
 		addAction(
 			tr::lng_saved_messages(),
 			{ &st::menuIconSavedMessages }
@@ -742,19 +776,30 @@ void MainMenu::setupMenu() {
 			controller->showPeerHistory(controller->session().user());
 		});
 		const auto session = &controller->session();
-		addBadgedAction(
-			tr::lng_wallet_menu(),
-			{ &st::walletMenuIcon },
-			session->appConfig().value(
-			) | rpl::map([=] {
-				return session->appConfig().walletAvailable();
-			}) | rpl::distinct_until_changed(),
-			QDate(2026, 10, 9),
-			14
-		)->setClickedCallback([=] {
+		Tele::MarkSideMenuItem(_menu, u"money"_q);
+		const auto wallet = _menu->add(
+			object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
+				_menu,
+				CreateButtonWithIcon(
+					_menu,
+					tr::lng_wallet_menu(),
+					st::mainMenuButton,
+					{ &st::walletMenuIcon })));
+		wallet->toggleOn(session->appConfig().value(
+		) | rpl::map([=] {
+			return session->appConfig().walletAvailable();
+		}) | rpl::distinct_until_changed());
+		wallet->finishAnimating();
+		wallet->entity()->setClickedCallback([=] {
 			controller->window().hideSettingsAndLayer();
 			Wallet::ShowWallet(session);
 		});
+		Tele::AddMoneyIncomingBadge(
+			wallet->entity(),
+			session,
+			tr::lng_wallet_menu(),
+			st::mainMenuButton);
+		Tele::MarkSideMenuItem(_menu, u"news"_q);
 		const auto showNews = [=](Qt::KeyboardModifiers modifiers) {
 			controller->window().hideSettingsAndLayer();
 			if (!(modifiers & Qt::ControlModifier)) {
@@ -783,6 +828,7 @@ void MainMenu::setupMenu() {
 					showNews(Qt::ControlModifier);
 				},
 				&st::menuIconNewWindow);
+			Tele::AddSideMenuRowActions(menu, u"news"_q, controller);
 		});
 	} else {
 		addAction(
@@ -808,6 +854,7 @@ void MainMenu::setupMenu() {
 			_controller->session().supportTemplates().reload();
 		});
 	}
+	Tele::MarkSideMenuItem(_menu, u"settings"_q);
 	addAction(
 		tr::lng_menu_settings(),
 		{ &st::menuIconSettings }
@@ -815,6 +862,7 @@ void MainMenu::setupMenu() {
 		controller->showSettings();
 	});
 
+	Tele::MarkSideMenuItem(_menu, u"night_mode"_q);
 	_nightThemeToggle = addAction(
 		tr::lng_menu_night_mode(),
 		{ &st::menuIconNightMode }
@@ -853,6 +901,12 @@ void MainMenu::setupMenu() {
 			_nightThemeSwitches.fire_copy(*darkMode);
 		}
 	}, _nightThemeToggle->lifetime());
+
+	Tele::AddMainMenuItems(_menu, controller);
+	Tele::Scripting::AddScriptMainMenuItems(_menu, controller, [=] {
+		closeLayer();
+	});
+	Tele::ApplySideMenuLayout(_menu, controller);
 }
 
 void MainMenu::resizeEvent(QResizeEvent *e) {
@@ -968,9 +1022,11 @@ void MainMenu::drawName(QPainter &p) {
 	p.setPen(st::windowBoldFg);
 	_name.drawLeftElided(
 		p,
-		st::mainMenuCoverNameLeft,
+		st::mainMenuCoverNameLeft + _teleBadges->leftSkip(),
 		st::mainMenuCoverNameTop,
 		(widthText
+			- _teleBadges->leftSkip()
+			- _teleBadges->rightWidth()
 			- (_badge->widget()
 				? (st::semiboldFont->spacew + _badge->widget()->width())
 				: 0)),
@@ -1017,7 +1073,7 @@ OthersUnreadState OtherAccountsUnreadStateCurrent(
 	for (const auto &[index, account] : domain.accounts()) {
 		if (account.get() == current) {
 			continue;
-		} else if (const auto session = account->maybeSession()) {
+		} else if (const auto session = Tele::CountedSession(account.get())) {
 			counter += session->data().unreadWithMentionsBadge();
 			if (!session->data().unreadWithMentionsBadgeMuted()) {
 				allMuted = false;

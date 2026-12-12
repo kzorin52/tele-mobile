@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_drafts.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "tele/tele_options.h"
 #include "export/export_settings.h"
 #include "history/history.h"
 #include "lang/lang_keys.h"
@@ -65,6 +66,7 @@ constexpr auto kSinglePeerTypeChat = qint32(8 + 2);
 constexpr auto kSinglePeerTypeChannel = qint32(8 + 3);
 constexpr auto kSinglePeerTypeSelf = qint32(4);
 constexpr auto kSinglePeerTypeEmpty = qint32(0);
+constexpr auto kTeleExportSettingsTag = quint32(0x7E1E0E01);
 constexpr auto kMultiDraftTagOld = quint64(0xFFFF'FFFF'FFFF'FF01ULL);
 constexpr auto kMultiDraftCursorsTagOld = quint64(0xFFFF'FFFF'FFFF'FF02ULL);
 constexpr auto kMultiDraftTag = quint64(0xFFFF'FFFF'FFFF'FF03ULL);
@@ -1288,7 +1290,8 @@ void EnumerateDrafts(
 					key.topicRootId(),
 					key.monoforumPeerId()));
 			const auto cloud = (i != end(map)) ? i->second.get() : nullptr;
-			if (Data::DraftsAreEqual(draft.get(), cloud)) {
+			if (Data::DraftsAreEqual(draft.get(), cloud)
+				&& !Tele::LocalDrafts()) {
 				continue;
 			}
 		}
@@ -1816,6 +1819,10 @@ void Account::readDraftsWithCursorsLegacy(
 
 bool Account::hasDraftCursors(PeerId peer) {
 	return _draftCursorsMap.contains(peer);
+}
+
+bool Account::hasDraft(PeerId peer) {
+	return _draftsMap.contains(peer);
 }
 
 void Account::writeFileLocation(MediaKey location, const Core::FileLocation &local) {
@@ -2718,26 +2725,22 @@ void Account::readFavedStickers() {
 void Account::readArchivedStickers() {
 	DEBUG_LOG(("Init: Read archived stickers."));
 
-	// TODO: refactor to support for multiple accounts.
-	static bool archivedStickersRead = false;
-	if (!archivedStickersRead) {
+	if (!_archivedStickersRead) {
 		readStickerSets(
 			_archivedStickersKey,
 			&_owner->session().data().stickers().archivedSetsOrderRef());
-		archivedStickersRead = true;
+		_archivedStickersRead = true;
 	}
 }
 
 void Account::readArchivedMasks() {
 	DEBUG_LOG(("Init: Read archived masks."));
 
-	// TODO: refactor to support for multiple accounts.
-	static bool archivedMasksRead = false;
-	if (!archivedMasksRead) {
+	if (!_archivedMasksRead) {
 		readStickerSets(
 			_archivedMasksKey,
 			&_owner->session().data().stickers().archivedMaskSetsOrderRef());
-		archivedMasksRead = true;
+		_archivedMasksRead = true;
 	}
 }
 
@@ -3011,6 +3014,9 @@ void Account::writeExportSettings(const Export::Settings &settings) {
 		&& settings.fullChats == check.fullChats
 		&& settings.media.types == check.media.types
 		&& settings.media.sizeLimit == check.media.sizeLimit
+		&& settings.media.totalLimitEnabled == check.media.totalLimitEnabled
+		&& settings.media.totalLimit == check.media.totalLimit
+		&& settings.media.storiesFollow == check.media.storiesFollow
 		&& settings.path == check.path
 		&& settings.format == check.format
 		&& settings.availableAt == check.availableAt
@@ -3028,7 +3034,8 @@ void Account::writeExportSettings(const Export::Settings &settings) {
 	}
 	quint32 size = sizeof(quint32) * 6
 		+ Serialize::stringSize(settings.path)
-		+ sizeof(qint32) * 2 + sizeof(quint64);
+		+ sizeof(qint32) * 2 + sizeof(quint64)
+		+ sizeof(quint32) * 2 + sizeof(qint64);
 	EncryptedDescriptor data(size);
 	data.stream
 		<< quint32(settings.types)
@@ -3061,6 +3068,11 @@ void Account::writeExportSettings(const Export::Settings &settings) {
 	});
 	data.stream << qint32(settings.singlePeerFrom);
 	data.stream << qint32(settings.singlePeerTill);
+	data.stream
+		<< kTeleExportSettingsTag
+		<< quint32((settings.media.totalLimitEnabled ? 1 : 0)
+			| (settings.media.storiesFollow ? 2 : 0))
+		<< qint64(settings.media.totalLimit);
 
 	FileWriteDescriptor file(_exportSettingsKey, _basePath);
 	file.writeEncrypted(data, _localKey);
@@ -3117,7 +3129,28 @@ Export::Settings Account::readExportSettings() {
 	if (!file.stream.atEnd()) {
 		file.stream >> singlePeerFrom >> singlePeerTill;
 	}
+	auto teleTag = quint32(), teleFlags = quint32();
+	auto teleTotalLimit = qint64(-1);
+	if (!file.stream.atEnd()
+		&& file.stream.status() == QDataStream::Ok) {
+		file.stream >> teleTag;
+		if (teleTag == kTeleExportSettingsTag) {
+			file.stream >> teleFlags >> teleTotalLimit;
+		}
+		if (file.stream.status() != QDataStream::Ok
+			|| teleTag != kTeleExportSettingsTag) {
+			// Unknown trailing data: keep the upstream part.
+			file.stream.resetStatus();
+			teleFlags = 0;
+			teleTotalLimit = -1;
+		}
+	}
 	auto result = Export::Settings();
+	result.media.totalLimitEnabled = (teleFlags & 1) != 0;
+	result.media.storiesFollow = (teleFlags & 2) != 0;
+	if (teleTotalLimit > 0) {
+		result.media.totalLimit = teleTotalLimit;
+	}
 	result.types = Export::Settings::Types::from_raw(types);
 	result.fullChats = Export::Settings::Types::from_raw(fullChats);
 	result.media.types = Export::MediaSettings::Types::from_raw(mediaTypes);

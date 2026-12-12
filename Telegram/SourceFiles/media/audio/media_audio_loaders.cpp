@@ -343,7 +343,7 @@ void Loaders::loadData(AudioMsgId audio, crl::time positionMs) {
 	alSourcef(
 		track->stream.source,
 		AL_GAIN,
-		ComputeVolume(type) * track->volume);
+		ComputeVolume(type, track->category) * track->volume);
 	if (!internal::audioCheckError()) {
 		setStoppedState(track, State::StoppedAtError);
 		emitError(type);

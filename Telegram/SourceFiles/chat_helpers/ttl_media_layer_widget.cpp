@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_instance.h"
 #include "platform/platform_specific.h"
+#include "tele/tele_options.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/path_shift_gradient.h"
@@ -39,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
+#include "tele/tele_secret_media.h"
 
 #include <QtGui/QPainter>
 
@@ -447,7 +449,8 @@ void PreviewWrap::paintElement(QPainter &p) {
 	const auto document = media ? media->document() : nullptr;
 	if (document
 		&& document->isVideoMessage()
-		&& _item->isIncomingUnreadMedia()) {
+		&& _item->isIncomingUnreadMedia()
+		&& !Tele::KeepsSecretMedia(_item)) {
 		context.skipDrawingParts
 			= Ui::ChatPaintContext::SkipDrawingParts::Content;
 	}
@@ -562,7 +565,9 @@ void ShowTTLMediaLayerWidget(
 				}
 				data->markMediaRead(document);
 			}
-			item->clearMediaAsExpired();
+			if (!Tele::KeepsSecretMedia(item)) {
+				item->clearMediaAsExpired();
+			}
 		}, stops);
 	}
 	auto preview = base::make_unique_q<PreviewWrap>(
@@ -590,7 +595,7 @@ void ShowTTLMediaLayerWidget(
 	});
 	Core::App().screenshotProtection().addContentReason(
 		controller->widget(),
-		rpl::single(true),
+		rpl::single(!Tele::ScreenshotSecretMedia()),
 		layer->lifetime());
 	base::install_event_filter(layer.get(), [=](not_null<QEvent*> e) {
 		if (e->type() == QEvent::KeyPress) {

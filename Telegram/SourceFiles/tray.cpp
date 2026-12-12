@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_notifications_manager.h"
 #include "platform/platform_specific.h"
 #include "tray_accounts_menu.h"
+#include "tele/scripting/tele_script_menus_ui.h"
+#include "tele/tele_tray_menu.h"
 
 #include <QtWidgets/QApplication>
 
@@ -64,6 +66,16 @@ void Tray::create() {
 		[=] { rebuildMenu(); },
 		_tray.lifetime());
 
+	Tele::Scripting::ScriptTrayMenuChanges(
+	) | rpl::on_next([=] {
+		rebuildMenu();
+	}, _tray.lifetime());
+
+	Tele::TrayMenuLayoutChanges(
+	) | rpl::on_next([=] {
+		rebuildMenu();
+	}, _tray.lifetime());
+
 	_tray.iconClicks(
 	) | rpl::on_next([=] {
 		const auto skipTrayClick = (_lastTrayClickTime > 0)
@@ -80,6 +92,19 @@ void Tray::create() {
 void Tray::rebuildMenu() {
 	_tray.destroyMenu();
 	_tray.createMenu();
+
+	if (Tele::FillTrayMenu(_tray, {
+		.textUpdates = [=] { return _textUpdates.events(); },
+		.windowActive = [=] {
+			_activeForTrayIconAction = Core::App().isActiveForTrayMenu();
+			return _activeForTrayIconAction;
+		},
+		.showHide = [=] { _minimizeMenuItemClicks.fire({}); },
+		.toggleNotifications = [=] { toggleSoundNotifications(); },
+	})) {
+		updateMenuText();
+		return;
+	}
 
 	{
 		auto minimizeText = _textUpdates.events(
@@ -107,6 +132,8 @@ void Tray::rebuildMenu() {
 			std::move(notificationsText),
 			[=] { toggleSoundNotifications(); });
 	}
+
+	Tele::Scripting::FillScriptTrayMenu(_tray);
 
 	_tray.addAction(tr::lng_quit_from_tray(), [] { Core::Quit(); });
 

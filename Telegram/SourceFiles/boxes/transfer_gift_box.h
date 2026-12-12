@@ -56,6 +56,12 @@ void ShowTransferGiftBox(
 	std::shared_ptr<Data::UniqueGift> gift,
 	Data::SavedStarGiftId savedId,
 	bool shownOnProfile);
+void TransferUniqueGift(
+	not_null<Window::SessionController*> window,
+	not_null<PeerData*> to,
+	std::shared_ptr<Data::UniqueGift> gift,
+	Data::SavedStarGiftId savedId,
+	Fn<void(bool)> done);
 
 void ShowGiftSaleAcceptBox(
 	not_null<Window::SessionController*> controller,

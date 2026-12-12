@@ -23,6 +23,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_regex_search.h"
+#include "tele/tele_search_types.h"
 #include "ui/effects/show_animation.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
@@ -251,6 +253,7 @@ void ListController::setQuery(const QString &query) {
 struct List {
 	base::unique_qptr<Ui::RpWidget> container;
 	std::unique_ptr<ListController> controller;
+	Ui::ScrollArea *scroll = nullptr;
 };
 
 List CreateList(
@@ -262,6 +265,7 @@ List CreateList(
 		std::make_unique<ListController>(history),
 	};
 	const auto scroll = Ui::CreateChild<Ui::ScrollArea>(list.container.get());
+	list.scroll = scroll;
 
 	using Delegate = PeerListContentDelegateSimple;
 	const auto delegate = scroll->lifetime().make_state<Delegate>();
@@ -333,6 +337,7 @@ public:
 
 	void setFrom(PeerData *peer);
 	bool handleKeyPress(not_null<QKeyEvent*> e);
+	void requestSearch(bool cache = true);
 
 protected:
 	void keyPressEvent(QKeyEvent *e) override;
@@ -341,7 +346,6 @@ private:
 	void clearItems();
 	void refreshTags();
 	void updateSize();
-	void requestSearch(bool cache = true);
 	void requestSearchDelayed();
 
 	base::unique_qptr<Ui::IconButton> _cancel;
@@ -660,21 +664,25 @@ public:
 	using Index = int;
 	BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom);
 
-	void setTotal(int total);
+	void setTotal(int total, bool partial = false);
+	void updateTotal(int total, bool partial);
 	void setCurrent(int current);
 
 	[[nodiscard]] rpl::producer<Index> showItemRequests() const;
+	[[nodiscard]] rpl::producer<> moreRequests() const;
 	[[nodiscard]] rpl::producer<> showCalendarRequests() const;
 	[[nodiscard]] rpl::producer<> showBoxFromRequests() const;
 	[[nodiscard]] rpl::producer<> showListRequests() const;
 
 	void buttonFromToggleOn(rpl::producer<bool> &&visible);
 	void buttonCalendarToggleOn(rpl::producer<bool> &&visible);
+	[[nodiscard]] not_null<Tele::ComposeSearchType*> type() const;
 
 	bool handleKeyPress(not_null<QKeyEvent*> e);
 
 private:
 	void updateText(int current);
+	void updateNavigation(int current);
 
 	base::unique_qptr<Ui::FlatButton> _showList;
 
@@ -693,9 +701,12 @@ private:
 	base::unique_qptr<Ui::IconButton> _jumpToDate;
 	base::unique_qptr<Ui::IconButton> _chooseFromUser;
 	base::unique_qptr<Ui::FlatLabel> _counter;
+	const std::unique_ptr<Tele::ComposeSearchType> _type;
 
 	int _total = -1;
+	bool _partial = false;
 	rpl::variable<int> _current = 0;
+	rpl::event_stream<> _moreRequests;
 };
 
 BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
@@ -712,7 +723,8 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 	base::make_unique_q<Ui::IconButton>(this, st::dialogSearchFrom))
 , _counter(base::make_unique_q<Ui::FlatLabel>(
 	this,
-	st::defaultSettingsRightLabel)) {
+	st::defaultSettingsRightLabel))
+, _type(std::make_unique<Tele::ComposeSearchType>(this)) {
 
 	_counter->setAttribute(Qt::WA_TransparentForMouseEvents);
 	_chooseFromUser->setVisible(fastShowChooseFrom);
@@ -728,6 +740,7 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 	rpl::merge(
 		_jumpToDate->shownValue() | mapSize,
 		_chooseFromUser->shownValue() | mapSize,
+		_type->shownValue() | mapSize,
 		_counter->sizeValue() | mapSize,
 		sizeValue()
 	) | rpl::on_next([=](const QSize &s) {
@@ -738,10 +751,13 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 			(s.height() - _next->height()) / 2);
 
 		auto left = st::topBarActionSkip;
-		const auto list = std::vector<not_null<Ui::RpWidget*>>{
+		auto list = std::vector<not_null<Ui::RpWidget*>>{
 			_jumpToDate.get(),
 			_chooseFromUser.get(),
 			_counter.get() };
+		if (const auto type = _type->button()) {
+			list.insert(list.end() - 1, not_null<Ui::RpWidget*>(type));
+		}
 		for (const auto &w : list) {
 			if (w->isHidden()) {
 				continue;
@@ -759,33 +775,43 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 
 	_current.value(
 	) | rpl::on_next([=](int current) {
-		const auto nextDisabled = (current <= 0) || (current >= _total);
-		const auto prevDisabled = (current <= 1);
-		_next.enabled = !nextDisabled;
-		_previous.enabled = !prevDisabled;
-		_next->setAttribute(Qt::WA_TransparentForMouseEvents, nextDisabled);
-		_previous->setAttribute(
-			Qt::WA_TransparentForMouseEvents,
-			prevDisabled);
-		_next->setIconOverride(nextDisabled
-			? &st::calendarPreviousDisabled
-			: nullptr);
-		_previous->setIconOverride(prevDisabled
-			? &st::calendarNextDisabled
-			: nullptr);
-
-		_showList->setAttribute(
-			Qt::WA_TransparentForMouseEvents,
-			nextDisabled && prevDisabled);
-		updateText(current);
+		updateNavigation(current);
 	}, lifetime());
 
 	rpl::merge(
 		_next->clicks() | rpl::map_to(1),
 		_previous->clicks() | rpl::map_to(-1)
 	) | rpl::on_next([=](int way) {
-		_current = _current.current() + way;
+		const auto current = _current.current();
+		if (way > 0 && _partial && current >= _total - 1) {
+			_moreRequests.fire({});
+			return;
+		}
+		_current = current + way;
 	}, lifetime());
+}
+
+void BottomBar::updateNavigation(int current) {
+	const auto nextDisabled = !_partial
+		&& ((current <= 0) || (current >= _total));
+	const auto prevDisabled = (current <= 1);
+	_next.enabled = !nextDisabled;
+	_previous.enabled = !prevDisabled;
+	_next->setAttribute(Qt::WA_TransparentForMouseEvents, nextDisabled);
+	_previous->setAttribute(
+		Qt::WA_TransparentForMouseEvents,
+		prevDisabled);
+	_next->setIconOverride(nextDisabled
+		? &st::calendarPreviousDisabled
+		: nullptr);
+	_previous->setIconOverride(prevDisabled
+		? &st::calendarNextDisabled
+		: nullptr);
+
+	_showList->setAttribute(
+		Qt::WA_TransparentForMouseEvents,
+		nextDisabled && prevDisabled);
+	updateText(current);
 }
 
 bool BottomBar::handleKeyPress(not_null<QKeyEvent*> e) {
@@ -816,9 +842,19 @@ bool BottomBar::handleKeyPress(not_null<QKeyEvent*> e) {
 	return false;
 }
 
-void BottomBar::setTotal(int total) {
+void BottomBar::setTotal(int total, bool partial) {
 	_total = total;
-	setCurrent(1);
+	_partial = partial;
+	setCurrent((partial && total <= 1) ? 0 : 1);
+}
+
+void BottomBar::updateTotal(int total, bool partial) {
+	if (_total == total && _partial == partial) {
+		return;
+	}
+	_total = total;
+	_partial = partial;
+	updateNavigation(_current.current());
 }
 
 void BottomBar::setCurrent(int current) {
@@ -828,13 +864,17 @@ void BottomBar::setCurrent(int current) {
 void BottomBar::updateText(int current) {
 	if (_total < 0) {
 		_counter->setText(QString());
+	} else if (_partial && _total <= 1) {
+		_counter->setText(tr::lng_search_messages_none(tr::now));
 	} else if (_total) {
 		_counter->setText(tr::lng_search_messages_n_of_amount(
 			tr::now,
 			lt_n,
 			QString::number(current),
 			lt_amount,
-			QString::number(_total)));
+			(_partial
+				? (QString::number(_total - 1) + QChar('+'))
+				: QString::number(_total))));
 	} else {
 		_counter->setText(tr::lng_search_messages_none(tr::now));
 	}
@@ -842,6 +882,10 @@ void BottomBar::updateText(int current) {
 
 rpl::producer<BottomBar::Index> BottomBar::showItemRequests() const {
 	return _current.changes() | rpl::map(rpl::mappers::_1 - 1);
+}
+
+rpl::producer<> BottomBar::moreRequests() const {
+	return _moreRequests.events();
 }
 
 rpl::producer<> BottomBar::showCalendarRequests() const {
@@ -862,6 +906,10 @@ void BottomBar::buttonFromToggleOn(rpl::producer<bool> &&visible) {
 	) | rpl::on_next([=](bool value) {
 		_chooseFromUser->setVisible(value);
 	}, _chooseFromUser->lifetime());
+}
+
+not_null<Tele::ComposeSearchType*> BottomBar::type() const {
+	return _type.get();
 }
 
 void BottomBar::buttonCalendarToggleOn(rpl::producer<bool> &&visible) {
@@ -916,6 +964,8 @@ private:
 		rpl::event_stream<BottomBar::Index> jumps;
 	} _pendingJump;
 
+	int _moreFrom = -1;
+
 	MsgId _topMsgId;
 	Api::SearchFilter _searchFilter = Api::SearchFilter::NoFilter;
 	rpl::variable<bool> _filterAllowsFrom = true;
@@ -924,6 +974,8 @@ private:
 
 	rpl::event_stream<Activation> _activations;
 	rpl::event_stream<> _destroyRequests;
+
+	std::unique_ptr<Tele::ComposeRegexSearch> _regex;
 
 };
 
@@ -948,6 +1000,22 @@ ComposeSearch::Inner::Inner(
 , _calendarChat(history) {
 	showAnimated();
 
+	_regex = std::make_unique<Tele::ComposeRegexSearch>(
+		Tele::ComposeRegexDescriptor{
+			.bar = _bottomBar.get(),
+			.field = _topBar.get(),
+			.history = history,
+			.requests = _topBar->searchRequests(),
+			.query = query,
+			.activate = [=](not_null<HistoryItem*> item, QString quote) {
+				const auto weak = base::make_weak(_topBar.get());
+				_activations.fire({ item, quote });
+				if (weak) {
+					hideList();
+				}
+			},
+		});
+
 	rpl::combine(
 		_topBar->geometryValue(),
 		_bottomBar->geometryValue()
@@ -964,15 +1032,26 @@ ComposeSearch::Inner::Inner(
 		}
 	}, _topBar->lifetime());
 
-	_topBar->searchRequests(
+	rpl::merge(
+		_topBar->searchRequests(),
+		_regex->serverRequests()
 	) | rpl::on_next([=](SearchRequest search) {
-		if (search.query.isEmpty() && search.tags.empty()) {
+		if (_regex->active()) {
+			return;
+		}
+		const auto type = _bottomBar->type()->filter();
+		if (search.query.isEmpty()
+			&& search.tags.empty()
+			&& type == Api::SearchFilter::NoFilter) {
 			if (!search.from || _history->peer->isSelf()) {
 				return;
 			}
 		}
 		search.topMsgId = _topMsgId;
-		search.filter = _searchFilter;
+		search.filter = (type != Api::SearchFilter::NoFilter)
+			? type
+			: _searchFilter;
+		_moreFrom = -1;
 		_apiSearch.clear();
 
 		_list.controller->addItems({}, true);
@@ -983,6 +1062,12 @@ ComposeSearch::Inner::Inner(
 	_topBar->queryChanges(
 	) | rpl::on_next([=] {
 		hideList();
+	}, _topBar->lifetime());
+
+	_bottomBar->type()->changes(
+	) | rpl::on_next([=] {
+		hideList();
+		_topBar->requestSearch(false);
 	}, _topBar->lifetime());
 
 	_topBar->closeRequests(
@@ -1003,7 +1088,8 @@ ComposeSearch::Inner::Inner(
 	) | rpl::on_next([=] {
 		const auto &apiData = _apiSearch.messages();
 		const auto weak = base::make_weak(_bottomBar.get());
-		_bottomBar->setTotal(apiData.total);
+		_moreFrom = (apiData.partial && apiData.messages.empty()) ? 0 : -1;
+		_bottomBar->setTotal(apiData.total, apiData.partial);
 		if (weak) {
 			// Activating the first search result may switch the chat.
 			_list.controller->addItems(apiData.messages, true);
@@ -1012,11 +1098,29 @@ ComposeSearch::Inner::Inner(
 
 	_apiSearch.nextFounds(
 	) | rpl::on_next([=] {
+		_bottomBar->updateTotal(
+			_apiSearch.messages().total,
+			_apiSearch.messages().partial);
 		if (_pendingJump.data.token == _apiSearch.messages().nextToken) {
 			_pendingJump.jumps.fire_copy(_pendingJump.data.index);
 		}
 		_list.controller->addItems(_apiSearch.messages().messages, false);
+		const auto size = int(_apiSearch.messages().messages.size());
+		if (_moreFrom >= 0 && size > _moreFrom) {
+			_bottomBar->setCurrent(std::exchange(_moreFrom, -1) + 1);
+		}
 	}, _topBar->lifetime());
+
+	_bottomBar->moreRequests(
+	) | rpl::on_next([=] {
+		_moreFrom = int(_apiSearch.messages().messages.size());
+		_apiSearch.resume();
+		_apiSearch.searchMore();
+	}, _bottomBar->lifetime());
+
+	Tele::SearchTypeUserScrolls(_list.scroll, [=] {
+		_apiSearch.resume();
+	});
 
 	rpl::merge(
 		_pendingJump.jumps.events() | rpl::filter(rpl::mappers::_1 >= 0),
@@ -1124,11 +1228,14 @@ void ComposeSearch::Inner::setTopMsgId(MsgId topMsgId) {
 		_apiSearch.disableMigrated();
 	}
 	_topMsgId = topMsgId;
+	_regex->setTopMsgId(topMsgId);
 }
 
 void ComposeSearch::Inner::setSearchFilter(Api::SearchFilter filter) {
 	_searchFilter = filter;
 	_filterAllowsFrom = (filter != Api::SearchFilter::Pinned);
+	_bottomBar->type()->setAvailable(filter != Api::SearchFilter::Pinned);
+	_regex->setPinnedOnly(filter == Api::SearchFilter::Pinned);
 }
 
 void ComposeSearch::Inner::setCalendarChat(const Dialogs::Key &chat) {

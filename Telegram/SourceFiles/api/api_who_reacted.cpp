@@ -28,6 +28,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "ui/controls/who_reacted_context_action.h"
+#include "tele/tele_who_reacted.h"
+#include "tele/tele_observed_activity.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -285,6 +288,7 @@ struct State {
 		}
 		const auto context = PreparedContextAt(weak.get(), session);
 		auto &entry = context->cacheRead(item);
+		Tele::RestartWhoRead(weak.get(), item, entry);
 		if (entry.requestId) {
 		} else if (const auto user = item->history()->peer->asUser()) {
 			entry.requestId = session->api().request(
@@ -370,6 +374,7 @@ struct State {
 		}
 		const auto context = PreparedContextAt(weak.get(), session);
 		auto &entry = context->cacheReacted(item, reaction);
+		Tele::CancelWhoReactedRequest(session, entry.requestId);
 		if (!entry.requestId) {
 			using Flag = MTPmessages_GetMessageReactionsList::Flag;
 			entry.requestId = session->api().request(
@@ -429,8 +434,8 @@ struct State {
 	not_null<QWidget*> context)
 -> rpl::producer<PeersWithReactions> {
 	return rpl::combine(
-		WhoReactedIds(item, {}, context),
-		WhoReadIds(item, context)
+		Tele::RefreshedWhoReacted(item, WhoReactedIds(item, {}, context)),
+		Tele::RefreshedWhoRead(item, WhoReadIds(item, context))
 	) | rpl::map([=](PeersWithReactions &&reacted, Peers &&read) {
 		if (reacted.state == WhoReadState::Unknown
 			|| read.state == WhoReadState::Unknown) {
@@ -562,7 +567,9 @@ void RegenerateParticipants(not_null<State*> state, int small, int large) {
 		const auto date = userpic.date;
 		const auto id = peer->id.value;
 		const auto self = peer->isSelf();
-		const auto was = ranges::find(old, id, &Ui::WhoReadParticipant::id);
+		const auto was = ranges::find_if(old, [&](const auto &entry) {
+			return (entry.id == id) && (entry.reaction == userpic.reaction);
+		});
 		if (was != end(old)) {
 			was->name = peer->name();
 			was->date = FormatReadDate(date, currentDate);
@@ -615,8 +622,12 @@ rpl::producer<Ui::WhoReadContent> WhoReacted(
 		auto idsWithReactions = (resolveWhoRead && resolveWhoReacted)
 			? WhoReadOrReactedIds(item, context)
 			: resolveWhoRead
-			? (WhoReadIds(item, context) | rpl::map(WithEmptyReactions))
-			: WhoReactedIds(item, reaction, context);
+			? (Tele::RefreshedWhoRead(
+				item,
+				WhoReadIds(item, context)) | rpl::map(WithEmptyReactions))
+			: Tele::RefreshedWhoReacted(
+				item,
+				WhoReactedIds(item, reaction, context));
 		state->current.type = resolveWhoRead
 			? DetectSeenType(item)
 			: Ui::WhoReadType::Reacted;
@@ -656,9 +667,22 @@ rpl::producer<Ui::WhoReadContent> WhoReacted(
 				});
 				return;
 			}
+			const auto recounted = (state->current.fullReactionsCount
+				!= peers.fullReactionsCount)
+				|| (state->current.fullReadCount != int(peers.read.size()));
 			state->current.state = peers.state;
 			state->current.fullReadCount = int(peers.read.size());
 			state->current.fullReactionsCount = peers.fullReactionsCount;
+			if (Tele::ObservedActivity()) {
+				const auto &owner = item->history()->owner();
+				for (const auto &read : peers.read) {
+					if (const auto peer = owner.peerLoaded(read.peer)) {
+						if (const auto user = peer->asUser()) {
+							Tele::NoteActivity(user, read.date);
+						}
+					}
+				}
+			}
 			if (whoReadIds) {
 				const auto reacted = peers.list.size() - ranges::count(
 					peers.list,
@@ -671,7 +695,7 @@ rpl::producer<Ui::WhoReadContent> WhoReacted(
 			if (UpdateUserpics(state, item, peers.list)) {
 				RegenerateParticipants(state, small, large);
 				pushNext();
-			} else if (peers.list.empty()) {
+			} else if (peers.list.empty() || recounted) {
 				pushNext();
 			}
 		}, lifetime);

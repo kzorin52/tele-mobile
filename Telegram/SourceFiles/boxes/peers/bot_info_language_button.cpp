@@ -262,10 +262,12 @@ void FillBotInfoLanguageMenu(
 			state->loadingAction->setEnabled(false);
 		}
 		menu->addSeparator();
-		menu->addAction(
-			tr::lng_bot_languages_translate(tr::now),
-			translate,
-			&st::menuIconTranslate);
+		if (translate) {
+			menu->addAction(
+				tr::lng_bot_languages_translate(tr::now),
+				translate,
+				&st::menuIconTranslate);
+		}
 		menu->addAction(
 			tr::lng_bot_languages_add(tr::now),
 			add,

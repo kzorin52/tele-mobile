@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "tele/tele_calls.h"
 #include "ui/chat/group_call_bar.h"
 #include "ui/chat/pinned_bar.h"
 #include "ui/chat/requests_bar.h"
@@ -508,7 +509,9 @@ void TopControls::setupGroupCallBar() {
 		_groupCallBar->joinClicks()
 	) | rpl::on_next([=] {
 		if (const auto peer = _history->peer; peer->groupCall()) {
-			_controller->startOrJoinGroupCall(peer, {});
+			Tele::ConfirmGroupCall(_controller->uiShow(), peer, [=] {
+				_controller->startOrJoinGroupCall(peer, {});
+			});
 		}
 	}, _groupCallBar->lifetime());
 

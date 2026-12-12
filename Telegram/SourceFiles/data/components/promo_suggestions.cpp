@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "tele/tele_options.h"
 
 namespace Data {
 namespace {
@@ -52,6 +53,10 @@ PromoSuggestions::PromoSuggestions(
 	Core::App().settings().proxy().connectionTypeValue(
 	) | rpl::on_next([=] {
 		refreshTopPromotion();
+	}, _lifetime);
+	Tele::HideProxySponsorChanges(
+	) | rpl::on_next([=] {
+		invalidate();
 	}, _lifetime);
 }
 
@@ -136,7 +141,10 @@ void PromoSuggestions::refreshTopPromotion() {
 					|= _dismissedSuggestions.emplace(qs(suggestion)).second;
 			}
 
-			if (const auto peer = data.vpeer()) {
+			const auto peer = (data.is_proxy() && Tele::HideProxySponsor())
+				? tl::conditional<MTPPeer>()
+				: data.vpeer();
+			if (peer) {
 				const auto peerId = peerFromMTP(*peer);
 				const auto history = _session->data().history(peerId);
 				setTopPromoted(

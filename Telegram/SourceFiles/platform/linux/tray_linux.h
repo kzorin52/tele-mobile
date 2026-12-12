@@ -48,6 +48,11 @@ public:
 	void destroyMenu();
 
 	void addAction(rpl::producer<QString> text, Fn<void()> &&callback);
+	void addCheckableAction(
+		rpl::producer<QString> text,
+		rpl::producer<bool> checked,
+		Fn<void()> &&callback);
+	void addSeparator();
 
 	void showTrayMessage() const;
 	[[nodiscard]] bool hasTrayMessageSupport() const;

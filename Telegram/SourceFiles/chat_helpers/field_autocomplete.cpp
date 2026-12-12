@@ -40,6 +40,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/clip/media_clip_reader.h"
 #include "menu/menu_send.h" // SendMenu::FillSendMenu
 #include "storage/storage_account.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/tele_chain_mentions.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/tele_mention_search.h"
+#include "tele/tele_search_translit.h"
+#include "tele/tele_shortcuts.h"
+#include "tele/tele_username_aliases.h"
 #include "ui/effects/message_sending_animation_common.h"
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/image/image.h"
@@ -54,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/round_rect.h"
 #include "ui/ui_utility.h"
+#include "styles/style_menu_icons.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -230,6 +238,7 @@ struct FieldAutocomplete::MentionRow {
 	Source source = Source::MentionCandidate;
 	Ui::Text::String name;
 	Ui::PeerUserpicView userpic;
+	QString alias;
 
 	[[nodiscard]] bool removable() const {
 		return (source == Source::InlineRecent)
@@ -244,6 +253,7 @@ struct FieldAutocomplete::BotCommandRow {
 	Ui::PeerUserpicView userpic;
 	Ui::Text::String descriptionText;
 	bool ephemeral = false;
+	bool teleScript = false;
 };
 
 FieldAutocomplete::FieldAutocomplete(
@@ -305,6 +315,10 @@ FieldAutocomplete::FieldAutocomplete(
 		}
 		updateFiltered();
 	}, lifetime());
+
+	_teleMentions = std::make_unique<Tele::MentionSearch>(
+		_session,
+		[=] { requestRefresh(); });
 }
 
 std::shared_ptr<Show> FieldAutocomplete::uiShow() const {
@@ -390,6 +404,7 @@ void FieldAutocomplete::showFiltered(
 	_user = peer->asUser();
 	_channel = peer->asChannel();
 	if (query.isEmpty()) {
+		_teleMentions->cancel();
 		_type = Type::Mentions;
 		rowsUpdated(
 			MentionRows(),
@@ -523,23 +538,25 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 			mrows.reserve(maxListSize);
 		}
 
+		const auto filterForms = Tele::SearchWordForms(_filter.toLower());
 		const auto filterNotPassedByUsername = [&](UserData *user) {
 			const auto username = PrimaryUsername(user);
-			if (username.startsWith(_filter, Qt::CaseInsensitive)) {
-				const auto exactUsername
-					= (username.size() == _filter.size());
-				return exactUsername;
+			const auto exactUsername = !username.compare(
+				_filter,
+				Qt::CaseInsensitive);
+			for (const auto &form : filterForms) {
+				if (username.startsWith(form, Qt::CaseInsensitive)) {
+					return exactUsername;
+				}
 			}
 			return true;
 		};
 		const auto filterNotPassedByName = [&](UserData *user) {
-			for (const auto &nameWord : user->nameWords()) {
-				if (nameWord.startsWith(_filter, Qt::CaseInsensitive)) {
-					const auto exactUsername = !PrimaryUsername(user).compare(
-						_filter,
-						Qt::CaseInsensitive);
-					return exactUsername;
-				}
+			if (Tele::MatchesSearchForms(user->nameWords(), filterForms)) {
+				const auto exactUsername = !PrimaryUsername(user).compare(
+					_filter,
+					Qt::CaseInsensitive);
+				return exactUsername;
 			}
 			return filterNotPassedByUsername(user);
 		};
@@ -659,6 +676,27 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 					pushMentionRow(user, Source::MentionCandidate);
 				}
 			}
+			for (const auto &user : _teleMentions->results(_channel, _filter)) {
+				if (skipUser(user) || markMentionCandidateIfExists(user)) {
+					continue;
+				}
+				pushMentionRow(user, Source::MentionCandidate);
+			}
+		}
+		const auto botAliasesOnly = !_chat
+			&& !(_channel && _channel->isMegagroup());
+		auto aliasIndex = 0;
+		for (const auto &[alias, user] : Tele::UsernameAliasMentions(
+				_session,
+				_filter)) {
+			if (botAliasesOnly && !user->isBot()) {
+				continue;
+			}
+			mrows.insert(begin(mrows) + (aliasIndex++), MentionRow{
+				.user = user,
+				.userpic = user->activeUserpicView(),
+				.alias = alias,
+			});
 		}
 	} else if (_type == Type::Hashtags) {
 		const auto listAllSuggestions = _filter.isEmpty();
@@ -775,11 +813,18 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 				}
 			}
 		}
-		const auto shortcuts = (_user && !_user->isBot())
-			? _user->owner().shortcutMessages().shortcuts().list
+		const auto groupShortcuts = Tele::ShortcutsInChat(
+			this,
+			_chat,
+			_channel);
+		const auto shortcuts = ((_user && !_user->isBot()) || groupShortcuts)
+			? _session->data().shortcutMessages().shortcuts().list
 			: base::flat_map<BusinessShortcutId, Data::Shortcut>();
-		if (!hasUsername && brows.empty() && !shortcuts.empty()) {
-			const auto self = _user->session().user();
+		if (!hasUsername
+			&& (brows.empty() || groupShortcuts)
+			&& !shortcuts.empty()) {
+			const auto self = _session->user();
+			const auto from = int(brows.size());
 			for (const auto &[id, shortcut] : shortcuts) {
 				const auto &name = shortcut.name;
 				if (shortcut.count < 1
@@ -797,8 +842,32 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 					.userpic = self->activeUserpicView(),
 				});
 			}
-			if (!brows.empty()) {
-				brows.insert(begin(brows), { .user = self }); // Edit.
+			if (int(brows.size()) > from) {
+				brows.insert(begin(brows) + from, { .user = self }); // Edit.
+				Tele::PreferExactShortcut(brows, from, _filter);
+			}
+		}
+		const auto scriptPeer = _chat
+			? static_cast<PeerData*>(_chat)
+			: _channel
+			? static_cast<PeerData*>(_channel)
+			: static_cast<PeerData*>(_user);
+		if (!hasUsername && scriptPeer) {
+			const auto self = _session->user();
+			for (const auto &command : Tele::Scripting::ScriptCommands(
+					scriptPeer)) {
+				if (!listAllSuggestions
+					&& !command.name.startsWith(_filter, Qt::CaseInsensitive)) {
+					continue;
+				}
+				brows.push_back({
+					.user = self,
+					.command = command.name,
+					.description = command.description.isEmpty()
+						? command.script
+						: (command.description + u" \u00B7 "_q + command.script),
+					.teleScript = true,
+				});
 			}
 		}
 	}
@@ -1051,6 +1120,10 @@ void FieldAutocomplete::setSendMenuDetails(
 	_inner->setSendMenuDetails(std::move(callback));
 }
 
+void FieldAutocomplete::setTopicRootId(Fn<MsgId()> callback) {
+	_teleMentions->setTopicRootId(std::move(callback));
+}
+
 bool FieldAutocomplete::eventFilter(QObject *obj, QEvent *e) {
 	const auto hidden = isHidden();
 	const auto moderate = Core::App().settings().moderateModeEnabled();
@@ -1196,6 +1269,11 @@ void FieldAutocomplete::Inner::paintStickers(QPainter &p, QRect clip) {
 			if (_sel == index) {
 				_overBg.paint(p, myrtlrect(QRect(position, single)));
 			}
+			Tele::PaintSendSelection(
+				p,
+				this,
+				document,
+				myrtlrect(QRect(position, single)));
 
 			media->checkStickerSmall();
 			const auto size = ComputeStickerSize(
@@ -1295,7 +1373,9 @@ void FieldAutocomplete::Inner::paintRows(QPainter &p, QRect clip) {
 		if (!_mrows->empty()) {
 			auto &row = _mrows->at(i);
 			const auto user = row.user;
-			const auto username = PrimaryUsername(user);
+			const auto username = row.alias.isEmpty()
+				? PrimaryUsername(user)
+				: row.alias;
 			auto first = (!filterIsEmpty
 				&& username.startsWith(filter, Qt::CaseInsensitive))
 				? ('@' + username.mid(0, filterSize))
@@ -1402,17 +1482,27 @@ void FieldAutocomplete::Inner::paintRows(QPainter &p, QRect clip) {
 			}
 
 			auto toHighlight = row.command;
-			if (withUsername) {
+			if (withUsername && !user->isSelf()) {
 				toHighlight += '@' + PrimaryUsername(user);
 			}
-			user->loadUserpic();
-			user->paintUserpicLeft(
-				p,
-				row.userpic,
-				st::mentionPadding.left(),
-				top + st::mentionPadding.top(),
-				width(),
-				st::mentionPhotoSize);
+			if (row.teleScript) {
+				st::menuIconExperimental.paintInCenter(
+					p,
+					QRect(
+						st::mentionPadding.left(),
+						top + st::mentionPadding.top(),
+						st::mentionPhotoSize,
+						st::mentionPhotoSize));
+			} else {
+				user->loadUserpic();
+				user->paintUserpicLeft(
+					p,
+					row.userpic,
+					st::mentionPadding.left(),
+					top + st::mentionPadding.top(),
+					width(),
+					st::mentionPhotoSize);
+			}
 
 			const auto commandText = '/' + toHighlight;
 
@@ -1607,8 +1697,13 @@ bool FieldAutocomplete::Inner::chooseAtIndex(
 		}
 	} else if (!_mrows->empty()) {
 		if (index < _mrows->size()) {
-			const auto user = _mrows->at(index).user;
-			_mentionChosen.fire({ user, PrimaryUsername(user), method });
+			const auto &row = _mrows->at(index);
+			const auto user = row.user;
+			_mentionChosen.fire({
+				user,
+				row.alias.isEmpty() ? PrimaryUsername(user) : row.alias,
+				method,
+			});
 			return true;
 		}
 	} else if (!_hrows->empty()) {
@@ -1622,7 +1717,7 @@ bool FieldAutocomplete::Inner::chooseAtIndex(
 			const auto &command = _brows->at(index).command;
 			const auto commandString = u"/%1%2"_q.arg(
 				command,
-				commandsWithUsername()
+				(commandsWithUsername() && !user->isSelf())
 					? ('@' + PrimaryUsername(user))
 					: QString());
 			_botCommandChosen.fire({ user, commandString, method });
@@ -1640,6 +1735,15 @@ bool FieldAutocomplete::Inner::isRemovableMentionRow(int index) const {
 
 void FieldAutocomplete::Inner::mousePressEvent(QMouseEvent *e) {
 	selectByMouse(e->globalPos());
+	if (e->button() == Qt::RightButton
+		&& _srows->empty()
+		&& _sel >= 0
+		&& _sel < _mrows->size()
+		&& !_overDelete
+		&& Tele::ChainsMention(_mrows->at(_sel).user)) {
+		chooseSelected(FieldAutocomplete::ChooseMethod::ByTab);
+		return;
+	}
 	if (e->button() == Qt::LeftButton) {
 		if (_overDelete
 			&& (_mrows->empty()
@@ -1716,6 +1820,9 @@ void FieldAutocomplete::Inner::mouseReleaseEvent(QMouseEvent *e) {
 		_previewShown = false;
 		return;
 	} else if (_sel < 0 || _sel != pressed || _srows->empty()) {
+		return;
+	} else if (_sel < _srows->size()
+		&& !Tele::SuggestionClickConfirmed(this, (*_srows)[_sel].document)) {
 		return;
 	}
 	chooseSelected(FieldAutocomplete::ChooseMethod::ByClick);
@@ -2035,8 +2142,11 @@ void InitFieldAutocomplete(
 	raw->mentionChosen(
 	) | rpl::on_next([=](FieldAutocomplete::MentionChosen data) {
 		const auto user = data.user;
+		const auto chain = Tele::ChainsMention(user)
+			&& (data.method == FieldAutocomplete::ChooseMethod::ByTab);
 		const auto ctrlClick = base::IsCtrlPressed()
-			&& data.method == FieldAutocomplete::ChooseMethod::ByClick;
+			&& (data.method == FieldAutocomplete::ChooseMethod::ByClick
+				|| chain);
 		if (data.mention.isEmpty() || ctrlClick) {
 			field->insertTag(
 				user->firstName.isEmpty() ? user->name() : user->firstName,
@@ -2044,8 +2154,12 @@ void InitFieldAutocomplete(
 		} else {
 			field->insertTag('@' + data.mention);
 		}
+		if (chain) {
+			Tele::ContinueMentionChain(field);
+		}
 	}, raw->lifetime());
 
+	const auto sendComposedCommand = descriptor.sendComposedCommand;
 	const auto sendCommand = descriptor.sendBotCommand;
 	const auto setText = descriptor.setText;
 
@@ -2060,6 +2174,9 @@ void InitFieldAutocomplete(
 	const auto shortcutMessages = (processShortcut != nullptr)
 		? &peer->owner().shortcutMessages()
 		: nullptr;
+	if (processShortcut) {
+		Tele::MarkShortcutsActionable(raw, field, processShortcut);
+	}
 	raw->botCommandChosen(
 	) | rpl::on_next([=](FieldAutocomplete::BotCommandChosen data) {
 		if (!features().autocompleteCommands) {
@@ -2072,7 +2189,15 @@ void InitFieldAutocomplete(
 		// Send bot command at once, if it was not inserted by pressing Tab.
 		if (byTab && data.command.size() > 1) {
 			field->insertTag(data.command);
+		} else if (shortcut
+			&& Tele::Scripting::ChooseScriptCommand(
+				peer,
+				field,
+				data.command)) {
 		} else if (!shortcut) {
+			if (sendComposedCommand && sendComposedCommand(data.command)) {
+				return;
+			}
 			sendCommand(data.command);
 			setText(
 				field->getTextWithTagsPart(field->textCursor().position()));
@@ -2083,6 +2208,7 @@ void InitFieldAutocomplete(
 
 	raw->setModerateKeyActivateCallback(
 		std::move(descriptor.moderateKeyActivateCallback));
+	raw->setTopicRootId(std::move(descriptor.topicRootId));
 
 	if (const auto stickerChoosing = descriptor.stickerChoosing) {
 		raw->choosingProcesses(
@@ -2120,7 +2246,8 @@ void InitFieldAutocomplete(
 			&& !peer->asUser()->isBot()
 			&& (!shortcutMessages
 				|| shortcutMessages->shortcuts().list.empty()
-				|| peer->starsPerMessageChecked() != 0)) {
+				|| peer->starsPerMessageChecked() != 0)
+			&& Tele::Scripting::ScriptCommands(peer).empty()) {
 			parsed = {};
 		}
 		if (!parsed.query.isEmpty() && parsed.query[0] == '@') {

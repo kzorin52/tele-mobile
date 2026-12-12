@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -30,7 +31,8 @@ rpl::lifetime PaletteChangedLifetime;
 std::array<std::array<QImage, 4>, kCachedCornerRadiusCount> CachedMasks;
 
 [[nodiscard]] std::array<QImage, 4> PrepareCorners(int32 radius, const QBrush &brush, const style::color *shadow = nullptr) {
-	int32 r = radius * style::DevicePixelRatio(), s = st::msgShadow * style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
+	int32 r = radius * ratio, s = st::msgShadow * ratio;
 	QImage rect(r * 3, r * 3 + (shadow ? s : 0), QImage::Format_ARGB32_Premultiplied);
 	rect.fill(Qt::transparent);
 	{
@@ -131,11 +133,11 @@ void FillRoundRect(QPainter &p, int32 x, int32 y, int32 w, int32 h, style::color
 		p.fillRect(x, y, w, h, bg);
 		return;
 	}
-	const auto ratio = style::DevicePixelRatio();
 	const auto cornerSize = [&](int index) {
 		return corners.p[index].isNull()
 			? 0
-			: (corners.p[index].width() / ratio);
+			: (corners.p[index].width()
+				/ int(corners.p[index].devicePixelRatio()));
 	};
 	const auto verticalSkip = [&](int left, int right) {
 		return std::max(cornerSize(left), cornerSize(right));
@@ -193,17 +195,18 @@ void FillRoundShadow(QPainter &p, int32 x, int32 y, int32 w, int32 h, style::col
 	constexpr auto kLeft = 2;
 	constexpr auto kRight = 3;
 
-	const auto ratio = style::DevicePixelRatio();
 	const auto size = [&](int index) {
 		const auto &pix = corners.p[index];
-		return pix.isNull() ? 0 : (pix.width() / ratio);
+		return pix.isNull()
+			? 0
+			: (pix.width() / int(pix.devicePixelRatio()));
 	};
 	const auto fillCorner = [&](int left, int bottom, int index) {
 		const auto &pix = corners.p[index];
 		if (pix.isNull()) {
 			return;
 		}
-		const auto size = pix.width() / ratio;
+		const auto size = pix.width() / int(pix.devicePixelRatio());
 		p.drawPixmap(left, bottom - size, pix);
 	};
 	const auto left = size(kLeft);
@@ -227,7 +230,7 @@ CornersPixmaps PrepareCornerPixmaps(int radius, style::color bg, const style::co
 	auto result = CornersPixmaps();
 	for (int j = 0; j < 4; ++j) {
 		result.p[j] = PixmapFromImage(std::move(images[j]));
-		result.p[j].setDevicePixelRatio(style::DevicePixelRatio());
+		result.p[j].setDevicePixelRatio(Tele::ShotPixelRatio());
 	}
 	return result;
 }

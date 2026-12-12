@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/sandbox.h"
 #include "core/version.h"
 #include "platform/platform_specific.h"
+#include "tele/tele_app_icons.h"
+#include "tele/tele_tray_menu.h"
 #include "tray.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/popup_menu.h"
@@ -80,6 +82,9 @@ IconGraphic::IconGraphic()
 IconGraphic::~IconGraphic() = default;
 
 QIcon IconGraphic::systemIcon() const {
+	if (Tele::HasCustomTrayIcon()) {
+		return QIcon();
+	}
 	if (_new.iconThemeName == _current.iconThemeName
 		&& _new.monochrome == _current.monochrome
 		&& (_new.counter > 0) == (_current.counter > 0)
@@ -193,7 +198,7 @@ QIcon IconGraphic::trayIcon() {
 			}
 
 			if (currentImageBack.isNull()) {
-				currentImageBack = Window::Logo();
+				currentImageBack = Tele::TrayLogo(Window::Logo());
 			}
 
 			if (dprSize(currentImageBack) != desiredSize) {
@@ -374,6 +379,43 @@ void Tray::addAction(rpl::producer<QString> text, Fn<void()> &&callback) {
 		) | rpl::on_next([=](const QString &text) {
 			action->setText(text);
 		}, _actionsLifetime);
+	}
+}
+
+void Tray::addCheckableAction(
+		rpl::producer<QString> text,
+		rpl::producer<bool> checked,
+		Fn<void()> &&callback) {
+	if (_menuCustom) {
+		Tele::AddTrayMenuItem(_menuCustom->menu(), {
+			.text = rpl::duplicate(text),
+			.callback = callback,
+			.checked = rpl::duplicate(checked),
+		});
+	}
+
+	if (_menu) {
+		const auto action = _menu->addAction(QString(), std::move(callback));
+		action->setCheckable(true);
+		std::move(
+			text
+		) | rpl::on_next([=](const QString &text) {
+			action->setText(text);
+		}, _actionsLifetime);
+		std::move(
+			checked
+		) | rpl::on_next([=](bool checked) {
+			action->setChecked(checked);
+		}, _actionsLifetime);
+	}
+}
+
+void Tray::addSeparator() {
+	if (_menuCustom) {
+		_menuCustom->addSeparator();
+	}
+	if (_menu) {
+		_menu->addSeparator();
 	}
 }
 

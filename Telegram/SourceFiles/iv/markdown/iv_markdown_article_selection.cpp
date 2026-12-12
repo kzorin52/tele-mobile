@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/markdown/iv_markdown_prepare_links.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
+#include "tele/tele_table_selection.h"
 
 #include "styles/style_iv.h"
 
@@ -773,6 +774,11 @@ void ApplyRichPageSliceEndTrim(TextWithEntities *target, int offset) {
 	if (!selectionState.segments) {
 		return std::nullopt;
 	}
+	if (segment.tableSegmentIndex >= 0
+		&& (segment.tableSegmentIndex
+			== Tele::TableCellRangeTable(selectionState))) {
+		return std::nullopt;
+	}
 	if (segment.tableSegmentIndex >= 0) {
 		const auto endpointCell = SingleTableCellSelection(
 			selectionState,
@@ -1251,6 +1257,9 @@ bool TableSegmentSelected(
 	if (!selectionState.segments || tableSegmentIndex < 0) {
 		return false;
 	}
+	if (tableSegmentIndex == Tele::TableCellRangeTable(selectionState)) {
+		return false;
+	}
 	if (selectionState.hasStructuralSelection()) {
 		if (const auto segment = FindSegment(
 				selectionState.segments,
@@ -1529,6 +1538,14 @@ TextForMimeData TextForSelectedSegments(
 		.endpoints = endpoints,
 		.structuralSelection = structuralSelection,
 	};
+	if (const auto range = Tele::FindTableCellRange(selectionState)) {
+		return CopyTextForTableRange(
+			*range->block,
+			range->rowFrom,
+			range->rowTill,
+			range->columnFrom,
+			range->columnTill);
+	}
 	auto pieces = std::vector<TextForMimeData>();
 	for (const auto &segment : segments) {
 		if (segment.isTextLeaf()) {
@@ -1574,7 +1591,8 @@ TextForMimeData TextForSelectedSegments(
 std::vector<RichPage::Block> RichPageBlocksForSelectedSegments(
 		const RichPage &page,
 		const std::vector<SelectableSegment> &segments,
-		MarkdownArticleSelection selection) {
+		MarkdownArticleSelection selection,
+		const MarkdownArticleSelectionEndpoints *endpoints) {
 	// Each endpoint maps to a top-level page block index through the
 	// edit-source paths of the nearest contributing segment inside the
 	// selection, skipping empty-edge nodes and coarsely falling back
@@ -1583,6 +1601,13 @@ std::vector<RichPage::Block> RichPageBlocksForSelectedSegments(
 	selection = NormalizeSelection(selection);
 	if (selection.empty() || page.blocks.empty()) {
 		return {};
+	}
+	if (auto cells = Tele::TableCellRangeBlocks(page, PaintSelectionState{
+			.segments = &segments,
+			.selection = selection,
+			.endpoints = endpoints,
+		})) {
+		return std::move(*cells);
 	}
 	auto start = std::optional<RichPageSliceEndpoint>();
 	auto startSegment = -1;

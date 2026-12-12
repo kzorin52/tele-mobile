@@ -28,6 +28,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
+#include "tele/tele_start_param.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/buttons.h"
 #include "window/section_widget.h"
@@ -167,6 +169,7 @@ void BottomControls::updateControlsVisibility() {
 		if (isReportMessages()) {
 			toggle(_reportMessages.get());
 		} else if (isBlocked()) {
+			Tele::RefreshBotRestartParam(_unblock.get(), _peer);
 			toggle(_unblock.get());
 		} else if (isJoinChannel()) {
 			toggle(_joinChannel.get());
@@ -175,6 +178,7 @@ void BottomControls::updateControlsVisibility() {
 		} else if (isMuteUnmute()) {
 			toggle(_muteUnmute.get());
 		} else if (isBotStart()) {
+			Tele::RefreshBotStartParam(_botStart.get(), _peer);
 			toggle(_botStart.get());
 		} else {
 			toggle(nullptr);
@@ -317,6 +321,9 @@ void BottomControls::setupGiftToChannelButton() {
 	setupOverlayIconButton(_giftToChannel, true, [=] {
 		refreshGiftToChannelShown();
 	});
+	Tele::HideGiftButtonChanges() | rpl::on_next([=] {
+		refreshGiftToChannelShown();
+	}, _giftToChannel->lifetime());
 }
 
 void BottomControls::setupDirectMessageButton() {
@@ -501,6 +508,7 @@ void BottomControls::refreshGiftToChannelShown() {
 	const auto channel = _peer->asChannel();
 	_giftToChannel->setVisible(channel
 		&& channel->isBroadcast()
+		&& !Tele::HideGiftButton()
 		&& channel->stargiftsAvailable());
 }
 

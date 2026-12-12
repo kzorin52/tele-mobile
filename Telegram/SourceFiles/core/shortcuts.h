@@ -90,6 +90,7 @@ enum class Command {
 	ShowChatPreview,
 
 	ShowAdminLog,
+	TeleMtpConsole,
 
 	SupportReloadTemplates,
 	SupportToggleMuted,

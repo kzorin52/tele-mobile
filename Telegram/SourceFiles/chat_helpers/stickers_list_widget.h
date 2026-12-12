@@ -47,6 +47,10 @@ class DocumentMedia;
 class StickersSet;
 } // namespace Data
 
+namespace Tele {
+class SearchFormatButton;
+} // namespace Tele
+
 namespace Media::Clip {
 class ReaderPointer;
 enum class Notification;
@@ -281,6 +285,7 @@ private:
 		bool skipPremium);
 
 	void setupSearch();
+	void teleFilterSearch();
 	void preloadMoreOfficial();
 	QSize boundingBoxSize() const;
 
@@ -502,6 +507,7 @@ private:
 	const ComposeFeatures _features;
 	Ui::RoundRect _overBg;
 	std::unique_ptr<Ui::TabbedSearch> _search;
+	Tele::SearchFormatButton *_teleFormats = nullptr;
 	MTP::Sender _api;
 	std::unique_ptr<LocalStickersManager> _localSetsManager;
 	ChannelData *_megagroupSet = nullptr;

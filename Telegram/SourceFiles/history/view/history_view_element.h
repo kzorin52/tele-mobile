@@ -640,10 +640,12 @@ public:
 	[[nodiscard]] static SelectedQuote FindSelectedQuote(
 		const Ui::Text::String &text,
 		TextSelection selection,
-		not_null<HistoryItem*> item);
+		not_null<HistoryItem*> item,
+		int removedPrefix = 0);
 	[[nodiscard]] static TextSelection FindSelectionFromQuote(
 		const Ui::Text::String &text,
-		const SelectedQuote &quote);
+		const SelectedQuote &quote,
+		int removedPrefix = 0);
 
 	[[nodiscard]] virtual auto reactionButtonParameters(
 		QPoint position,
@@ -831,6 +833,7 @@ protected:
 	void invalidateTextSizeCache();
 	void validateTextSkipBlock(bool has, int width, int height);
 	void validateInlineKeyboard(HistoryMessageReplyMarkup *markup);
+	void validateScriptKeyboard(HistoryMessageReplyMarkup *markup);
 
 	void clearSpecialOnlyEmoji();
 	void checkSpecialOnlyEmoji();
@@ -840,6 +843,7 @@ protected:
 	bool updateReactions();
 
 	std::unique_ptr<Reactions::InlineList> _reactions;
+	std::unique_ptr<ReplyKeyboard> _scriptKeyboard;
 
 private:
 	void recountThreadBarInBlocks();

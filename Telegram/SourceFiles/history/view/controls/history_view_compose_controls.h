@@ -111,6 +111,12 @@ namespace Api {
 enum class SendProgressType;
 } // namespace Api
 
+namespace Tele {
+class ComposeDrafts;
+class ComposeDocked;
+class FieldResize;
+} // namespace Tele
+
 namespace HistoryView::Controls {
 class RichDraftPreview;
 class VoiceRecordBar;
@@ -131,6 +137,7 @@ class FieldHeader;
 enum class ComposeControlsMode {
 	Normal,
 	Scheduled,
+	TeleDrafts,
 };
 
 extern const ChatHelpers::PauseReason kDefaultPanelsLevel;
@@ -184,6 +191,9 @@ public:
 
 	[[nodiscard]] Main::Session &session() const;
 	void setHistory(SetHistoryArgs &&args);
+	void setupTeleDrafts();
+	void setupTeleDocked();
+	bool teleDockFiles(Ui::PreparedList &list);
 	void updateFeatures(ChatHelpers::ComposeFeatures features);
 	void updateTopicRootId(MsgId topicRootId);
 	void updateShortcutId(BusinessShortcutId shortcutId);
@@ -725,6 +735,10 @@ private:
 	rpl::lifetime _uploaderSubscriptions;
 	// Last, so the handler ends before any members it uses are destroyed.
 	rpl::lifetime _recordingStateLifetime;
+
+	std::unique_ptr<Tele::ComposeDrafts> _teleDrafts;
+	std::unique_ptr<Tele::ComposeDocked> _teleDocked;
+	std::unique_ptr<Tele::FieldResize> _teleFieldResize;
 
 };
 

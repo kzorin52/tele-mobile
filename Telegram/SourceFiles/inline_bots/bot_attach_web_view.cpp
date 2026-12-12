@@ -68,6 +68,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_non_panel_process.h"
 #include "settings/sections/settings_premium.h"
 #include "storage/storage_account.h"
+#include "tele/scripting/tele_script_miniapps.h"
+#include "tele/tele_options.h"
+#include "tele/tele_support_app.h"
 #include "storage/storage_domain.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_bot_webview.h"
@@ -958,6 +961,7 @@ WebViewInstance::WebViewInstance(WebViewDescriptor &&descriptor)
 }
 
 WebViewInstance::~WebViewInstance() {
+	Tele::Scripting::WebAppClosed(this);
 	_api.request(base::take(_requestId)).cancel();
 	_api.request(base::take(_prolongId)).cancel();
 	base::take(_panel);
@@ -1026,6 +1030,9 @@ void WebViewInstance::resolve() {
 			data.token,
 			(_context.maySkipConfirmation
 				? ConfirmType::None
+				: (Tele::TrustedAppLinks()
+					&& _session->local().isPeerTrustedOpenWebView(_bot->id))
+				? ConfirmType::Once
 				: ConfirmType::Always));
 	}, [&](WebViewSourceLinkBotProfile) {
 		confirmOpen([=] {
@@ -1451,6 +1458,7 @@ void WebViewInstance::show(ShowArgs &&args) {
 		_botFullWaitingArgs.emplace(std::move(args));
 		return;
 	}
+	args.result.url = Tele::SupportAppUrl(_bot->username(), args.result.url);
 	auto title = args.title.isEmpty()
 		? Info::Profile::NameValue(_bot)
 		: rpl::single(args.title);
@@ -1510,6 +1518,7 @@ void WebViewInstance::show(ShowArgs &&args) {
 	if (_vulnerableWebViewRefused) {
 		return;
 	}
+	Tele::Scripting::WebAppShown(this, _panel.get(), args.result);
 	started(args.result.queryId);
 	applyPendingActivation();
 }
@@ -2109,7 +2118,7 @@ void WebViewInstance::botSendPreparedMessage(
 			for (const auto &thread : list) {
 				bot->session().api().sendInlineResult(
 					bot,
-					parsed.get(),
+					parsed,
 					Api::SendAction(thread, options),
 					std::nullopt,
 					done);
@@ -2514,6 +2523,12 @@ void WebViewInstance::botRefusedVulnerableWebView() {
 
 void WebViewInstance::botClose() {
 	crl::on_main(this, [=] { close(); });
+}
+
+void WebViewInstance::botClientEvent(
+		const QString &name,
+		const QJsonObject &data) {
+	Tele::Scripting::WebAppEvent(this, name, data);
 }
 
 std::shared_ptr<Main::SessionShow> WebViewInstance::uiShow() {

@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "platform/mac/wallet_protection_mac.h"
 #include "ui/platform/ui_platform_utility.h"
+#include "tele/tele_screen_capture.h"
 
 #include <QtCore/QDirIterator>
 #include <QtGui/QDesktopServices>
@@ -251,8 +252,8 @@ void ShowTranslocationError() {
 
 	NSAlert *alert = [[NSAlert alloc] init];
 	alert.alertStyle = NSAlertStyleCritical;
-	alert.messageText = @"Telegram Desktop can't start from here";
-	alert.informativeText = @"macOS started this copy of Telegram Desktop "
+	alert.messageText = @"tele can't start from here";
+	alert.informativeText = @"macOS started this copy of tele "
 		@"from a read-only temporary location (App Translocation), so it "
 		@"can't use its own folder. Please reinstall the app and launch it "
 		@"again.";
@@ -519,6 +520,7 @@ bool AmbientScreenshotProtectionSupported() {
 }
 
 void SetWindowScreenshotProtection(not_null<QWidget*> window, bool enabled) {
+	enabled = Tele::ScreenCaptureExcluded(window, enabled);
 	const auto handle = window->internalWinId();
 	if (!handle) {
 		return;

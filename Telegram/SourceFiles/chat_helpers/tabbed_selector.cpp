@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_pin_sets.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -1075,7 +1076,8 @@ bool TabbedSelector::preventAutoHide() const {
 	return (hasStickersTab() && stickers()->preventAutoHide())
 		|| (hasMasksTab() && masks()->preventAutoHide())
 		|| (hasEmojiTab() && emoji()->preventAutoHide())
-		|| hasMenu();
+		|| hasMenu()
+		|| Tele::PinSetMenuShown(this);
 }
 
 bool TabbedSelector::hasMenu() const {

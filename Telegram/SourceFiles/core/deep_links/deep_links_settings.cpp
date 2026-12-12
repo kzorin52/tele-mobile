@@ -57,6 +57,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_notifications.h"
 #include "settings/sections/settings_notifications_type.h"
 #include "settings/sections/settings_passkeys.h"
+#include "settings/settings_tele.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/sections/settings_privacy_security.h"
 #include "settings/sections/settings_shortcuts.h"
@@ -578,6 +579,13 @@ void RegisterSettingsHandlers(Router &router) {
 		.path = u"exp"_q,
 		.action = CodeBlock{ showExperimental },
 	});
+
+	for (const auto &[path, section] : ::Settings::TeleSettingsPaths()) {
+		router.add(u"settings"_q, {
+			.path = path,
+			.action = SettingsSection{ section },
+		});
+	}
 
 	router.add(u"settings"_q, {
 		.path = u"privacy"_q,

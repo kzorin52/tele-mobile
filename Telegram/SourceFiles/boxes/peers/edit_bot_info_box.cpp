@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/controls/history_view_compose_ai_button.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/controls/compose_ai_button_factory.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/fields/input_field.h"
@@ -88,7 +89,8 @@ void EditBotInfoBox(
 			Fn<QString()> source) {
 		AddAiButton(box, bot, field, std::move(source));
 	});
-	const auto hideAi = base::options::value<bool>(Ui::kOptionHideAiButton);
+	const auto hideAi = base::options::value<bool>(Ui::kOptionHideAiButton)
+		|| Tele::NoAi();
 	EditBotInfoBoxContent(box, {
 		.localization = bot->session().api().botInfoLocalizations().get(bot),
 		.username = bot->username(),
@@ -104,6 +106,7 @@ void EditBotInfoBox(
 			(*emoji)->attach(field);
 		},
 		.addAiButton = hideAi ? AddAi() : addAiButton,
+		.noTranslate = Tele::NoAi(),
 		.chooseImportFile = [=](Fn<void(QByteArray, QString)> done) {
 			FileDialog::GetOpenPath(
 				box.get(),

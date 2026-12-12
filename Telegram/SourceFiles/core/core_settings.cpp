@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 #include "webrtc/webrtc_device_common.h"
 #include "window/section_widget.h"
+#include "tele/tele_recent_emoji.h"
 
 namespace Core {
 namespace {
@@ -602,18 +603,18 @@ QByteArray Settings::serialize() const {
 		for (const auto &code : skipTranslationLanguageCodes) {
 			stream << code;
 		}
-		stream << translateToCode << qint32(_sendSilentByDefault ? 1 : 0);
+		stream << translateToCode << qint32(_sendSilentByDefault.current() ? 1 : 0);
 	}
 
 	Ensures(result.size() == size);
 	return result;
 }
 
-void Settings::addFromSerialized(
+bool Settings::addFromSerialized(
 		const QByteArray &serialized,
 		int writerVersion) {
 	if (serialized.isEmpty()) {
-		return;
+		return false;
 	}
 
 	QDataStream stream(serialized);
@@ -1191,11 +1192,11 @@ void Settings::addFromSerialized(
 	if (stream.status() != QDataStream::Ok) {
 		LOG(("App Error: "
 			"Bad data for Core::Settings::constructFromSerialized()"));
-		return;
+		return false;
 	} else if (!_themesAccentColors.setFromSerialized(themesAccentColors)) {
-		return;
+		return false;
 	} else if (!_proxy.setFromSerialized(proxy)) {
-		return;
+		return false;
 	}
 	_adaptiveForWide = (adaptiveForWide == 1);
 	_moderateModeEnabled = (moderateModeEnabled == 1);
@@ -1501,6 +1502,7 @@ void Settings::addFromSerialized(
 	_quickDialogAction = Dialogs::Ui::QuickDialogAction(quickDialogAction);
 	_notificationsVolume = notificationsVolume;
 	_sendSilentByDefault = (sendSilentByDefault == 1);
+	return true;
 }
 
 void Settings::clearPref(std::string_view key) {
@@ -1706,6 +1708,7 @@ void Settings::resolveRecentEmoji() const {
 }
 
 void Settings::incrementRecentEmoji(RecentEmojiId id) {
+	Tele::RememberRecentEmoji(id);
 	resolveRecentEmoji();
 
 	if (const auto emoji = std::get_if<EmojiPtr>(&id.data)) {

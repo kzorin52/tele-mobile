@@ -18,6 +18,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_image.h"
 #include "ui/integration.h"
 #include "ui/painter.h"
+#include "tele/tele_code_lines.h"
+#include "tele/tele_table_selection.h"
 #include "ui/round_rect.h"
 
 #include "styles/style_chat.h"
@@ -803,6 +805,7 @@ void PaintTextLeaf(
 			.colors = context.caches.colors,
 			.spoiler = Ui::Text::DefaultSpoilerCache(),
 			.now = context.now,
+			.paused = context.passiveMedia,
 			.elisionLines = elisionLines,
 		};
 	};
@@ -1703,6 +1706,13 @@ void PaintWholeTable(
 		shapePath,
 		tableClip,
 		context);
+	Tele::PaintTableCellRange(
+		p,
+		block,
+		shapePath,
+		tableClip,
+		context.selectionState,
+		context.textPalette->selectOverlay->c);
 
 	PaintHorizontalOverflowIndicators(
 		p,
@@ -1818,6 +1828,13 @@ void PaintTableRowBand(
 		shapePath,
 		rowClip,
 		context);
+	Tele::PaintTableCellRange(
+		p,
+		block,
+		shapePath,
+		rowClip,
+		context.selectionState,
+		context.textPalette->selectOverlay->c);
 
 	PaintHorizontalOverflowIndicators(
 		p,
@@ -2129,6 +2146,12 @@ void PaintCodeBlock(
 			selection);
 	}
 	p.restore();
+	Tele::PaintRichCodeLineNumbers(
+		p,
+		block,
+		st,
+		clip,
+		context.textPalette->monoFg->c);
 	PaintHorizontalOverflowIndicators(
 		p,
 		block,

@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_avatar_shape.h"
+#include "tele/tele_local_password.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/effects/credits_graphics.h"
@@ -233,7 +235,7 @@ void ConfirmSubscriptionBox(
 		Size(photoSize * style::DevicePixelRatio()),
 		QImage::Format_ARGB32_Premultiplied);
 	state->frame.setDevicePixelRatio(style::DevicePixelRatio());
-	const auto options = Images::Option::RoundCircle;
+	const auto options = Tele::AvatarPixOptions();
 	userpic->paintRequest(
 	) | rpl::on_next([=, small = Data::PhotoSize::Small] {
 		state->frame.fill(Qt::transparent);
@@ -244,7 +246,9 @@ void ConfirmSubscriptionBox(
 					p.drawPixmap(
 						0,
 						0,
-						image->pix(Size(photoSize), { .options = options }));
+						Tele::ShapeAvatarPixmap(image->pix(
+							Size(photoSize),
+							{ .options = options })));
 				}
 			} else if (state->photoEmpty) {
 				state->photoEmpty->paintCircle(
@@ -406,7 +410,14 @@ void ConfirmSubscriptionBox(
 		const auto done = [=](Settings::SmallBalanceResult result) {
 			if (result == Settings::SmallBalanceResult::Success
 				|| result == Settings::SmallBalanceResult::Already) {
-				sendCredits();
+				::Tele::RequireLocalPassword(
+					Main::MakeSessionShow(box->uiShow(), session),
+					::Tele::LocalPasswordAction::Subscriptions,
+					sendCredits,
+					[=] {
+						state->api = std::nullopt;
+						state->loading.force_assign(false);
+					});
 			} else {
 				state->api = std::nullopt;
 				state->loading.force_assign(false);
@@ -488,9 +499,9 @@ void ConfirmInviteBox(
 				p.drawPixmap(
 					0,
 					0,
-					image->pix(
+					Tele::ShapeAvatarPixmap(image->pix(
 						Size(photoSize),
-						{ .options = Images::Option::RoundCircle }));
+						{ .options = Tele::AvatarPixOptions() })));
 			}
 		} else if (state->photoEmpty) {
 			state->photoEmpty->paintCircle(
@@ -595,9 +606,9 @@ void ConfirmInviteBox(
 				st::confirmInviteUserName);
 			name->resizeToWidth(
 				st::confirmInviteUserPhotoSize + padding);
-			name->setText(participant.user->firstName.isEmpty()
+			name->setText(participant.user->shortName().isEmpty()
 				? participant.user->name()
-				: participant.user->firstName);
+				: participant.user->shortName());
 			name->moveToLeft(
 				baseLeft + i * userWidth + (padding / 2),
 				st::confirmInviteUserNameTop - st::confirmInviteUserPhotoTop);

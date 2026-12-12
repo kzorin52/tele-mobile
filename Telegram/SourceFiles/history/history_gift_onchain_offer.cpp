@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_options.h"
 
 namespace {
 
@@ -225,7 +226,8 @@ GiftOnchainOfferState ComputeGiftOnchainOfferState(
 bool GiftOnchainOfferReviewable(
 		not_null<const HistoryServiceGiftOnchainOffer*> offer,
 		TimeId now) {
-	return offer->gift
+	return !Tele::NoMoney()
+		&& offer->gift
 		&& !offer->buyer
 		&& (ComputeGiftOnchainOfferState(offer, now) == State::Open);
 }
@@ -241,7 +243,8 @@ bool CanWithdrawGiftOnchainOffer(
 		not_null<const HistoryItem*> item,
 		TimeId now) {
 	const auto offer = item->Get<HistoryServiceGiftOnchainOffer>();
-	return offer
+	return !Tele::NoMoney()
+		&& offer
 		&& offer->gift
 		&& offer->buyer
 		&& item->isRegular()

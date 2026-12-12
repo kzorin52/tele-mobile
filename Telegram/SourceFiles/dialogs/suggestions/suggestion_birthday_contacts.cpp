@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_group_call_bar.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
@@ -29,7 +30,8 @@ constexpr auto kSugBirthdayContacts = "BIRTHDAY_CONTACTS_TODAY"_cs;
 
 bool Available(const Context &context) {
 	const auto session = context.session.get();
-	return session->premiumCanBuy()
+	return !Tele::HideBirthdays()
+		&& session->premiumCanBuy()
 		&& session->promoSuggestions().current(kSugBirthdayContacts.utf8());
 }
 

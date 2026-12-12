@@ -476,6 +476,28 @@ void Tray::addAction(
 	}, _actionsLifetime);
 }
 
+void Tray::addCheckableAction(
+		rpl::producer<QString> text,
+		rpl::producer<bool> checked,
+		Fn<void()> &&callback) {
+	if (!_menu) {
+		return;
+	}
+
+	const auto action = _menu->addAction(QString(), std::move(callback));
+	action->setCheckable(true);
+	std::move(
+		text
+	) | rpl::on_next([=](const QString &text) {
+		action->setText(text);
+	}, _actionsLifetime);
+	std::move(
+		checked
+	) | rpl::on_next([=](bool checked) {
+		action->setChecked(checked);
+	}, _actionsLifetime);
+}
+
 void Tray::addSeparator() {
 	if (_menu) {
 		_menu->addSeparator();

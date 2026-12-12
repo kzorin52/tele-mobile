@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "test/test_l10n_seams.h"
 
 namespace Main {
@@ -201,6 +202,9 @@ bool AppConfig::giftResaleFragmentEnabled() const {
 }
 
 GiftResaleFilterMode AppConfig::giftResaleTonFilter() const {
+	if (Tele::NoMoney()) {
+		return GiftResaleFilterMode::Hidden;
+	}
 	return ParseGiftResaleFilterMode(
 		get<QString>(u"stargifts_ton_resale"_q, u"default"_q));
 }
@@ -211,11 +215,12 @@ GiftResaleFilterMode AppConfig::giftResaleStarsFilter() const {
 }
 
 bool AppConfig::giftOnchainOffersEnabled() const {
-	return get<bool>(u"onchain_stargift_offers_enabled"_q, true);
+	return !Tele::NoMoney()
+		&& get<bool>(u"onchain_stargift_offers_enabled"_q, true);
 }
 
 bool AppConfig::starsResaleTonTopupEnabled() const {
-	return get<bool>(u"stars_resale_ton_topup_enabled"_q, false);
+	return !Tele::NoMoney() && get<bool>(u"stars_resale_ton_topup_enabled"_q, false);
 }
 
 int AppConfig::pollOptionsLimit() const {
@@ -307,7 +312,8 @@ QString AppConfig::oldWalletBotUsername() const {
 }
 
 bool AppConfig::walletAvailable() const {
-	return get<bool>(u"wallet_available"_q, true);
+	return !Tele::NoMoney()
+		&& (Tele::ForceWallet() || get<bool>(u"wallet_available"_q, true));
 }
 
 QString AppConfig::speechToText() const {
@@ -320,6 +326,9 @@ int AppConfig::storiesAlbumLimit() const {
 }
 
 bool AppConfig::storiesPostingAvailable() const {
+	if (Tele::HideStories()) {
+		return false;
+	}
 	const auto value = get<QString>(u"stories_posting"_q, u"enabled"_q);
 	return (value != u"disabled"_q);
 }

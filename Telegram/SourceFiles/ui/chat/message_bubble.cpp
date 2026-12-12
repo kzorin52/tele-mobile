@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/torn_edge.h"
 #include "ui/image/image_prepare.h"
 #include "ui/cached_round_corners.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -567,11 +568,12 @@ void PaintPatternBubblePart(
 
 	const auto targetOrigin = target.topLeft();
 	const auto targetSize = target.size();
-	if (cache.size() != targetSize * style::DevicePixelRatio()) {
+	const auto ratio = Tele::ShotPixelRatio();
+	if (cache.size() != targetSize * ratio) {
 		cache = QImage(
-			target.size() * style::DevicePixelRatio(),
+			target.size() * ratio,
 			QImage::Format_ARGB32_Premultiplied);
-		cache.setDevicePixelRatio(style::DevicePixelRatio());
+		cache.setDevicePixelRatio(ratio);
 	}
 	cache.fill(Qt::transparent);
 	auto q = QPainter(&cache);

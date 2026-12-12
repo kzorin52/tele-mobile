@@ -27,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 #include "ui/text/text_options.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_local_pins.h"
 
 #include "styles/style_dialogs.h" // st::dialogsTextWidthMin
 
@@ -248,7 +250,9 @@ int Entry::lookupPinnedIndex(FilterId filterId) const {
 
 uint64 Entry::computeSortPosition(FilterId filterId) const {
 	const auto index = lookupPinnedIndex(filterId);
-	return index ? PinnedDialogPos(index) : _sortKeyByDate;
+	return index
+		? PinnedDialogPos(Tele::PinnedSortIndex(this, filterId, index))
+		: _sortKeyByDate;
 }
 
 bool Entry::hasUnreadUnmutedForSort() const {
@@ -333,7 +337,8 @@ const Ui::Text::String &Entry::chatListNameText() const {
 	const auto version = chatListNameVersion();
 	if (_chatListNameVersion < version) {
 		_chatListNameVersion = version;
-		_chatListNameText.setText(
+		Tele::SetNameText(
+			_chatListNameText,
 			st::semiboldTextStyle,
 			chatListName(),
 			Ui::NameTextOptions());

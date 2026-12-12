@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "main/main_session.h"
 #include "main/main_session.h"
+#include "tele/tele_mute.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -513,6 +514,9 @@ void NotifySettings::unmuteByFinished() {
 bool NotifySettings::isMuted(
 		not_null<const Thread*> thread,
 		crl::time *changesIn) const {
+	if (Tele::MutedByFolder(thread->peer())) {
+		return MutedFromUntil(std::numeric_limits<TimeId>::max(), changesIn);
+	}
 	const auto topic = thread->asTopic();
 	const auto until = topic ? topic->notify().muteUntil() : std::nullopt;
 	return until
@@ -547,6 +551,9 @@ bool NotifySettings::soundUnknown(not_null<const Thread*> thread) const {
 bool NotifySettings::isMuted(
 		not_null<const PeerData*> peer,
 		crl::time *changesIn) const {
+	if (Tele::MutedByFolder(peer)) {
+		return MutedFromUntil(std::numeric_limits<TimeId>::max(), changesIn);
+	}
 	if (const auto until = peer->notify().muteUntil()) {
 		return MutedFromUntil(*until, changesIn);
 	} else if (const auto community = CommunityFallback(peer)) {

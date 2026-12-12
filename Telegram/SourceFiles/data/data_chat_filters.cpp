@@ -24,6 +24,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/chat/more_chats_bar.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_folders.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_unsorted_folder.h"
 
 namespace Data {
 namespace {
@@ -226,10 +229,12 @@ ChatFilter ChatFilter::withoutAlways(not_null<History*> history) const {
 }
 
 MTPDialogFilter ChatFilter::tl(FilterId replaceId) const {
-	auto always = _always;
+	const auto split = Tele::ServerFolderPart(*this, replaceId);
+	const auto &source = split ? *split : *this;
+	auto always = source._always;
 	auto pinned = QVector<MTPInputPeer>();
-	pinned.reserve(_pinned.size());
-	for (const auto &history : _pinned) {
+	pinned.reserve(source._pinned.size());
+	for (const auto &history : source._pinned) {
 		pinned.push_back(history->peer->input());
 		always.remove(history);
 	}
@@ -273,8 +278,8 @@ MTPDialogFilter ChatFilter::tl(FilterId replaceId) const {
 			? TLFlag::f_exclude_archived
 			: TLFlag(0));
 	auto never = QVector<MTPInputPeer>();
-	never.reserve(_never.size());
-	for (const auto &history : _never) {
+	never.reserve(source._never.size());
+	for (const auto &history : source._never) {
 		never.push_back(history->peer->input());
 	}
 	return MTP_dialogFilter(
@@ -343,6 +348,11 @@ const base::flat_set<not_null<History*>> &ChatFilter::never() const {
 bool ChatFilter::contains(
 		not_null<History*> history,
 		bool ignoreFakeUnread) const {
+	if (const auto unsorted = Tele::UnsortedFolderContains(
+			*this,
+			history)) {
+		return *unsorted;
+	}
 	const auto flag = [&] {
 		const auto peer = history->peer;
 		if (const auto user = peer->asUser()) {
@@ -495,8 +505,7 @@ void ChatFilters::requestToggleTags(bool value, Fn<void()> fail) {
 void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 	auto position = 0;
 	auto changed = false;
-	for (const auto &filter : list) {
-		auto parsed = ChatFilter::FromTL(filter, _owner);
+	for (auto &parsed : Tele::WithLocalFolders(_owner, list)) {
 		const auto b = begin(_list) + position;
 		const auto e = end(_list);
 		const auto i = ranges::find(b, e, parsed.id(), &ChatFilter::id);
@@ -531,14 +540,16 @@ void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 void ChatFilters::apply(const MTPUpdate &update) {
 	update.match([&](const MTPDupdateDialogFilter &data) {
 		if (const auto filter = data.vfilter()) {
-			set(ChatFilter::FromTL(*filter, _owner));
+			set(Tele::WithLocalPart(
+				_owner,
+				ChatFilter::FromTL(*filter, _owner)));
 		} else {
 			remove(data.vid().v);
 		}
 	}, [&](const MTPDupdateDialogFilters &data) {
 		load(true);
 	}, [&](const MTPDupdateDialogFilterOrder &data) {
-		if (applyOrder(data.vorder().v)) {
+		if (applyOrder(Tele::WithLocalOrder(_owner, data.vorder().v))) {
 			_listChanged.fire({});
 		} else {
 			load(true);
@@ -660,6 +671,7 @@ void ChatFilters::set(ChatFilter filter) {
 	if (!filter.id()) {
 		return;
 	}
+	Tele::KeepFolder(_owner, filter);
 	const auto i = ranges::find(_list, filter.id(), &ChatFilter::id);
 	if (i == end(_list)) {
 		applyInsert(std::move(filter), _list.size());
@@ -679,6 +691,7 @@ void ChatFilters::applyInsert(ChatFilter filter, int position) {
 }
 
 void ChatFilters::remove(FilterId id) {
+	Tele::ForgetFolder(_owner, id);
 	const auto i = ranges::find(_list, id, &ChatFilter::id);
 	if (i == end(_list)) {
 		return;
@@ -888,7 +901,7 @@ void ChatFilters::saveOrder(
 
 	apply(MTP_updateDialogFilterOrder(wrapped));
 	_saveOrderRequestId = api->request(MTPmessages_UpdateDialogFiltersOrder(
-		wrapped
+		Tele::ServerFolderOrder(wrapped)
 	)).afterRequest(_saveOrderAfterId).send();
 }
 
@@ -912,6 +925,9 @@ FilterId ChatFilters::defaultId() const {
 FilterId ChatFilters::lookupId(int index) const {
 	Expects(index >= 0 && index < _list.size());
 
+	if (const auto id = Tele::FolderTabId(&_owner->session(), index)) {
+		return *id;
+	}
 	if (_owner->session().user()->isPremium() || !_list.front().id()) {
 		return _list[index].id();
 	}

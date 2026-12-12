@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_instance.h"
 #include "media/player/media_player_volume_controller.h"
 #include "media/view/media_view_playback_progress.h"
+#include "tele/tele_volumes.h"
 #include "ui/text/format_song_document_name.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/buttons.h"
@@ -125,14 +126,10 @@ Widget::Widget(
 
 	updateVolumeToggleIcon();
 	_volumeToggle->setClickedCallback([=] {
-		const auto volume = (Core::App().settings().songVolume() > 0)
-			? 0.
-			: Core::App().settings().rememberedSongVolume();
-		Core::App().settings().setSongVolume(volume);
-		Core::App().saveSettingsDelayed();
-		mixer()->setSongVolume(volume);
+		Tele::TogglePlaybackVolume(
+			Tele::PlaybackCategoryFor(instance()->current(_type)));
 	});
-	Core::App().settings().songVolumeChanges(
+	Tele::PlaybackVolumeChanges(
 	) | rpl::on_next([=] {
 		updateVolumeToggleIcon();
 	}, lifetime());
@@ -201,7 +198,7 @@ Widget::Widget(
 		return (e->type() == QEvent::Wheel);
 	}) | rpl::map([=](not_null<QEvent*> e) {
 		return not_null{ static_cast<QWheelEvent*>(e.get()) };
-	}));
+	}), [=] { return Tele::PlaybackCategoryFor(instance()->current(_type)); });
 	_volumeToggle->installEventFilter(_volume.get());
 	_volume->events(
 	) | rpl::on_next([=](not_null<QEvent*> e) {
@@ -295,8 +292,9 @@ void Widget::setupRightControls() {
 }
 
 void Widget::updateVolumeToggleIcon() {
-	_volumeToggle->setIconOverride([] {
-		const auto volume = Core::App().settings().songVolume();
+	_volumeToggle->setIconOverride([&] {
+		const auto volume = Tele::PlaybackVolume(
+			Tele::PlaybackCategoryFor(instance()->current(_type)));
 		return (volume == 0.)
 			? &st::mediaPlayerVolumeIcon0
 			: (volume < 0.66)
@@ -653,6 +651,7 @@ bool Widget::hasPlaybackSpeedControl() const {
 }
 
 void Widget::updateControlsVisibility() {
+	updateVolumeToggleIcon();
 	_repeatToggle->setVisible(_type == AudioMsgId::Type::Song);
 	_orderToggle->setVisible(_type == AudioMsgId::Type::Song);
 	_speedToggle->setVisible(hasPlaybackSpeedControl());

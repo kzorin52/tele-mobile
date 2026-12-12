@@ -116,14 +116,42 @@ FilterEmojiIconPaint MakeFilterEmojiIcon(
 			icon.document,
 			[widget] { widget->update(); },
 			kTag));
+	struct Exact {
+		std::unique_ptr<Text::CustomEmoji> emoji;
+		int size = 0;
+	};
+	const auto exact = std::make_shared<Exact>();
+	const auto document = icon.document;
 	return [=](QPainter &p, QRect rect, QColor color) {
-		if (!emoji->ready()) {
-			return false;
-		}
 		const auto size = std::min(rect.width(), rect.height());
 		const auto target = style::centerrect(
 			rect,
 			QRect(0, 0, size, size));
+		// Render at the icon's own size: downscaling the large frame blurs.
+		// Instances are shared per size tag, so a Large one would ignore it.
+		if (size > 0 && exact->size != size) {
+			exact->size = size;
+			exact->emoji = document->owner().customEmojiManager().create(
+				document,
+				[widget] { widget->update(); },
+				Data::CustomEmojiSizeTag::SetIcon,
+				size);
+		}
+		if (exact->emoji && exact->emoji->ready()) {
+			exact->emoji->paint(
+				p,
+				{
+					.textColor = color,
+					.now = crl::now(),
+					.scale = 1.,
+					.position = target.topLeft(),
+					.paused = paused && paused(),
+					.internal = { .forceFirstFrame = isStatic },
+				});
+			return true;
+		} else if (!emoji->ready()) {
+			return false;
+		}
 		const auto scale = size / float64(frameSize);
 		p.save();
 		p.translate(target.topLeft());

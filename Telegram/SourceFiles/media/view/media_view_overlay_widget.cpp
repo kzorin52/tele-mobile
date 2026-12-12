@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/view/media_view_overlay_widget.h"
+#include "tele/tele_volumes.h"
 
 #include "api/api_attached_stickers.h"
 #include "api/api_peer_photo.h"
@@ -121,6 +122,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_media_view.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_ttl_media.h"
+#include "tele/scripting/tele_script_mediaviewer.h"
+#include "tele/scripting/tele_script_stories.h"
+#include "tele/tele_download_cleanup.h"
+#include "tele/tele_download_folders.h"
+#include "tele/tele_file_names.h"
+#include "tele/tele_invisible_stories.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_options.h"
+#include "tele/tele_peer_id.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_secret_media.h"
+#include "tele/tele_spoilers.h"
+#include "tele/tele_view_tl.h"
 
 #include <QGraphicsOpacityEffect>
 
@@ -368,6 +382,39 @@ void RefreshCaptionQuoteCaches(
 	pre.outlines[1] = pre.outlines[2] = QColor(0, 0, 0, 0);
 	pre.header = withAlpha(mono, Ui::kDefaultOutline2Opacity);
 	pre.icon = withAlpha(mono, Ui::kDefaultOutline3Opacity);
+}
+
+[[nodiscard]] QString PhotoDialogName(
+		not_null<PhotoData*> photo,
+		FullMsgId item,
+		const QString &extension) {
+	const auto templated = Tele::TemplatedPhotoDialogPath(
+		photo,
+		item,
+		extension);
+	return !templated.isEmpty()
+		? templated
+		: filedialogDefaultName(
+			u"photo"_q,
+			extension,
+			QString(),
+			false,
+			photo->date());
+}
+
+[[nodiscard]] QString PhotoSavePath(
+		not_null<PhotoData*> photo,
+		FullMsgId item,
+		const QString &extension,
+		const QString &directory) {
+	const auto templated = Tele::TemplatedPhotoPath(
+		photo,
+		item,
+		extension,
+		directory);
+	return !templated.isEmpty()
+		? templated
+		: filedialogDefaultName(u"photo"_q, extension, directory);
 }
 
 } // namespace
@@ -707,10 +754,6 @@ OverlayWidget::OverlayWidget()
 	) | rpl::on_next([=] {
 		refreshLang();
 	}, lifetime());
-
-	_lastPositiveVolume = (Core::App().settings().videoVolume() > 0.)
-		? Core::App().settings().videoVolume()
-		: Core::Settings::kDefaultVolume;
 
 	_saveMsgTimer.setCallback([=, delay = st::mediaviewSaveMsgHiding] {
 		_saveMsgAnimation.start([=] { updateSaveMsg(); }, 1., 0., delay);
@@ -1061,6 +1104,7 @@ void OverlayWidget::setupWindow() {
 		}
 		const auto inControls = ((_over != Over::None) && (_over != Over::Video));
 		if (inControls
+			|| (_speedBoostActive && _speedBoostFromMouse)
 			|| (_streamed
 				&& _streamed->controls
 				&& _streamed->controls->dragging())) {
@@ -1416,7 +1460,7 @@ void OverlayWidget::markTimedMediaRead() {
 
 void OverlayWidget::checkSingleViewMediaBurn() {
 	const auto item = _message;
-	if (!item || item->out()) {
+	if (!item || item->out() || Tele::KeepsSecretMedia(item)) {
 		return;
 	}
 	const auto media = item->media();
@@ -1481,8 +1525,8 @@ bool OverlayWidget::hasCopyMediaRestriction(bool skipPremiumCheck) const {
 			? !story->canDownloadIfPremium()
 			: !story->canDownloadChecked();
 	}
-	return (_history && !_history->peer->allowsForwarding())
-		|| (_message && _message->forbidsSaving())
+	return (_history && !Tele::AllowsForwarding(_history->peer))
+		|| (_message && Tele::ForbidsSaving(_message))
 		|| _screenshotProtected;
 }
 
@@ -1623,7 +1667,7 @@ void OverlayWidget::documentUpdated(not_null<DocumentData*> document) {
 		return;
 	} else if (documentBubbleShown()) {
 		if (_message
-			&& _message->forbidsSaving()
+			&& Tele::ForbidsSaving(_message)
 			&& _documentMedia->loaded(true)) {
 			redisplayContent();
 		} else if ((_document->loading() && _docCancel->isHidden())
@@ -1863,6 +1907,16 @@ void OverlayWidget::updateControls() {
 		return dNow;
 	}();
 	_dateText = d.isValid() ? Ui::FormatDateTime(d) : QString();
+	_dateText = Tele::AppendDc(
+		_dateText,
+		Tele::MediaDc(_photo, _document),
+		u" · "_q);
+	_dateText = Tele::AppendUploadDate(
+		_dateText,
+		_message,
+		_photo,
+		_document,
+		u" · "_q);
 	const auto destroyAt = _message ? _message->mediaDestroyAt() : TimeId();
 	if (destroyAt > 0) {
 		const auto left = std::max(
@@ -2358,7 +2412,7 @@ void OverlayWidget::fillContextMenuActions(
 	if ((!story || story->canDownloadChecked())
 		&& _document
 		&& !_document->filepath(true).isEmpty()
-		&& !(_message && _message->forbidsSaving())) {
+		&& !(_message && Tele::ForbidsSaving(_message))) {
 		const auto text = Platform::IsMac()
 			? tr::lng_context_show_in_finder(tr::now)
 			: tr::lng_context_show_in_folder(tr::now);
@@ -2465,7 +2519,7 @@ void OverlayWidget::fillContextMenuActions(
 			[=] { showAttachedStickers(); },
 			&st::mediaMenuIconStickers);
 	}
-	if (_message && _message->allowsForward()) {
+	if (_message && Tele::AllowsForward(_message)) {
 		addAction(
 			tr::lng_mediaview_forward(tr::now),
 			[=] { forwardMedia(); },
@@ -2699,6 +2753,9 @@ void OverlayWidget::fillContextMenuActions(
 			_stories->reportRequested();
 		}, &st::mediaMenuIconReport);
 	}
+	Tele::AddViewTlAction(addAction, uiShow(), story, _message);
+	Tele::Scripting::AddMediaActions(addAction, story ? nullptr : _message);
+	Tele::Scripting::AddStoryActions(addAction, story);
 }
 
 auto OverlayWidget::computeOverviewType() const
@@ -3523,6 +3580,9 @@ void OverlayWidget::saveAs() {
 			}
 
 			const auto document = _document;
+			const auto nameItem = Tele::FileNameItem(
+				_message ? _message->fullId() : FullMsgId());
+			const auto nameSubject = Tele::FileNameSubject(_document);
 			file = FileNameForSave(
 				_session,
 				tr::lng_save_file(tr::now),
@@ -3581,12 +3641,10 @@ void OverlayWidget::saveAs() {
 				_window.get(),
 				tr::lng_save_video(tr::now),
 				filter,
-				filedialogDefaultName(
-					u"photo"_q,
-					u".mp4"_q,
-					QString(),
-					false,
-					_photo->date()),
+				PhotoDialogName(
+					_photo,
+					_message ? _message->fullId() : FullMsgId(),
+					u".mp4"_q),
 				crl::guard(_window, [=](const QString &result) {
 					QFile f(result);
 					if (!result.isEmpty()
@@ -3616,12 +3674,10 @@ void OverlayWidget::saveAs() {
 			_window.get(),
 			tr::lng_save_photo(tr::now),
 			filter,
-			filedialogDefaultName(
-				u"photo"_q,
-				u".jpg"_q,
-				QString(),
-				false,
-				_photo->date()),
+			PhotoDialogName(
+				_photo,
+				_message ? _message->fullId() : FullMsgId(),
+				u".jpg"_q),
 			crl::guard(_window, [=](const QString &result) {
 				if (!result.isEmpty() && _photo == photo) {
 					media->saveToFile(result);
@@ -3698,16 +3754,34 @@ void OverlayWidget::downloadMedia() {
 	} else {
 		path = Core::App().settings().downloadPath();
 	}
+	path = Tele::ChatDownloadPath(
+		session,
+		_message ? _message->fullId().peer : PeerId(),
+		path);
 	if (path.isEmpty()) return;
 	QString toName;
 	if (_document) {
 		const auto &location = _document->location(true);
 		if (location.accessEnable()) {
-			if (!QDir().exists(path)) QDir().mkpath(path);
-			toName = filedialogNextFilename(
-				base::FileNameFromUserString(_document->filename()),
-				location.name(),
-				path);
+			auto folder = path;
+			auto leaf = base::FileNameFromUserString(_document->filename());
+			{
+				const auto nameItem = Tele::FileNameItem(
+					_message ? _message->fullId() : FullMsgId());
+				const auto nameSubject = Tele::FileNameSubject(_document);
+				const auto templated = Tele::TemplatedFileName(
+					&_document->session(),
+					leaf,
+					u"doc"_q);
+				if (!templated.isEmpty()) {
+					const auto slash = templated.lastIndexOf('/');
+					folder = (path.endsWith('/') ? path : (path + '/'))
+						+ templated.left(slash + 1);
+					leaf = templated.mid(slash + 1);
+				}
+			}
+			if (!QDir().exists(folder)) QDir().mkpath(folder);
+			toName = filedialogNextFilename(leaf, location.name(), folder);
 			if (!toName.isEmpty() && toName != location.name()) {
 				QFile(toName).remove();
 				if (!QFile(location.name()).copy(toName)) {
@@ -3719,6 +3793,7 @@ void OverlayWidget::downloadMedia() {
 						.document = _document,
 					}, toName, manager.computeNextStartDate());
 				}
+				Tele::NoteDownloaded(&_document->session(), toName);
 			}
 			if (_stories && !toName.isEmpty()) {
 				showSaveMsgToast(toName, tr::lng_mediaview_video_saved_to);
@@ -3758,7 +3833,11 @@ void OverlayWidget::downloadMedia() {
 			if (!QDir().exists(path)) {
 				QDir().mkpath(path);
 			}
-			toName = filedialogDefaultName(u"photo"_q, u".mp4"_q, path);
+			toName = PhotoSavePath(
+				_photo,
+				_message ? _message->fullId() : FullMsgId(),
+				u".mp4"_q,
+				path);
 			if (!_photoMedia->saveToFile(toName)) {
 				toName = QString();
 			}
@@ -3774,7 +3853,11 @@ void OverlayWidget::downloadMedia() {
 			if (!QDir().exists(path)) {
 				QDir().mkpath(path);
 			}
-			toName = filedialogDefaultName(u"photo"_q, u".jpg"_q, path);
+			toName = PhotoSavePath(
+				_photo,
+				_message ? _message->fullId() : FullMsgId(),
+				u".jpg"_q,
+				path);
 			const auto saved = _photoMedia->saveToFile(toName);
 			if (!saved) {
 				toName = QString();
@@ -3817,7 +3900,7 @@ void OverlayWidget::forwardMedia() {
 	if (active.empty()) {
 		return;
 	}
-	const auto id = (_message && _message->allowsForward())
+	const auto id = (_message && Tele::AllowsForward(_message))
 		? _message->fullId()
 		: FullMsgId();
 	if (id) {
@@ -4566,6 +4649,7 @@ void OverlayWidget::refreshCaption() {
 			return (weak != nullptr);
 		});
 	}
+	::Tele::RevealTextSpoilers(_caption);
 	if (_caption.hasCollapsedBlockquots()) {
 		_caption.setBlockquoteExpandCallback(crl::guard(_widget, [=](
 				int index,
@@ -4805,6 +4889,15 @@ void OverlayWidget::activate() {
 
 void OverlayWidget::show(OpenRequest request) {
 	const auto story = request.story();
+	if (story && Tele::HideStories()) {
+		return;
+	} else if (story && !Tele::LiveStoryAllowed(
+			isHidden() ? nullptr : uiShow(),
+			request.controller(),
+			story,
+			[=] { show(request); })) {
+		return;
+	}
 	const auto document = story ? story->document() : request.document();
 	const auto photo = story ? story->photo() : request.photo();
 	const auto call = story ? story->call() : request.call();
@@ -4814,7 +4907,10 @@ void OverlayWidget::show(OpenRequest request) {
 	const auto contextMonoforumPeerId = request.monoforumPeerId();
 	_drawButtonEnabled = request.showDrawButton();
 	if (!request.continueStreaming() && !request.startTime() && !_reShow) {
-		if (_message && (_message == contextItem)) {
+		if (_message && (_message == contextItem)
+			&& ((!photo && !document)
+				|| (_photo && (_photo == photo))
+				|| (_document && (_document == document)))) {
 			return close();
 		} else if (_user && (_user == contextPeer)) {
 			if ((_photo && (_photo == photo))
@@ -5212,6 +5308,13 @@ void OverlayWidget::displayDocument(
 void OverlayWidget::displayVideoStream(
 		const std::shared_ptr<Data::GroupCall> &call,
 		anim::activation activation) {
+	if (_stories && Tele::SkipLiveStory(
+			_stories->story(),
+			_stories->uiShow(),
+			[=] { return _stories->subjumpFor(1); },
+			[=] { close(); })) {
+		return;
+	}
 	_fullScreenVideo = false;
 	_staticContent = QImage();
 	clearStreaming(true);
@@ -5282,6 +5385,11 @@ void OverlayWidget::updateThemePreviewGeometry() {
 }
 
 void OverlayWidget::displayFinished(anim::activation activation) {
+	Tele::Scripting::MediaViewerShown(
+		_session,
+		_stories ? nullptr : _message,
+		_photo,
+		_document);
 	updateControls();
 	if (isHidden()) {
 		_helper->beforeShow(_fullscreen);
@@ -5656,6 +5764,19 @@ void OverlayWidget::handleStreamingUpdate(Streaming::Update &&update) {
 		updatePlaybackState();
 		if (base::take(_ttlDeferredClose) == _displayGeneration) {
 			close();
+		} else if (_streamed
+			&& _streamed->controls
+			&& _streamed->withSound
+			&& Tele::ViewerLoop()) {
+			const auto created = _streamedCreated;
+			crl::on_main(_widget, [=] {
+				if (_streamed
+					&& _streamedCreated == created
+					&& _streamed->instance.player().finished()) {
+					_streamingStartPaused = false;
+					restartAtSeekPosition(0);
+				}
+			});
 		}
 	});
 }
@@ -6053,30 +6174,32 @@ void OverlayWidget::playbackControlsSeekFinished(crl::time position) {
 }
 
 void OverlayWidget::playbackControlsVolumeChanged(float64 volume) {
-	if (_streamed) {
-		Player::mixer()->setVideoVolume(volume);
-	} else if (_videoStream) {
+	Tele::SetPlaybackVolume(_stories
+		? Tele::PlaybackCategory::Video
+		: Tele::PlaybackCategoryFor(_document), volume);
+	if (_videoStream) {
 		_videoStream->setVolume(volume);
 	}
-	Core::App().settings().setVideoVolume(volume);
-	Core::App().saveSettingsDelayed();
 }
 
 float64 OverlayWidget::playbackControlsCurrentVolume() {
-	return Core::App().settings().videoVolume();
+	return Tele::PlaybackVolume(_stories
+		? Tele::PlaybackCategory::Video
+		: Tele::PlaybackCategoryFor(_document));
 }
 
 void OverlayWidget::playbackControlsVolumeToggled() {
-	const auto volume = Core::App().settings().videoVolume();
-	playbackControlsVolumeChanged(volume ? 0. : _lastPositiveVolume);
+	const auto category = _stories
+		? Tele::PlaybackCategory::Video
+		: Tele::PlaybackCategoryFor(_document);
+	Tele::TogglePlaybackVolume(category);
+	if (_videoStream) {
+		_videoStream->setVolume(Tele::PlaybackVolume(category));
+	}
 	activateControls();
 }
 
 void OverlayWidget::playbackControlsVolumeChangeFinished() {
-	const auto volume = Core::App().settings().videoVolume();
-	if (volume > 0.) {
-		_lastPositiveVolume = volume;
-	}
 	activateControls();
 }
 
@@ -6534,6 +6657,9 @@ void OverlayWidget::refreshSystemMediaControls() {
 	auto video = SystemMediaControlsVideoSink::VideoState{
 		.title = title,
 		.artist = channel ? filename : _fromName,
+		.volumeCategory = _stories
+			? Tele::PlaybackCategory::Video
+			: Tele::PlaybackCategoryFor(_document),
 		.position = std::max(state.position, int64(0)),
 		.duration = std::max(state.length, int64(0)),
 		.speed = _streamed->instance.speed(),
@@ -7825,6 +7951,10 @@ void OverlayWidget::handleKeyPress(not_null<QKeyEvent*> e) {
 			activateControls();
 			seekRelativeTime(kSeekTimeMsLong);
 			return;
+		} else if (key == Qt::Key_R && _streamed->controls) {
+			activateControls();
+			Tele::SetViewerLoop(!Tele::ViewerLoop());
+			return;
 		} else if ((key == Qt::Key_Period || key == Qt::Key_Comma)
 			&& _streamed->instance.player().paused()) {
 			if (e->isAutoRepeat()
@@ -7980,18 +8110,20 @@ void OverlayWidget::handleWheelEvent(not_null<QWheelEvent*> e) {
 		&& ((e->source() == Qt::MouseEventNotSynthesized)
 			|| (e->source() == Qt::MouseEventSynthesizedBySystem));
 	const auto anchor = zoomAnchor(e->globalPosition());
+	const auto zoom = (e->modifiers().testFlag(Qt::ControlModifier)
+		!= (Tele::ScrollZoom() && !_stories));
 	_verticalWheelDelta += angle.y();
 	while (std::abs(_verticalWheelDelta) >= step) {
 		if (_verticalWheelDelta < 0) {
 			_verticalWheelDelta += step;
-			if (e->modifiers().testFlag(Qt::ControlModifier)) {
+			if (zoom) {
 				zoomOut(anchor);
 			} else if (acceptForJump) {
 				moveToNext(1);
 			}
 		} else {
 			_verticalWheelDelta -= step;
-			if (e->modifiers().testFlag(Qt::ControlModifier)) {
+			if (zoom) {
 				zoomIn(anchor);
 			} else if (acceptForJump) {
 				moveToNext(-1);
@@ -8519,6 +8651,11 @@ void OverlayWidget::handleMousePress(
 		Qt::MouseButton button) {
 	updateOver(position);
 	if (_menu || !_receiveMouse) {
+		return;
+	}
+
+	if (button == Qt::BackButton && Tele::ViewerMouseBack()) {
+		close();
 		return;
 	}
 
@@ -9405,6 +9542,7 @@ void OverlayWidget::clearBeforeHide() {
 		_screenshotProtected = true;
 	}
 	_screenshotProtectionLifetime.destroy();
+	Tele::Scripting::MediaViewerHidden();
 	checkSingleViewMediaBurn();
 	_message = nullptr;
 	_gallery = nullptr;

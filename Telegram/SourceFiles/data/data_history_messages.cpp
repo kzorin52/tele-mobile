@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "tele/tele_send_order.h"
 
 namespace Data {
 namespace {
@@ -28,7 +29,6 @@ struct HistoryMessagesViewerState {
 	MessagesSlice slice;
 	MessagePosition around;
 	MsgId queryAroundId = 0;
-	base::flat_set<FullMsgId> confirmed;
 	base::has_weak_ptr guard;
 	bool scheduled = false;
 };
@@ -147,20 +147,6 @@ void RecomputeHistoryNearestToAround(
 	slice->nearestToAround = nearest.value_or(last);
 }
 
-void RewriteHistorySliceIds(
-		not_null<MessagesSlice*> slice,
-		FullMsgId oldId,
-		FullMsgId newId) {
-	if (slice->nearestToAround == oldId) {
-		slice->nearestToAround = newId;
-	}
-	for (auto &fullId : slice->ids) {
-		if (fullId == oldId) {
-			fullId = newId;
-		}
-	}
-}
-
 // A sent message gets its server id before the update with the message
 // puts it to the index (it may wait for a pts gap), keep it till then.
 [[nodiscard]] std::vector<not_null<HistoryItem*>> ConfirmedHistoryMessages(
@@ -170,12 +156,12 @@ void RewriteHistorySliceIds(
 	auto result = std::vector<not_null<HistoryItem*>>();
 	for (auto i = begin(*confirmed); i != end(*confirmed);) {
 		const auto item = history->owner().message(*i);
-		if (!item
-			|| (slice.skippedAfter != 0)
-			|| ranges::contains(slice.ids, *i)) {
+		if (!item || item->isScheduled() || ranges::contains(slice.ids, *i)) {
 			i = confirmed->erase(i);
 		} else {
-			result.push_back(item);
+			if (slice.skippedAfter == 0) {
+				result.push_back(item);
+			}
 			++i;
 		}
 	}
@@ -184,19 +170,20 @@ void RewriteHistorySliceIds(
 
 void AppendHistoryClientSideMessages(
 		not_null<History*> history,
-		MessagePosition around,
 		not_null<MessagesSlice*> slice,
 		const std::vector<not_null<HistoryItem*>> &confirmed) {
 	auto messages = HistoryClientSideMessages(history);
 	messages.insert(end(messages), begin(confirmed), end(confirmed));
 	if (messages.empty()) {
-		RecomputeHistoryNearestToAround(history, slice, around);
 		return;
 	} else if (slice->ids.empty()) {
 		if (slice->skippedBefore != 0 || slice->skippedAfter != 0) {
 			return;
 		}
 	}
+	const auto firstServer = slice->ids.empty()
+		? FullMsgId()
+		: slice->ids.front();
 	const auto &owner = history->owner();
 	auto dates = std::vector<TimeId>();
 	dates.reserve(slice->ids.size());
@@ -214,10 +201,17 @@ void AppendHistoryClientSideMessages(
 			continue;
 		}
 		const auto date = item->date();
+		const auto server = IsServerMsgId(item->id);
+		if (server
+			&& slice->skippedBefore != 0
+			&& firstServer.peer == item->history()->peer->id
+			&& item->id < firstServer.msg) {
+			continue;
+		}
 		if (dates.empty()) {
 			dates.push_back(date);
 			slice->ids.push_back(item->fullId());
-		} else if (date < dates.front()) {
+		} else if (!server && date < dates.front()) {
 			if (slice->skippedBefore != 0) {
 				if (slice->skippedBefore) {
 					++*slice->skippedBefore;
@@ -230,7 +224,13 @@ void AppendHistoryClientSideMessages(
 			auto to = dates.size();
 			for (; to != 0; --to) {
 				const auto checkId = slice->ids[to - 1].msg;
-				if (dates[to - 1] > date) {
+				if (server) {
+					if (IsServerMsgId(checkId)
+						&& (slice->ids[to - 1].peer != item->history()->peer->id
+							|| checkId < item->id)) {
+						break;
+					}
+				} else if (dates[to - 1] > date) {
 					continue;
 				} else if (dates[to - 1] < date
 					|| IsServerMsgId(checkId)
@@ -247,7 +247,6 @@ void AppendHistoryClientSideMessages(
 			slice->ids.insert(slice->ids.begin() + to, item->fullId());
 		}
 	}
-	RecomputeHistoryNearestToAround(history, slice, around);
 }
 
 [[nodiscard]] bool HistoryHeldAround(
@@ -697,10 +696,10 @@ rpl::producer<MessagesSlice> HistoryMessagesViewer(
 	const auto around = NormalizeHistoryMessagesAround(history, aroundId);
 	return [=](auto consumer) {
 		auto lifetime = rpl::lifetime();
+		const auto confirmations = Tele::UnindexedSentMessageIds(history);
 		const auto viewer = lifetime.make_state<HistoryMessagesViewerState>();
 		const auto push = [=] {
 			if (!viewer->scheduled || (!viewer->sparse && !held)) {
-				viewer->scheduled = false;
 				return;
 			}
 			viewer->scheduled = false;
@@ -712,7 +711,7 @@ rpl::producer<MessagesSlice> HistoryMessagesViewer(
 			const auto confirmed = viewer->sparse
 				? ConfirmedHistoryMessages(
 					history,
-					&viewer->confirmed,
+					confirmations.get(),
 					viewer->slice)
 				: std::vector<not_null<HistoryItem*>>();
 			if (held) {
@@ -724,9 +723,9 @@ rpl::producer<MessagesSlice> HistoryMessagesViewer(
 			}
 			AppendHistoryClientSideMessages(
 				history,
-				viewer->around,
 				&viewer->slice,
 				confirmed);
+			RecomputeHistoryNearestToAround(history, &viewer->slice, viewer->around);
 			const auto unresolvedCountOnly = viewer->slice.ids.empty()
 				&& !viewer->slice.skippedBefore
 				&& !viewer->slice.skippedAfter
@@ -799,13 +798,10 @@ rpl::producer<MessagesSlice> HistoryMessagesViewer(
 			return (event.newId.peer == history->peer->id);
 		}) | rpl::on_next([=](const Session::IdChange &event) {
 			const auto oldId = FullMsgId(event.newId.peer, event.oldId);
-			if (IsClientMsgId(event.oldId) && IsServerMsgId(event.newId.msg)) {
-				viewer->confirmed.emplace(event.newId);
-			}
 			if (viewer->around.fullId == oldId) {
 				viewer->around.fullId = event.newId;
 			}
-			RewriteHistorySliceIds(&viewer->slice, oldId, event.newId);
+			Tele::RewriteMessageIds(&viewer->slice, oldId, event.newId);
 		}, lifetime);
 
 		return lifetime;

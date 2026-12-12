@@ -75,6 +75,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h" // IsNightMode.
 #include "window/section_widget.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_messages.h"
+#include "tele/tele_code_lines.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_gift_offers.h"
+#include "tele/tele_ignored.h"
+#include "tele/tele_invisible.h"
+#include "tele/tele_options.h"
+#include "tele/tele_recover_forwarded.h"
+#include "tele/tele_rich_length.h"
+#include "tele/tele_send_order.h"
+#include "tele/tele_shot.h"
+#include "tele/tele_shot_sharp.h"
+#include "tele/tele_time.h"
+#include "tele/tele_update_post.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -232,7 +246,7 @@ void KeyboardStyle::paintButtonBg(
 	auto &cachedBg = _cachedBg[key];
 
 	const auto sti = &st->imageStyle(false);
-	const auto ratio = style::DevicePixelRatio();
+	const auto ratio = Tele::ShotPixelRatio();
 	if (cachedBg.image.isNull()
 		|| cachedBg.image.width() != (rect.width() * ratio)
 		|| cachedBg.color != sti->msgServiceBg->c) {
@@ -737,7 +751,9 @@ QString DateTooltipText(not_null<Element*> view) {
 	if (item->awaitingVideoProcessing()) {
 		dateText += '\n' + tr::lng_approximate_about(tr::now);
 	}
-	if (const auto editedDate = view->displayedEditDate()) {
+	if (const auto editedDate = Tele::EditTime()
+		? TimeId(0)
+		: view->displayedEditDate()) {
 		dateText += '\n' + tr::lng_edited_date(
 			tr::now,
 			lt_date,
@@ -781,6 +797,12 @@ QString DateTooltipText(not_null<Element*> view) {
 	}
 	if (const auto stars = item->out() ? item->starsPaid() : 0) {
 		dateText += '\n' + tr::lng_you_paid_stars(tr::now, lt_count, stars);
+	}
+	if (const auto held = Tele::HeldBehindMediaText(item); !held.isEmpty()) {
+		dateText += '\n' + held;
+	}
+	if (const auto from = Tele::RecoveredFromText(item); !from.isEmpty()) {
+		dateText += '\n' + from;
 	}
 	return dateText;
 }
@@ -1283,6 +1305,7 @@ Element::Element(
 	| (countIsTopicRootReply() ? Flag::TopicRootReply : Flag()))
 , _context(delegate->elementContext()) {
 	history()->owner().registerItemView(this);
+	Tele::RegisterView(this);
 	if (data->isTtlCoveredMedia()) {
 		AddComponents(TtlPaintState::Bit());
 	}
@@ -1610,12 +1633,15 @@ bool Element::isTopicRootReply() const {
 bool Element::hidesBottomInfo() const {
 	return data()->isWelcomeTemplate()
 		|| (data()->isFakeHistoryItem()
-			&& context() == Context::MediaEditor);
+			&& context() == Context::MediaEditor)
+		|| Tele::ShotHides(this, Tele::ShotPart::Info);
 }
 
 ReplyKeyboard *Element::inlineReplyKeyboard() const {
 	return (_context == Context::MediaEditor)
 		? nullptr
+		: _scriptKeyboard
+		? _scriptKeyboard.get()
 		: _data->inlineReplyKeyboard();
 }
 
@@ -1655,7 +1681,11 @@ bool Element::isHiddenByGroup() const {
 }
 
 bool Element::isHidden() const {
-	return isHiddenByGroup();
+	return isHiddenByGroup()
+		|| Tele::IgnoredHidden(this)
+		|| Tele::Scripting::DecoratedHidden(data())
+		|| Tele::CommunityServiceHidden(this)
+		|| Tele::GiftOfferServiceHidden(this);
 }
 
 void Element::overrideMedia(std::unique_ptr<Media> media) {
@@ -1761,10 +1791,16 @@ void Element::refreshMedia(Element *replacing) {
 				return;
 			}
 		}
-		_media = media->createView(this, replacing);
+		_media = (media->webpage()
+				&& Tele::ShotHides(this, Tele::ShotPart::Previews))
+			? nullptr
+			: media->createView(this, replacing);
 	} else if (item->Has<HistoryServiceGramTransfer>()) {
-		_media = CreateGramTransferMedia(this, replacing);
-	} else if (item->showSimilarChannels()) {
+		_media = Tele::NoMoney()
+			? nullptr
+			: CreateGramTransferMedia(this, replacing);
+	} else if (item->showSimilarChannels()
+		&& !Tele::HideSimilarAfterJoin()) {
 		_media = std::make_unique<SimilarChannels>(this);
 	} else if (isOnlyCustomEmoji()
 		&& Core::App().settings().largeEmoji()
@@ -1930,7 +1966,13 @@ int Element::textHeightFor(int textWidth) const {
 			}
 		} else {
 			const auto result = _text.countSize(textWidth);
-			_textRealWidth = std::clamp(result.width(), 0, kMaxWidth);
+			// A grapheme wider than the line overflows it, painting at that
+			// width would wrap every other line wider than the bubble.
+			const auto laidOut = std::max(textWidth, _text.minResizeWidth());
+			_textRealWidth = std::clamp(
+				result.width(),
+				0,
+				std::min(laidOut, kMaxWidth));
 			_textHeight = result.height();
 		}
 	}
@@ -1939,7 +1981,7 @@ int Element::textHeightFor(int textWidth) const {
 
 auto Element::contextDependentServiceText() -> TextWithLinks {
 	const auto item = data();
-	if (item->Has<HistoryServiceGramTransfer>()) {
+	if (item->Has<HistoryServiceGramTransfer>() && !Tele::NoMoney()) {
 		auto prepared = item->prepareGramTransferText(false);
 		return { std::move(prepared.text), std::move(prepared.links) };
 	}
@@ -2090,6 +2132,9 @@ auto Element::contextDependentServiceText() -> TextWithLinks {
 }
 
 void Element::validateText() {
+	const auto reply = Get<Reply>();
+	const auto skipLeadingQuote = reply && reply->promotedRichBlock();
+	const auto removedPrefix = reply ? reply->promotedTextPrefix() : 0;
 	const auto clearRichPage = [&] {
 		if (const auto rich = richpage()) {
 			const auto heavy = rich->article.hasHeavyPart();
@@ -2158,7 +2203,9 @@ void Element::validateText() {
 				}
 			}, runtime->highlightReadyLifetime);
 		}
-		if (runtime->page == page && runtime->mediaRuntime) {
+		if (runtime->page == page
+			&& runtime->mediaRuntime
+			&& runtime->skipLeadingQuote == skipLeadingQuote) {
 			return;
 		}
 		const auto heavy = runtime->article.hasHeavyPart();
@@ -2166,6 +2213,7 @@ void Element::validateText() {
 		const auto session = &history()->session();
 		const auto richLimits = Iv::ResolveRichMessageLimits(session);
 		runtime->page = std::move(page);
+		runtime->skipLeadingQuote = skipLeadingQuote;
 		runtime->mediaRuntime = Iv::CreateMessageMediaRuntime(
 			session,
 			not_null<Element*>{ this },
@@ -2192,8 +2240,16 @@ void Element::validateText() {
 			data()->setHasHiddenLinks(true);
 			_textItem->setHasHiddenLinks(true);
 		}
+		if (skipLeadingQuote) {
+			// Keep native block paths relative to the unmodified source page.
+			auto &blocks = prepared.content.blocks.blocks;
+			blocks.erase(blocks.begin());
+		}
+		Tele::CutRichBlocks(this, runtime, prepared.content.blocks.blocks);
+		Tele::MarkHiddenChars(prepared.content.blocks.blocks);
 		ClickHandler::clearActive(this);
 		runtime->article.setContent(std::move(prepared.content));
+		Tele::TrackRichCodeLines(this);
 		runtime->hasUnsupportedBlocks
 			= runtime->article.hasUnsupportedNotices();
 		if (!runtime->hasUnsupportedBlocks) {
@@ -2278,9 +2334,10 @@ void Element::validateText() {
 		return;
 	}
 	const auto &text = _textItem->_text;
+	const auto hasText = text.text.size() > removedPrefix;
 	if (!summaryShownChanged
 		&& !unavailableReasonShown()
-		&& _text.isEmpty() == text.empty()) {
+		&& _text.isEmpty() != hasText) {
 	} else if (_flags & Flag::ServiceMessage) {
 		const auto contextDependentText = contextDependentServiceText();
 		const auto &markedText = contextDependentText.text.empty()
@@ -2289,7 +2346,7 @@ void Element::validateText() {
 		const auto &customLinks = contextDependentText.text.empty()
 			? _textItem->customTextLinks()
 			: contextDependentText.links;
-		setTextWithLinks(markedText, customLinks);
+		setTextWithLinks(Tele::WithServiceTime(item, markedText), customLinks);
 
 		if (const auto done = item->Get<HistoryServiceTodoCompletions>()) {
 			if (!done->completed.empty() && !done->incompleted.empty()) {
@@ -2310,11 +2367,16 @@ void Element::validateText() {
 			}
 		}
 	} else {
-		setTextWithLinks(_textItem->translatedTextWithLocalEntities());
+		auto translated = _textItem->translatedTextWithLocalEntities();
+		setTextWithLinks(Tele::Scripting::DecoratedText(
+			_textItem,
+			removedPrefix
+				? Ui::Text::Mid(translated, removedPrefix)
+				: std::move(translated)));
 	}
 	ensureRichPage((_flags & Flag::ServiceMessage)
 		? nullptr
-		: _textItem->translatedRichPage());
+		: Tele::RichPageToShow(_textItem, _textItem->translatedRichPage()));
 }
 
 void Element::setTextWithLinks(
@@ -2337,7 +2399,11 @@ void Element::setTextWithLinks(
 		const auto item = data();
 		const auto &options = Ui::ItemTextOptions(item);
 		clearSpecialOnlyEmoji();
-		_text.setMarkedText(st::messageTextStyle, text, options, context);
+		_text.setMarkedText(
+			Tele::CodeLinesTextStyle(this, text),
+			Tele::WithHiddenChars(text),
+			options,
+			context);
 		if (!item->_text.empty() && _text.isEmpty()){
 			// If server has allowed some text that we've trim-ed entirely,
 			// just replace it with something so that UI won't look buggy.
@@ -2385,6 +2451,25 @@ void Element::validateInlineKeyboard(HistoryMessageReplyMarkup *markup) {
 		std::make_unique<KeyboardStyle>(
 			st::msgBotKbButton,
 			[=] { item->history()->owner().requestItemRepaint(item); }));
+}
+
+void Element::validateScriptKeyboard(HistoryMessageReplyMarkup *markup) {
+	const auto item = data();
+	const auto updatePost = Tele::HasUpdatePostButton(item);
+	if (!Tele::Scripting::HasDecorationButtons(item) && !updatePost) {
+		_scriptKeyboard = nullptr;
+		return;
+	}
+	_scriptKeyboard = std::make_unique<ReplyKeyboard>(
+		item,
+		std::make_unique<KeyboardStyle>(
+			st::msgBotKbButton,
+			[=] { item->history()->owner().requestItemRepaint(item); }),
+		markup && !markup->hiddenBy(item->media()));
+	Tele::Scripting::AppendDecorationButtons(item, _scriptKeyboard.get());
+	if (updatePost) {
+		Tele::AppendUpdatePostButton(item, _scriptKeyboard.get());
+	}
 }
 
 void Element::previousInBlocksChanged() {
@@ -2975,9 +3060,11 @@ auto Element::verticalRepaintRange() const -> VerticalRepaintRange {
 
 bool Element::hasHeavyPart() const {
 	const auto rich = richpage();
+	const auto reply = Get<Reply>();
 	return (_flags & Flag::HeavyCustomEmoji)
 		|| (_media && _media->hasHeavyPart())
-		|| (rich && rich->article.hasHeavyPart());
+		|| (rich && rich->article.hasHeavyPart())
+		|| (reply && reply->hasHeavyPart());
 }
 
 void Element::checkHeavyPart() {
@@ -3012,7 +3099,8 @@ void Element::refreshReactions() {
 	using namespace Reactions;
 	auto reactionsData = InlineListDataFromMessage(this);
 	if (reactionsData.reactions.empty()
-		|| context() == Context::MediaEditor) {
+		|| context() == Context::MediaEditor
+		|| Tele::ShotHides(this, Tele::ShotPart::Reactions)) {
 		setReactions(nullptr);
 		return;
 	}
@@ -3162,9 +3250,9 @@ void Element::unloadHeavyPart() {
 	if (_flags & Flag::HeavyCustomEmoji) {
 		_flags &= ~Flag::HeavyCustomEmoji;
 		_text.unloadPersistentAnimation();
-		if (const auto reply = Get<Reply>()) {
-			reply->unloadPersistentAnimation();
-		}
+	}
+	if (const auto reply = Get<Reply>()) {
+		reply->unloadPersistentAnimation();
 	}
 }
 
@@ -3281,11 +3369,15 @@ MessageSelection Element::selectionFromStates(
 		|| current.selectionCursor.isRichPage()) {
 		return {};
 	}
-	return adjustSelection(
-		MessageSelection::Flat(
-			FlatSelectionEndpointFromState(anchor),
-			FlatSelectionEndpointFromState(current)),
-		type);
+	const auto anchorEndpoint = FlatSelectionEndpointFromState(anchor);
+	const auto currentEndpoint = FlatSelectionEndpointFromState(current);
+	auto selection = TextSelection(
+		uint16(std::min(anchorEndpoint.offset(), currentEndpoint.offset())),
+		uint16(std::max(anchorEndpoint.offset(), currentEndpoint.offset())));
+	if (type != TextSelectType::Letters) {
+		selection = adjustSelection(selection, type);
+	}
+	return MessageSelection::Flat(selection, anchorEndpoint, currentEndpoint);
 }
 
 TextForMimeData Element::selectedText(
@@ -3304,7 +3396,8 @@ Iv::RichPageBlocksSlice Element::selectedRichBlocks(
 	}
 	return {
 		.blocks = rich->article.richPageSliceForSelection(
-			selection.richPage.selection),
+			selection.richPage.selection,
+			&selection.richPage.endpoints),
 		.rtl = (rich->page && rich->page->rtl),
 	};
 }
@@ -3373,7 +3466,8 @@ bool Element::selectionContains(
 SelectedQuote Element::FindSelectedQuote(
 		const Ui::Text::String &text,
 		TextSelection selection,
-		not_null<HistoryItem*> item) {
+		not_null<HistoryItem*> item,
+		int removedPrefix) {
 	if (selection.to > text.length()) {
 		return {};
 	}
@@ -3400,6 +3494,8 @@ SelectedQuote Element::FindSelectedQuote(
 				int(modified.to) - int(modification.added)));
 		}
 	}
+	modified.from += removedPrefix;
+	modified.to += removedPrefix;
 	auto result = item->originalText();
 	if (modified.empty() || modified.to > result.text.size()) {
 		return {};
@@ -3442,7 +3538,8 @@ SelectedQuote Element::FindSelectedQuote(
 
 TextSelection Element::FindSelectionFromQuote(
 		const Ui::Text::String &text,
-		const SelectedQuote &quote) {
+		const SelectedQuote &quote,
+		int removedPrefix) {
 	Expects(quote.item != nullptr);
 
 	const auto &rich = quote.highlight.quote;
@@ -3450,9 +3547,18 @@ TextSelection Element::FindSelectionFromQuote(
 		return {};
 	}
 	const auto &original = quote.item->originalText();
+	const auto withoutPrefix = [&](TextSelection range) {
+		if (range.to <= removedPrefix) {
+			return TextSelection();
+		}
+		return TextSelection{
+			uint16(std::max(0, range.from - removedPrefix)),
+			uint16(range.to - removedPrefix),
+		};
+	};
 	if (quote.highlight.quoteOffset == kSearchQueryOffsetHint) {
 		return ApplyModificationsFrom(
-			FindSearchQueryHighlight(original.text, rich.text),
+			withoutPrefix(FindSearchQueryHighlight(original.text, rich.text)),
 			text);
 	}
 	const auto length = int(original.text.size());
@@ -3518,7 +3624,7 @@ TextSelection Element::FindSelectionFromQuote(
 	if (result.empty()) {
 		return {};
 	}
-	return ApplyModificationsFrom(result, text);
+	return ApplyModificationsFrom(withoutPrefix(result), text);
 }
 
 Ui::ChatPaintRichQuote Element::richSelectionFromQuote(
@@ -3527,13 +3633,20 @@ Ui::ChatPaintRichQuote Element::richSelectionFromQuote(
 
 	const auto &payload = quote.highlight.richQuote;
 	const auto rich = richpage();
-	if (!payload || !rich || !rich->page) {
+	if (!rich || !rich->page) {
 		return {};
 	}
 	const auto item = quote.item;
 	const auto &translated = item->translatedText();
 	const auto &original = item->originalText();
 	if (&translated != &original || rich->page != item->richPage()) {
+		return {};
+	}
+	if (const auto &blocks = quote.highlight.richBlockQuote) {
+		return (blocks->page == rich->page)
+			? Ui::ChatPaintRichQuote{ .blocks = blocks }
+			: Ui::ChatPaintRichQuote();
+	} else if (!payload) {
 		return {};
 	}
 	const auto found = Iv::LocateRichQuote(
@@ -3575,6 +3688,9 @@ void Element::clickHandlerActiveChanged(
 		if (const auto keyboard = markup->inlineKeyboard.get()) {
 			keyboard->clickHandlerActiveChanged(handler, active);
 		}
+	}
+	if (_scriptKeyboard) {
+		_scriptKeyboard->clickHandlerActiveChanged(handler, active);
 	}
 	HoveredLink(active ? this : nullptr);
 	repaint();
@@ -3634,6 +3750,10 @@ QPoint Element::mediaTopLeft() const {
 Element::~Element() {
 	ClickHandler::clearActive(this);
 	setReactions(nullptr);
+	if (const auto reply = Get<Reply>()) {
+		reply->clearRichBlockPreview();
+		checkHeavyPart();
+	}
 
 	// Delete media while owner still exists.
 	clearSpecialOnlyEmoji();
@@ -3657,6 +3777,7 @@ Element::~Element() {
 		history()->owner().notifyViewRemoved(this);
 	}
 	history()->owner().unregisterItemView(this);
+	Tele::UnregisterView(this);
 }
 
 void Element::Hovered(Element *view) {

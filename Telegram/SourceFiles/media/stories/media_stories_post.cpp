@@ -54,6 +54,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/file_download_web.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_options.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image.h"
 #include "ui/layers/generic_box.h"
@@ -1265,7 +1266,8 @@ void ChooseStoryMedia(
 }
 
 bool CanPostStory(not_null<PeerData*> peer) {
-	return peer->canPostStories()
+	return !Tele::HideStories()
+		&& peer->canPostStories()
 		&& peer->session().appConfig().storiesPostingAvailable();
 }
 
@@ -1317,6 +1319,9 @@ void PostStory(
 		not_null<PeerData*> peer,
 		CanSendStoryErrorContext ctx,
 		QString filter) {
+	if (Tele::HideStories()) {
+		return;
+	}
 	const auto session = &controller->session();
 	if (ctx.setLoading) {
 		ctx.setLoading(true);
@@ -1357,6 +1362,9 @@ void PostStoryWithFile(
 		not_null<PeerData*> peer,
 		const QString &path,
 		StoryEditorSetup setup) {
+	if (Tele::HideStories()) {
+		return;
+	}
 	const auto session = &controller->session();
 	setup.peer = peer->id;
 	session->api().stories().checkCanSend(peer, crl::guard(controller, [=](

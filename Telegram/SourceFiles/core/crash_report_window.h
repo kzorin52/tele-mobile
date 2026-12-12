@@ -138,6 +138,7 @@ private:
 
 	QString _minidumpName, _minidumpFull, _reportText;
 	QString _reportUsername, _reportTextNoUsername;
+	QStringList _teleNotes;
 	QByteArray getCrashReportRaw() const;
 
 	bool _reportShown, _reportSaved;

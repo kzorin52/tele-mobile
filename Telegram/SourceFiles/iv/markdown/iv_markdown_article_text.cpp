@@ -26,6 +26,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/emoji_config.h"
 #include "ui/integration.h"
 #include "ui/painter.h"
+#include "tele/tele_custom_emoji.h"
+#include "tele/tele_spoilers.h"
 
 #include "styles/style_iv.h"
 
@@ -1389,6 +1391,7 @@ void SetTextLeafSpoilerLinkFilter(
 	}
 	if (spoilerLinkFilter) {
 		leaf->setSpoilerLinkFilter(std::move(spoilerLinkFilter));
+		::Tele::RevealTextSpoilers(*leaf);
 	} else {
 		leaf->setSpoilerLinkFilter([](const ClickContext &context) {
 			return context.button == Qt::LeftButton;
@@ -2477,12 +2480,23 @@ void SetTextLeaf(
 		&& !inlineButtonPaintState->editMode
 		&& ranges::any_of(text.entities, [](const EntityInText &entity) {
 			return (entity.type() == EntityType::CustomEmoji)
-				&& InlineButtonActionable(entity.data());
+				&& (InlineButtonActionable(entity.data())
+					|| Tele::CustomEmojiClickable(entity.data()));
 		})) {
-		leaf->setCustomEmojiClickHandler(
-			InlineButtonActionable,
-			ActivateInlineButton,
-			InlineButtonLinkTexts);
+		leaf->setCustomEmojiClickHandler([](QStringView data) {
+			return Tele::CustomEmojiClickable(data)
+				|| InlineButtonActionable(data);
+		}, [](QStringView data, ClickContext context) {
+			if (Tele::CustomEmojiClickable(data)) {
+				Tele::OpenCustomEmoji(data, std::move(context));
+			} else {
+				ActivateInlineButton(data, std::move(context));
+			}
+		}, [](QStringView data) {
+			return Tele::CustomEmojiClickable(data)
+				? Ui::Text::CustomEmojiLinkTexts()
+				: InlineButtonLinkTexts(data);
+		});
 	}
 }
 

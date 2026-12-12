@@ -49,6 +49,10 @@ namespace SendMenu {
 struct Details;
 } // namespace SendMenu
 
+namespace Tele::Scripting {
+struct InlineAccess;
+} // namespace Tele::Scripting
+
 namespace InlineBots {
 namespace Layout {
 
@@ -86,6 +90,8 @@ protected:
 	void paintEvent(QPaintEvent *e) override;
 
 private:
+	friend struct Tele::Scripting::InlineAccess;
+
 	void paintContent(QPainter &p);
 
 	style::margins innerPadding() const;

@@ -345,6 +345,9 @@ private:
 	bool botVulnerableWebViewAllowed() override;
 	void botRefusedVulnerableWebView() override;
 	void botClose() override;
+	void botClientEvent(
+		const QString &name,
+		const QJsonObject &data) override;
 
 	const std::shared_ptr<Ui::Show> _parentShow;
 	const not_null<Main::Session*> _session;

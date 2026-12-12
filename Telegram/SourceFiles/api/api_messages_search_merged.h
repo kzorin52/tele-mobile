@@ -29,6 +29,7 @@ public:
 	void clear();
 	void search(const Request &search);
 	void searchMore();
+	void resume();
 	void disableMigrated();
 
 	[[nodiscard]] const FoundMessages &messages() const;
@@ -39,6 +40,7 @@ public:
 
 private:
 	void addFound(const FoundMessages &data);
+	void refreshPartial();
 
 	MessagesSearch _apiSearch;
 	Request _request;
@@ -50,6 +52,8 @@ private:
 
 	bool _waitingForTotal = false;
 	bool _isFull = false;
+	bool _partial = false;
+	bool _migratedPartial = false;
 
 	rpl::event_stream<> _newFounds;
 	rpl::event_stream<> _nextFounds;

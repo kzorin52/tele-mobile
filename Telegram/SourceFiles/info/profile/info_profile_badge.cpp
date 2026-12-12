@@ -127,10 +127,8 @@ void Badge::setContent(Content content) {
 				Data::EmojiStatusCustomId(id),
 				[raw = _view.data()] { raw->update(); },
 				sizeTag());
-			if (_content.badge == BadgeType::BotVerified) {
-				_emojiStatus = MakeWrappedEmoji<Ui::Text::FirstFrameEmoji>(
-					std::move(_emojiStatus));
-			} else if (_customStatusLoopsLimit > 0) {
+			if (_content.badge != BadgeType::BotVerified
+				&& _customStatusLoopsLimit > 0) {
 				_emojiStatus = MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
 					std::move(_emojiStatus),
 					_customStatusLoopsLimit);
@@ -285,7 +283,10 @@ rpl::producer<Badge::Content> BadgeContentForPeer(not_null<PeerData*> peer) {
 			return Badge::Content{ BadgeType::Premium, emojiStatusId };
 		}
 		if (badge == BadgeType::Verified) {
-			badge = BadgeType::None;
+			badge = (peer->isPremium()
+					|| (emojiStatusId && !statusOnlyForPremium))
+				? BadgeType::Premium
+				: BadgeType::None;
 		}
 		if (statusOnlyForPremium && badge != BadgeType::Premium) {
 			emojiStatusId = EmojiStatusId();

@@ -36,6 +36,11 @@ struct MediaSettings {
 	Types types = DefaultTypes();
 	int64 sizeLimit = 8 * 1024 * 1024;
 
+	// tele: total media limit and stories following media settings.
+	bool totalLimitEnabled = false;
+	int64 totalLimit = int64(2) * 1024 * 1024 * 1024;
+	bool storiesFollow = false;
+
 	static inline Types DefaultTypes() {
 		return Type::Photo;
 	}

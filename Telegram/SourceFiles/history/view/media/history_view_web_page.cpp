@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 
@@ -1045,7 +1046,7 @@ void WebPage::draw(QPainter &p, const PaintContext &context) const {
 			context.outbg,
 			true,
 			useColorIndex ? (colorIndex + 1) : 0)];
-	Ui::Text::ValidateQuotePaintCache(*cache, _st);
+	Tele::ValidateShotQuotePaintCache(*cache, _st);
 	Ui::Text::FillQuotePaint(p, outer, *cache, _st);
 	if (backgroundEmojiData) {
 		ValidateBackgroundEmoji(

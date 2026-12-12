@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_ai.h"
 
 #include "styles/style_chat.h"
 
@@ -249,7 +250,7 @@ void TranscribeButton::paint(
 				_st->bg);
 		} else if (state.arcLength < arc::kFullLength) {
 			const auto opacity = p.opacity();
-			p.setOpacity(state.shown * (1. - opened));
+			p.setOpacity(opacity * state.shown * (1. - opened));
 			p.drawArc(r, state.arcFrom, state.arcLength);
 			p.setOpacity(opacity);
 		}
@@ -292,7 +293,7 @@ void TranscribeButton::paint(
 	if (opened > 0.) {
 		if (opened != 1.) {
 			p.save();
-			p.setOpacity(opened);
+			p.setOpacity(p.opacity() * opened);
 			p.translate(r.center());
 			p.scale(opened, opened);
 			p.translate(-r.center());
@@ -305,7 +306,7 @@ void TranscribeButton::paint(
 	if (opened < 1.) {
 		if (opened != 0.) {
 			p.save();
-			p.setOpacity(1. - opened);
+			p.setOpacity(p.opacity() * (1. - opened));
 			p.translate(r.center());
 			p.scale(1. - opened, 1. - opened);
 			p.translate(-r.center());
@@ -327,12 +328,13 @@ void TranscribeButton::paint(
 			p.restore();
 		}
 	}
-	p.setOpacity(1.);
 }
 
 bool TranscribeButton::hasLock() const {
 	const auto session = &_item->history()->session();
-	if (session->premium()) {
+	if (Tele::Scripting::AiPremium(_item->history()->peer, _summarize
+			? Tele::Scripting::AiCapability::Summarize
+			: Tele::Scripting::AiCapability::Transcribe)) {
 		return false;
 	}
 	const auto transcribes = &session->api().transcribes();
@@ -382,7 +384,9 @@ ClickHandlerPtr TranscribeButton::link() {
 			return;
 		}
 		auto &transcribes = session->api().transcribes();
-		if (session->premium()
+		if (Tele::Scripting::AiPremium(item->history()->peer, summarize
+				? Tele::Scripting::AiCapability::Summarize
+				: Tele::Scripting::AiCapability::Transcribe)
 			|| (!summarize && transcribes.onDevice(item))) {
 			return summarize
 				? transcribes.toggleSummary(item)

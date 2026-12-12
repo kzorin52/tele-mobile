@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "tele/tele_mute.h"
 #include "ui/boxes/choose_time.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/time_picker_box.h"
@@ -255,6 +256,7 @@ Descriptor ThreadDescriptor(not_null<Data::Thread*> thread) {
 		.updateSound = updateSound,
 		.updateMutePeriod = updateMutePeriod,
 		.volumeController = Data::ThreadRingtonesVolumeController(thread),
+		.thread = thread,
 	};
 }
 
@@ -373,6 +375,7 @@ void FillMuteMenu(
 			menu->menu(),
 			menu->st().menu,
 			descriptor));
+	Tele::AddSilenceAction(menu, descriptor.thread);
 }
 
 void SetupMuteMenu(

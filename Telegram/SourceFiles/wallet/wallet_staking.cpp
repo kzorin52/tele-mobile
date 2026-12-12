@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/controls/feature_list.h"
 #include "ui/controls/table_rows.h"
 #include "ui/controls/ton_common.h"
@@ -732,7 +733,12 @@ void AddStakingCard(
 	});
 
 	wrap->toggleOn(
-		countdown->infoValue() | rpl::map(CardShown),
+		rpl::combine(
+			countdown->infoValue(),
+			Tele::HideStakingOfferValue()
+		) | rpl::map([](const std::optional<StakingInfo> &info, bool hide) {
+			return CardShown(info) && !(hide && info->stakedNano <= 0);
+		}),
 		anim::type::normal);
 
 	AddStakingRemainingLine(container, show, countdown);

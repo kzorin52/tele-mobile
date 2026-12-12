@@ -225,6 +225,19 @@ void ShowSavedStarGiftBox(
 	not_null<PeerData*> owner,
 	const Data::SavedStarGift &data,
 	Fn<std::vector<Data::CreditsHistoryEntry>()> pinned = nullptr);
+void ConvertSavedStarGift(
+	std::shared_ptr<ChatHelpers::Show> show,
+	Data::SavedStarGiftId savedId,
+	int stars,
+	Fn<void(bool)> done);
+[[nodiscard]] bool CanDeleteSavedStarGift(
+	not_null<PeerData*> owner,
+	const Data::SavedStarGift &data);
+void DeleteSavedStarGift(
+	std::shared_ptr<ChatHelpers::Show> show,
+	Data::SavedStarGiftId savedId,
+	Fn<void(bool, QString)> done,
+	bool quiet = false);
 enum class SavedStarGiftMenuType {
 	List,
 	View,

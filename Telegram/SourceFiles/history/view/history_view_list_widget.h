@@ -82,6 +82,10 @@ class Manager;
 struct ButtonParameters;
 } // namespace HistoryView::ReplyButton
 
+namespace Tele {
+class PendingMessageOrder;
+} // namespace Tele
+
 namespace Tgw {
 class ListSelection;
 class ListTouch;
@@ -661,6 +665,8 @@ protected:
 	int resizeGetHeight(int newWidth) override;
 
 private:
+	void refreshPendingOrder();
+
 	friend class Tgw::ListScroll;
 	friend class Tgw::ListSelection;
 	friend class Tgw::ListTouch;
@@ -1041,6 +1047,7 @@ private:
 	int _aroundIndex = -1;
 	int _idsLimit = kMinimalIdsLimit;
 	Data::MessagesSlice _slice;
+	std::unique_ptr<Tele::PendingMessageOrder> _pendingOrder;
 	bool _itemsKnownTillEnd = false;
 
 	std::vector<not_null<Element*>> _items;

@@ -194,6 +194,7 @@ private:
 	const ShiftedDcId _shiftedDcId = 0;
 	DcType _realDcType = DcType();
 	DcType _currentDcType = DcType();
+	int _mediaConnectTimeouts = 0;
 
 	mutable QReadWriteLock _stateMutex;
 	int _state = DisconnectedState;

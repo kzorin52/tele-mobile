@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lottie/lottie_common.h"
 #include "lottie/lottie_single_player.h"
 #include "main/main_session.h"
+#include "tele/tele_gift_roll_number.h"
 #include "ui/effects/premium_stars_colored.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/effects/unique_gift_message_bubble.h"
@@ -466,6 +467,7 @@ struct UniqueGiftCoverWidget::State {
 	AttributeSpin patternSpin = kPatternSpinDuration;
 	AttributeSpin modelSpin = kModelSpinDuration;
 	crl::time spinStarted = 0;
+	rpl::variable<DocumentData*> spinModel;
 	uint64 modelSetupId = 0;
 	int heightFinal = 0;
 	bool crossfading = false;
@@ -866,7 +868,9 @@ UniqueGiftCoverWidget::UniqueGiftCoverWidget(
 		std::move(
 			numberTextDup
 		) | rpl::on_next([this](const QString &text) {
-			_state->numberTextWidth = text.isEmpty() ? 0 : 1;
+			_state->numberTextWidth = text.isEmpty()
+				? 0
+				: _state->number->textMaxWidth();
 		}, lifetime());
 	}
 
@@ -878,7 +882,10 @@ UniqueGiftCoverWidget::UniqueGiftCoverWidget(
 	_state->released.subtitleText = rpl::combine(
 		std::move(subtitleCustomText),
 		_state->resaleAmount.value(),
-		rpl::duplicate(data)
+		::Tele::RollGiftModel(
+			rpl::duplicate(data),
+			_state->spinner,
+			_state->spinModel.value())
 	) | rpl::map([](
 			TextWithEntities custom,
 			CreditsAmount resalePrice,
@@ -1678,6 +1685,15 @@ void UniqueGiftCoverWidget::paintSpinnerAnimation(
 	}
 	paintOneModel(modelNow, nowProgress);
 	paintOneModel(modelWill, willProgress);
+	const auto &shown = (std::abs(willProgress) < std::abs(nowProgress))
+		? modelWill
+		: modelNow;
+	const auto document = shown.media ? shown.media->owner().get() : nullptr;
+	if (_state->spinModel.current() != document) {
+		crl::on_main(this, [=] {
+			_state->spinModel = document;
+		});
+	}
 
 	if (anim::Disabled()
 		|| (ending

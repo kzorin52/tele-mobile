@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/streaming/media_streaming_loader.h"
 #include "media/streaming/media_streaming_reader.h"
 #include "storage/file_download.h" // Storage::kMaxFileInMemory.
+#include "tele/secret/secret_chats.h"
 
 #include "styles/style_widgets.h"
 
@@ -365,7 +366,8 @@ void Document::validateGoodThumbnail() {
 			if (bytes != "(failed)"_q) {
 				document->setGoodThumbnailChecked(true);
 			}
-			if (document->forbidsFileSave()) {
+			if (document->forbidsFileSave()
+				|| Tele::Secret::IsSecretDocument(document)) {
 				return;
 			}
 			document->owner().cache().putIfEmpty(

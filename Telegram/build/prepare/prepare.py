@@ -532,6 +532,7 @@ stage('patches', """
     cd patches
     git checkout 9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b
 mac:
+    git checkout 9750a8774dc61e734a665b9679d80efc82ee1294 -- qtbase_6.12.1/0005-fix-race-in-windows-timers.patch
     sed -i '' "s/10.13/$MACOSX_DEPLOYMENT_TARGET/g" macos_meson_*.txt
     git clone https://github.com/desktop-app/qt6_highsierra_patches.git qt6_highsierra
     cd qt6_highsierra
@@ -2018,6 +2019,7 @@ win_mac:
     cd wallet-engine
     git remote add origin https://github.com/i582/wallet-engine.git
     git fetch --depth=1 origin """ + walletEngineRevision + """
+    git fetch https://github.com/gettele/money.git tele/""" + walletEngineRevision + """/6
     git checkout FETCH_HEAD
     git apply ../patches/wallet-engine.patch
 """)
@@ -2077,7 +2079,7 @@ stage('tmarkdown', """
 # flushes a cache whose generated source the CI prune had already deleted.
 # The wallet-engine patch rewrites those sources, so it is a dependency here.
 stage('tdesktop_rust', """
-version: 3.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """
+version: 3.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """.tele6
 depends:patches/wallet-engine.patch
 depends:patches/tdesktop_rust/Cargo.toml
 depends:patches/tdesktop_rust/Cargo.lock

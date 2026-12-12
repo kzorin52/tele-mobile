@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/object_ptr.h"
 #include "ui/rp_widget.h"
+#include "tele/tele_volumes.h"
 
 class QWheelEvent;
 
@@ -28,7 +29,8 @@ class VolumeController final : public Ui::RpWidget {
 public:
 	VolumeController(
 		QWidget *parent,
-		not_null<Window::SessionController*> controller);
+		not_null<Window::SessionController*> controller,
+		Fn<Tele::PlaybackCategory()> category);
 
 	void setIsVertical(bool vertical);
 	void outerWheelEvent(not_null<QWheelEvent*> e);
@@ -37,16 +39,17 @@ protected:
 	void resizeEvent(QResizeEvent *e) override;
 
 private:
-	void setVolume(float64 volume);
 	void applyVolumeChange(float64 volume);
 
 	object_ptr<Ui::MediaSlider> _slider;
+	const Fn<Tele::PlaybackCategory()> _category;
 
 };
 
 void PrepareVolumeDropdown(
 	not_null<Dropdown*> dropdown,
 	not_null<Window::SessionController*> controller,
-	rpl::producer<not_null<QWheelEvent*>> outerWheelEvents);
+	rpl::producer<not_null<QWheelEvent*>> outerWheelEvents,
+	Fn<Tele::PlaybackCategory()> category);
 
 } // namespace Media::Player

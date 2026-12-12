@@ -36,6 +36,15 @@ struct Markdown;
 struct TextStyle;
 } // namespace style
 
+namespace Iv::Markdown {
+
+struct RichBlockQuoteTarget {
+	std::shared_ptr<const Iv::RichPage> page;
+	std::vector<PreparedEditBlockPath> paths;
+};
+
+} // namespace Iv::Markdown
+
 namespace Ui {
 class PathShiftGradient;
 } // namespace Ui
@@ -543,6 +552,8 @@ public:
 	[[nodiscard]] QRect textSegmentRect(int segmentIndex) const;
 	[[nodiscard]] QRect logicalSegmentRect(int segmentIndex) const;
 	[[nodiscard]] QRect segmentRect(int segmentIndex) const;
+	[[nodiscard]] QRect sourceBlockRect(
+		const PreparedEditBlockPath &path) const;
 	[[nodiscard]] std::vector<MarkdownArticleMediaGeometry>
 		mediaBlockGeometries() const;
 	[[nodiscard]] std::vector<QRect> buttonRowControlRects() const;
@@ -584,7 +595,8 @@ public:
 		const MarkdownArticleSelectionEndpoints *endpoints,
 		const PreparedEditSelection *structuralSelection = nullptr) const;
 	[[nodiscard]] std::vector<RichPage::Block> richPageSliceForSelection(
-		MarkdownArticleSelection selection) const;
+		MarkdownArticleSelection selection,
+		const MarkdownArticleSelectionEndpoints *endpoints = nullptr) const;
 	[[nodiscard]] bool richPageRtl() const;
 	[[nodiscard]] bool highlightProcessDone(
 		Spellchecker::HighlightProcessId processId);

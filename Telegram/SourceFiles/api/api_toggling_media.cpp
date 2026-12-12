@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "main/main_session.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_past_limit.h"
 
 namespace Api {
 namespace {
@@ -64,6 +65,8 @@ void ToggleFavedSticker(
 		Data::FileOrigin origin,
 		bool faved) {
 	if (faved && !document->sticker()) {
+		return;
+	} else if (!faved && Tele::ForgetPastLimit(document)) {
 		return;
 	}
 	auto done = [=] {

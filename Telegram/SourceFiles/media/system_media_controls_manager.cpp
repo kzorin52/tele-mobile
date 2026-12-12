@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/streaming/media_streaming_instance.h"
 #include "media/streaming/media_streaming_player.h"
 #include "media/system_media_controls_video.h"
+#include "tele/tele_volumes.h"
 #include "ui/text/format_song_document_name.h"
 
 namespace Media {
@@ -118,6 +119,18 @@ void SystemMediaControlsManager::applyAudioPlaybackSpeed(float64 speed) {
 	mediaPlayer->updatePlaybackSpeed();
 }
 
+float64 SystemMediaControlsManager::currentVolume() const {
+	return Tele::PlaybackVolume(_videoDelegate
+		? _videoState.volumeCategory
+		: Tele::PlaybackCategoryFor(_lastAudioMsgId));
+}
+
+void SystemMediaControlsManager::publishVolume(float64 volume) {
+	const auto previous = std::exchange(_publishingVolume, true);
+	const auto guard = gsl::finally([=] { _publishingVolume = previous; });
+	_controls->setVolume(volume);
+}
+
 void SystemMediaControlsManager::applyPlayerTrack(AudioMsgId::Type audioType) {
 	const auto mediaPlayer = Media::Player::instance();
 
@@ -141,6 +154,10 @@ void SystemMediaControlsManager::applyPlayerTrack(AudioMsgId::Type audioType) {
 		: Ui::Text::FormatSongNameFor(document).composedName();
 	_controls->setArtist(performer);
 	_controls->setTitle(title);
+	if (_controls->volumeSupported()) {
+		publishVolume(Tele::PlaybackVolume(
+			Tele::PlaybackCategoryFor(current)));
+	}
 
 	if (_controls->seekingSupported()) {
 		const auto state = mediaPlayer->getState(audioType);
@@ -250,7 +267,7 @@ void SystemMediaControlsManager::syncPlayerStateToControls() {
 	_controls->setIsPreviousEnabled(mediaPlayer->previousAvailable(*type));
 	syncLoopAndShuffleToControls();
 	if (_controls->volumeSupported()) {
-		_controls->setVolume(Core::App().settings().songVolume());
+		publishVolume(currentVolume());
 	}
 	_lastAudioMsgId = AudioMsgId();
 	applyPlayerTrack(*type);
@@ -577,47 +594,37 @@ SystemMediaControlsManager::SystemMediaControlsManager()
 	}, _lifetime);
 
 	if (_controls->volumeSupported()) {
-		rpl::single(
-			Core::App().settings().songVolume()
-		) | rpl::then(
-			Core::App().settings().songVolumeChanges()
-		) | rpl::on_next([=](float64 volume) {
-			if (_videoDelegate) {
-				return;
-			}
-			_controls->setVolume(volume);
-		}, _lifetime);
-
-		Core::App().settings().videoVolumeChanges(
-		) | rpl::on_next([=](float64 volume) {
-			if (_videoDelegate) {
-				_controls->setVolume(volume);
-			}
+		rpl::merge(
+			rpl::single(rpl::empty_value()),
+			Tele::PlaybackVolumeChanges(),
+			mediaPlayer->trackChanged() | rpl::to_empty,
+			mediaPlayer->updatedNotifier() | rpl::to_empty
+		) | rpl::map([=] {
+			return currentVolume();
+		}) | rpl::distinct_until_changed(
+		) | rpl::on_next([=](double volume) {
+			publishVolume(volume);
 		}, _lifetime);
 
 		_controls->volumeChangeRequests(
 		) | rpl::on_next([=](float64 volume) {
-			const auto current = [=] {
-				return _videoDelegate
-					? Core::App().settings().videoVolume()
-					: Core::App().settings().songVolume();
-			};
+			if (_publishingVolume) {
+				return;
+			}
+			const auto current = currentVolume();
 			const auto clamped = std::isnan(volume)
-				? current()
+				? current
 				: std::clamp(volume, 0., 1.);
-			if (clamped == current()) {
+			if (clamped == current) {
 			} else if (_videoDelegate) {
 				_videoDelegate->smtcSetVolume(clamped);
 			} else {
-				Player::mixer()->setSongVolume(clamped);
-				if (clamped > 0) {
-					Core::App().settings().setRememberedSongVolume(clamped);
-				}
-				Core::App().settings().setSongVolume(clamped);
-				Core::App().saveSettingsDelayed();
+				Tele::SetPlaybackVolume(
+					Tele::PlaybackCategoryFor(_lastAudioMsgId),
+					clamped);
 			}
 			// volume changes are silent if the value is the same
-			_controls->setVolume(current());
+			publishVolume(currentVolume());
 		}, _lifetime);
 	}
 
@@ -644,14 +651,14 @@ void SystemMediaControlsManager::videoStart(
 	_controls->setTitle(state.title);
 	_controls->setArtist(state.artist);
 	_controls->clearThumbnail();
+	if (_controls->volumeSupported()) {
+		publishVolume(Tele::PlaybackVolume(state.volumeCategory));
+	}
 	if (_controls->seekingSupported()) {
 		_controls->setDuration(state.duration);
 		_controls->setPosition(state.position);
 		SetPlaybackRateRange(_controls.get(), state.speedControllable);
 		_controls->setPlaybackRate(state.speed);
-	}
-	if (_controls->volumeSupported()) {
-		_controls->setVolume(Core::App().settings().videoVolume());
 	}
 	_controls->setPlaybackStatus(state.playing
 		? PlaybackStatus::Playing
@@ -684,6 +691,10 @@ void SystemMediaControlsManager::videoUpdate(VideoState state) {
 	}
 	if (state.seekable != was.seekable) {
 		_controls->setIsSeekEnabled(state.seekable);
+	}
+	if (_controls->volumeSupported()
+		&& state.volumeCategory != was.volumeCategory) {
+		publishVolume(Tele::PlaybackVolume(state.volumeCategory));
 	}
 	const auto statusChanged = (state.playing != was.playing);
 	if (_controls->seekingSupported()) {

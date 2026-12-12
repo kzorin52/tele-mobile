@@ -111,6 +111,34 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_premium.h"
 #include "storage/storage_account.h"
 #include "support/support_common.h"
+#include "tele/scripting/tele_script_buttons.h"
+#include "tele/scripting/tele_script_chatui.h"
+#include "tele/scripting/tele_script_compose.h"
+#include "tele/scripting/tele_script_inline.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_calcmula_preview.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_calcmula_inline.h"
+#include "tele/tele_link_previews.h"
+#include "tele/tele_live_markdown.h"
+#include "tele/tele_translate_out.h"
+#include "tele/tele_merge_messages.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_rich_quote.h"
+#include "tele/tele_confirm_send.h"
+#include "tele/tele_drafts_compose.h"
+#include "tele/tele_docked_media.h"
+#include "tele/tele_audio_voice.h"
+#include "tele/tele_birthdays.h"
+#include "tele/tele_emoji_panel.h"
+#include "tele/tele_field_resize.h"
+#include "tele/tele_inline_text.h"
+#include "tele/tele_send_order.h"
+#include "tele/tele_silent.h"
+#include "tele/tele_username_aliases.h"
+#include "tele/tele_options.h"
+#include "tele/tele_upload_edit.h"
 #include "support/support_helper.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/choose_send_as.h"
@@ -1619,6 +1647,85 @@ void ComposeControls::setHistory(SetHistoryArgs &&args) {
 	_aiRewrite->setPeer(peer);
 }
 
+void ComposeControls::setupTeleDrafts() {
+	_teleDrafts = std::make_unique<Tele::ComposeDrafts>(
+		Tele::ComposeDraftsDescriptor{
+			.parent = _wrap.get(),
+			.field = _field,
+			.show = _show,
+			.st = &_st.attach,
+			.thread = [=]() -> Data::Thread* {
+				return _history
+					? _history->threadFor(_topicRootId, _monoforumPeerId)
+					: nullptr;
+			},
+			.editing = [=] { return isEditingMessage(); },
+			.reply = [=] { return replyingToMessage(); },
+			.webpage = [=] {
+				return _preview ? _preview->draft() : Data::WebPageDraft();
+			},
+			.relayout = [=] { updateControlsGeometry(_wrap->size()); },
+			.send = [=](Api::SendOptions options) {
+				_sendCustomRequests.fire(std::move(options));
+			},
+			.sendDetails = [=] { return sendMenuDetails(); },
+			.barChanged = [=] {
+				updateSendButtonType();
+				updateHeight();
+				updateControlsGeometry(_wrap->size());
+			},
+			.rich = [=] { return shownRichMessage(); },
+			.clearRich = [=] { clearRichDraft(); },
+		});
+	updateControlsGeometry(_wrap->size());
+}
+
+void ComposeControls::setupTeleDocked() {
+	_teleDocked = std::make_unique<Tele::ComposeDocked>(
+		Tele::ComposeDockedDescriptor{
+			.parent = _wrap.get(),
+			.field = _field,
+			.show = _show,
+			.thread = [=]() -> Data::Thread* {
+				return _history
+					? _history->threadFor(_topicRootId, _monoforumPeerId)
+					: nullptr;
+			},
+			.editing = [=] { return isEditingMessage(); },
+			.changed = [=] {
+				updateFieldPlaceholder();
+				updateSendButtonType();
+				updateHeight();
+				updateControlsGeometry(_wrap->size());
+			},
+			.attach = [=] { _attachRequests.fire(std::nullopt); },
+			.send = [=](
+					std::shared_ptr<Ui::PreparedBundle> bundle,
+					Api::SendOptions options) {
+				if (_sendAsFileConfirmed) {
+					_sendAsFileConfirmed(std::move(bundle), options);
+				}
+			},
+			.sendSticker = [=](
+					not_null<DocumentData*> document,
+					Api::SendOptions options,
+					TextWithTags caption) {
+				_fileChosen.fire({
+					.document = document,
+					.options = options,
+					.caption = std::move(caption),
+				});
+			},
+			.sendMenuDetails = [=] { return sendMenuDetails(); },
+			.scheduled = (_mode == Mode::Scheduled),
+		});
+	updateControlsGeometry(_wrap->size());
+}
+
+bool ComposeControls::teleDockFiles(Ui::PreparedList &list) {
+	return Tele::ComposeDockedAdd(_teleDocked.get(), list);
+}
+
 void ComposeControls::initLikeButton() {
 	if (_like) {
 		_like->setClickedCallback([=] { _likeToggled.fire({}); });
@@ -1814,7 +1921,7 @@ bool ComposeControls::fieldHeaderShownCurrent() const {
 
 void ComposeControls::setFieldMaxHeight(int height) {
 	const auto oldFieldHeight = _field->height();
-	_field->setMaxHeight(height);
+	Tele::FieldResizeSetMax(_teleFieldResize.get(), _field, height);
 	updateControlsGeometry(_wrap->size());
 	if (_field->height() != oldFieldHeight) {
 		updateControlsGeometry(_wrap->size());
@@ -2254,7 +2361,12 @@ rpl::producer<Api::SendOptions> ComposeControls::scrollToMaxRequests() const {
 rpl::producer<Api::SendOptions> ComposeControls::sendRequests() const {
 	return sendContentRequests(
 		SendRequestType::Text
-	) | rpl::filter([=] {
+	) | rpl::filter([=](const Api::SendOptions &options) {
+		return !Tele::ComposeDockedSend(_teleDocked.get(), options);
+	}) | rpl::filter([=] {
+		return !_history
+			|| !Tele::Scripting::RunTypedCommand(_history->peer, _field);
+	}) | rpl::filter([=] {
 		if (!_chosenStarsCount) {
 			return true;
 		}
@@ -2278,7 +2390,9 @@ rpl::producer<> ComposeControls::replyToForwardRequests() const {
 }
 
 rpl::producer<VoiceToSend> ComposeControls::sendVoiceRequests() const {
-	return _voiceRecordBar->sendVoiceRequests();
+	return rpl::merge(
+		_voiceRecordBar->sendVoiceRequests(),
+		Tele::DockedVoiceRequests(_wrap.get()));
 }
 
 rpl::producer<QString> ComposeControls::sendCommandRequests() const {
@@ -2289,7 +2403,8 @@ rpl::producer<MessageToEdit> ComposeControls::editRequests() const {
 	auto toValue = rpl::map([=] { return _header->queryToEdit(); });
 	auto filter = rpl::filter([=] {
 		return (_send->type() == Ui::SendButton::Type::Save)
-			&& !_header->mediaEditCoverUploading();
+			&& !_header->mediaEditCoverUploading()
+			&& !Tele::ComposeDraftsIntercept(_teleDrafts.get());
 	});
 	return rpl::merge(
 		_send->clicks() | filter | toValue,
@@ -2327,7 +2442,9 @@ rpl::producer<std::optional<bool>> ComposeControls::attachRequests() const {
 
 void ComposeControls::setMimeDataHook(MimeDataHook hook) {
 	const auto large = (_sendAsFile != nullptr);
-	_field->setMimeDataHook(
+	_field->setMimeDataHook(Tele::Scripting::WithPasteInterceptor(
+		_field,
+		[=] { return _history ? _history->peer.get() : nullptr; },
 		WrappedMessageFieldMimeHook(
 			[=, originalHook = std::move(hook)](
 					not_null<const QMimeData*> data,
@@ -2340,7 +2457,7 @@ void ComposeControls::setMimeDataHook(MimeDataHook hook) {
 					offerRichPaste(data);
 				}
 				return false;
-			}, _field));
+			}, _field)));
 }
 
 void ComposeControls::setPasteToastParent(not_null<QWidget*> parent) {
@@ -2528,6 +2645,7 @@ void ComposeControls::raisePanels() {
 	if (_sendAsFileTooltipManager) {
 		_sendAsFileTooltipManager->showFinished();
 	}
+	Tele::FieldResizeRaise(_teleFieldResize.get());
 	if (_autocomplete) {
 		_autocomplete->raise();
 	}
@@ -2560,7 +2678,7 @@ bool ComposeControls::hasEmojiFromPack() const {
 }
 
 TextWithTags ComposeControls::getTextWithAppliedMarkdown() const {
-	return _field->getTextWithAppliedMarkdown();
+	return Tele::LiveMarkdownText(_field);
 }
 
 void ComposeControls::clear(bool keepReply, const TextWithTags *sent) {
@@ -3009,6 +3127,26 @@ void ComposeControls::init() {
 	_tabbedSelectorToggle->setAccessibleName(tr::lng_emoji_sticker_gif(tr::now));
 
 	initField();
+	if (_regularWindow) {
+		_teleFieldResize = std::make_unique<Tele::FieldResize>(
+			Tele::FieldResizeDescriptor{
+				.parent = _parent,
+				.field = _field,
+				.edge = _wrap->geometryValue(),
+				.shown = rpl::combine(
+					_wrap->shownValue(),
+					_field->shownValue()
+				) | rpl::map([](bool wrap, bool field) {
+					return wrap && field;
+				}),
+				.apply = [=] {
+					setFieldMaxHeight(
+						Tele::FieldResizeMaxHeight(_teleFieldResize.get()));
+					updateHeight();
+				},
+				.applyNow = true,
+			});
+	}
 	initTabbedSelector();
 	initSendButton();
 	initAiButton();
@@ -3022,6 +3160,9 @@ void ComposeControls::init() {
 	_minStarsCount.changes() | rpl::on_next([=] {
 		initEditStarsButton();
 		updateControlsGeometry(_wrap->size());
+	}, _wrap->lifetime());
+	Tele::HideGiftButtonChanges() | rpl::on_next([=] {
+		refreshSendGiftToggle();
 	}, _wrap->lifetime());
 
 	_hidden.changes(
@@ -3200,6 +3341,21 @@ void ComposeControls::init() {
 		return (_editingId == item->fullId());
 	}) | rpl::on_next([=] {
 		cancelEditMessage();
+	}, _wrap->lifetime());
+
+	Tele::KeptDeletedAdded(
+	) | rpl::filter([=](const Tele::KeptDeletedEvent &event) {
+		return ranges::any_of(event.items, [&](not_null<HistoryItem*> item) {
+			return (_editingId == item->fullId());
+		});
+	}) | rpl::on_next([=] {
+		cancelEditMessage();
+	}, _wrap->lifetime());
+
+	Tele::LocalEditIdChanges(&session(), [=] {
+		return _header->editMsgId();
+	}) | rpl::on_next([=](FullMsgId id) {
+		_header->editMessage(id, {}, false);
 	}, _wrap->lifetime());
 
 	Core::App().materializeLocalDraftsRequests(
@@ -3399,13 +3555,17 @@ void ComposeControls::initField() {
 	updateSubmitSettings();
 	_field->submits(
 	) | rpl::on_next([=](Qt::KeyboardModifiers modifiers) {
+		if (Tele::SendHeldOnDoubleEnter(_history, _field->empty())) {
+			return;
+		}
 		// Classify each submit once, before anyone handles it: a send
 		// clears the field, so checking emptiness later would see an
 		// empty field and send once more (marking as read).
 		if (_mode == Mode::Normal
 			&& !isEditingMessage()
 			&& !_voiceRecordBar->isListenState()
-			&& getTextWithAppliedMarkdown().text.isEmpty()) {
+			&& getTextWithAppliedMarkdown().text.isEmpty()
+			&& !Tele::ComposeDockedHasFiles(_teleDocked.get())) {
 			_scrollToMaxRequests.fire(adjustedSupportSendOptions(modifiers));
 		} else {
 			_fieldSubmits.fire_copy(modifiers);
@@ -3429,6 +3589,42 @@ void ComposeControls::initField() {
 		updateSendAsFileVisibility();
 		updateExpandButtonVisibility();
 	}, _field->lifetime());
+	Tele::SetupCalcmulaPreview({
+		.parent = _parent,
+		.field = _field,
+		.session = _session,
+		.bottomLeft = _wrap->geometryValue(
+		) | rpl::map([](QRect rect) { return rect.topLeft(); }),
+		.blocked = [=] {
+			return !_history
+				|| Tele::Secret::IsSecretPeer(_history->peer)
+				|| isEditingMessage()
+				|| _inlineBot
+				|| _inlineLookingUpBot
+				|| isRecording()
+				|| (_autocomplete && !_autocomplete->isHidden());
+		},
+		.replyTo = [=] { return replyingToMessage(); },
+		.send = [=] { _fieldSubmits.fire({}); },
+	});
+	Tele::SetupCalcmulaInline(_field, _session, [=] {
+		return !_history
+			|| Tele::Secret::IsSecretPeer(_history->peer)
+			|| _inlineBot
+			|| _inlineLookingUpBot
+			|| (_autocomplete && !_autocomplete->isHidden());
+	});
+	Tele::SetupInlineAsText(
+		_field,
+		[=] { return _isInlineBot; },
+		[=] { _sendCustomRequests.fire({}); });
+	Tele::SetupAddLinkPreview({
+		.field = _field,
+		.show = _show,
+		.processor = [=] { return _preview.get(); },
+		.editing = [=] { return _header->editMsgId(); },
+	});
+	Tele::SetupTranslateOut(_field, _show);
 	Data::AmPremiumValue(&session()) | rpl::on_next([=] {
 		checkCharsLimitation();
 		updateAiButtonVisibility();
@@ -3444,6 +3640,53 @@ void ComposeControls::initField() {
 		_field->setEnabled(shown);
 	}, _field->lifetime());
 #endif // Q_OS_MACOS
+	Tele::Scripting::TrackComposeField(_field, [=] {
+		return _history ? _history->peer.get() : nullptr;
+	});
+	Tele::Scripting::AttachButtons(
+		_wrap.get(),
+		Tele::Scripting::ButtonPlace::Compose,
+		[=] { updateControlsGeometry(_wrap->size()); });
+	Tele::Scripting::TrackComposeSurface(_wrap.get(), &session(), {
+		.peer = [=] { return _history ? _history->peer.get() : nullptr; },
+		.thread = [=] { return _currentDialogsEntryState.key.thread(); },
+		.replyTo = [=] { return _header->replyingToMessage().messageId; },
+		.editing = [=] { return _header->editMsgId().msg; },
+		.attached = [=] { return int(_header->forwardItems().size()); },
+		.setReply = [=](MsgId id) {
+			if (!_history) {
+				return;
+			} else if (id) {
+				replyToMessage({ .messageId = { _history->peer->id, id } });
+			} else {
+				cancelReplyMessage();
+			}
+		},
+		.changes = rpl::merge(
+			_header->replyingToMessageValue() | rpl::to_empty,
+			_header->editMsgIdValue() | rpl::to_empty,
+			_header->heightValue() | rpl::to_empty),
+		.scheduled = (_mode == Mode::Scheduled),
+	});
+	Tele::Scripting::SetupInlineScripts({
+		.parent = _panelsParent,
+		.field = _field,
+		.controller = _regularWindow,
+		.peer = [=] { return _history ? _history->peer.get() : nullptr; },
+		.replyTo = [=] { return _header->replyingToMessage(); },
+		.sendMenuDetails = [=] { return sendMenuDetails(); },
+		.bottom = _wrap->geometryValue() | rpl::map([](QRect geometry) {
+			return geometry.y();
+		}),
+		.loading = [=](bool loading) {
+			_tabbedSelectorToggle->setLoading(loading);
+		},
+		.placeholder = [=] { updateFieldPlaceholder(); },
+		.sent = [=] {
+			clear();
+			focus();
+		},
+	});
 	_chatStyle = InitMessageField(_show, _field, [=](not_null<DocumentData*> emoji) {
 		if (_history
 			&& Data::AllowEmojiWithoutPremium(_history->peer, emoji)) {
@@ -3454,6 +3697,7 @@ void ComposeControls::initField() {
 		}
 		return false;
 	});
+	Tele::SetupLiveQuotes(_field);
 	InitMessageFieldFade(_field, _st.field.textBg);
 	_field->setEditLinkCallback(
 		DefaultEditLinkCallback(_show, _field, &_st.boxField));
@@ -3512,6 +3756,12 @@ void ComposeControls::initFieldAutocomplete() {
 			_fileChosen.fire(std::move(data));
 		},
 		.setText = [=](TextWithTags text) { setText(text); },
+		.sendComposedCommand = [=](QString command) {
+			return _teleDocked && _teleDocked->sendCommand(
+				command,
+				replyingToMessage().replying(),
+				[=] { _sendCustomRequests.fire({}); });
+		},
 		.sendBotCommand = [=](QString command) {
 			_sendCommandRequests.fire_copy(command);
 		},
@@ -3525,6 +3775,7 @@ void ComposeControls::initFieldAutocomplete() {
 				return _moderateKeyActivateCallback(key);
 			})
 			: nullptr),
+		.topicRootId = [=] { return _topicRootId; },
 	});
 	const auto allow = [=](not_null<DocumentData*> emoji) {
 		return Data::AllowEmojiWithoutPremium(_history->peer, emoji);
@@ -3553,12 +3804,14 @@ void ComposeControls::updateFieldPlaceholder() {
 
 	const auto ephemeralReply = session().ephemeralMessages()
 		.isEphemeralBotReply(replyingToMessage().messageId);
-	auto normal = [&]() -> rpl::producer<QString> {
+	auto normal = Tele::SilentPlaceholder(_history, [&]() -> rpl::producer<QString> {
 		const auto peer = _history ? _history->peer.get() : nullptr;
 		if (isEditingMessage()) {
 			return tr::lng_edit_message_text();
 		} else if (!peer) {
 			return tr::lng_message_ph();
+		} else if (Tele::ComposeDockedHasFiles(_teleDocked.get())) {
+			return tr::lng_photo_caption();
 		} else if (const auto stars = ephemeralReply
 			? 0
 			: peer->starsPerMessageChecked()) {
@@ -3615,7 +3868,7 @@ void ComposeControls::updateFieldPlaceholder() {
 		} else {
 			return tr::lng_message_ph();
 		}
-	}();
+	}());
 	_field->setPlaceholder(rpl::combine(
 		_fieldCustomPlaceholder.value(),
 		std::move(normal)
@@ -3674,7 +3927,11 @@ void ComposeControls::fieldChanged() {
 	const auto hideExtra = hideExtraButtons()
 		|| isEditingMessage()
 		|| textExceedsMaxSize();
-	const auto refreshControls = commandShown
+	const auto draftsChanged = Tele::ComposeDraftsAllow(
+		_teleDrafts.get(),
+		!hideExtra);
+	const auto refreshControls = draftsChanged
+		|| commandShown
 		|| menuRefreshed
 		|| likeShown
 		|| (giftToUserVisible != (_giftToUser
@@ -4258,6 +4515,7 @@ void ComposeControls::initTabbedSelector() {
 		return base::EventFilterResult::Continue;
 	});
 
+	Tele::MarkConfirmSendPanel(_selector);
 	_selector->emojiChosen(
 	) | rpl::on_next([=](ChatHelpers::EmojiChosen data) {
 		Ui::InsertEmojiAtCursor(_field->textCursor(), data.emoji);
@@ -4283,6 +4541,12 @@ void ComposeControls::initTabbedSelector() {
 				ChatHelpers::InsertEmojiFromPicker(_field, data);
 			}
 		} else if (data.needsCaption && _history) {
+			if ((data.document->sticker() || data.teleAttach)
+				&& Tele::ComposeDockedAddSticker(
+					_teleDocked.get(),
+					data.document)) {
+				return;
+			}
 			const auto document = data.document;
 			const auto from = data.messageSendingFrom;
 			Ui::SendGifWithCaption(
@@ -4389,7 +4653,9 @@ void ComposeControls::setupSendMenu(
 		Fn<void(Api::SendOptions)> send) {
 	using namespace SendMenu;
 	const auto sendAction = [=](Action action, Details details) {
-		if (action.type == ActionType::ChangePrice) {
+		if (Tele::ComposeDockedMenuAction(_teleDocked.get(), action)) {
+			return;
+		} else if (action.type == ActionType::ChangePrice) {
 			_chosenStarsCount = details.price.value_or(0);
 			updateSendButtonType();
 		} else if (action.type == ActionType::CaptionUp
@@ -4742,7 +5008,9 @@ void ComposeControls::initVoiceRecordBar() {
 		}
 		if (const auto peer = _history ? _history->peer.get() : nullptr) {
 			if (const auto user = peer->asUser()) {
-				if (!user->isSelf() && !user->isBot()) {
+				if (!user->isSelf()
+					&& !user->isBot()
+					&& !Tele::Secret::IsSecretPeer(user)) {
 					return true;
 				}
 			}
@@ -5166,13 +5434,18 @@ void ComposeControls::updateWrappingVisibility() {
 
 auto ComposeControls::baseSendButtonType() const {
 	using Type = Ui::SendButton::Type;
-	return (_mode == Mode::Normal) ? Type::Send : Type::Schedule;
+	return (_mode == Mode::Normal)
+		? Type::Send
+		: (_mode == Mode::TeleDrafts)
+		? Type::Save
+		: Type::Schedule;
 }
 
 auto ComposeControls::computeSendButtonType() const {
 	using Type = Ui::SendButton::Type;
 
-	if (_header->isEditingMessage()) {
+	if (_header->isEditingMessage()
+		|| Tele::ComposeDraftsSaves(_teleDrafts.get())) {
 		return Type::Save;
 	} else if (_isInlineBot) {
 		return Type::Cancel;
@@ -5228,12 +5501,21 @@ SendMenu::Details ComposeControls::sendButtonMenuDetails() const {
 	}
 	const auto type = computeSendButtonType();
 	if (type == Ui::SendButton::Type::Save) {
-		return saveMenuDetails();
+		auto result = saveMenuDetails();
+		Tele::ComposeDraftsMenu(_teleDrafts.get(), result);
+		Tele::ComposeDockedMenu(_teleDocked.get(), result);
+		return result;
 	} else if (type == Ui::SendButton::Type::Schedule) {
 		return {
 			.barePeerId = _history ? _history->peer->id.value : 0,
 			.aiCompose = _aiRewrite->menuState(),
 		};
+	} else if (type == Ui::SendButton::Type::Cancel) {
+		auto result = sendMenuDetails();
+		if (!hasSendableContent() && !_previewShown) {
+			result.effectAllowed = false;
+		}
+		return Tele::InlineAsTextMenu(_field, std::move(result));
 	} else if (type != Ui::SendButton::Type::Send) {
 		return SendMenu::Details();
 	}
@@ -5244,6 +5526,14 @@ SendMenu::Details ComposeControls::sendButtonMenuDetails() const {
 	if (result.type != SendMenu::Type::Disabled) {
 		result.aiCompose = _aiRewrite->menuState();
 	}
+	Tele::ComposeDraftsMenu(_teleDrafts.get(), result);
+	Tele::ComposeDockedMenu(_teleDocked.get(), result);
+	Tele::CalcmulaMenu(_field, result);
+	Tele::TranslateOutMenu(_field, result);
+	Tele::MergeMenu(
+		(_mode == Mode::Normal) ? _history : nullptr,
+		_topicRootId,
+		result);
 	return result;
 }
 
@@ -5369,6 +5659,10 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		- ((_scheduled && !_scheduled->isHidden())
 			? _scheduled->width()
 			: 0)
+		- Tele::ComposeDraftsWidth(_teleDrafts.get())
+		- Tele::Scripting::ButtonsWidth(
+			_wrap.get(),
+			_history ? _history->peer.get() : nullptr)
 		- (_botKeyboardShow ? _botKeyboardShow->width() : 0)
 		- (_botKeyboardHide ? _botKeyboardHide->width() : 0)
 		- ((_ttlInfo && _ttlInfo->isVisible()) ? _ttlInfo->width() : 0)
@@ -5382,7 +5676,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 				= _richDraftPreview->resizeGetHeight(
 				fieldWidth,
 				_st.field.heightMin,
-				st::historyComposeFieldMaxHeight);
+				Tele::FieldResizeMaxHeight(_teleFieldResize.get()));
 		}
 		const auto newComposeHeight = composeFieldHeight();
 		if (oldComposeHeight != newComposeHeight) {
@@ -5430,6 +5724,17 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 	_header->moveToLeft(
 		0,
 		fieldTop - _st.padding.top() - _header->height());
+	const auto teleBarsBottom = _header->isDisplayed()
+		? _header->y()
+		: (fieldTop - _st.padding.top());
+	Tele::ComposeDraftsMoveBar(
+		_teleDrafts.get(),
+		size.width(),
+		teleBarsBottom);
+	Tele::ComposeDockedMove(
+		_teleDocked.get(),
+		size.width(),
+		teleBarsBottom - Tele::ComposeDraftsBarHeight(_teleDrafts.get()));
 
 	auto right = 0;
 	if (_starsReaction) {
@@ -5494,6 +5799,13 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 			right += _scheduled->width();
 		}
 	}
+	right += Tele::ComposeDraftsMove(_teleDrafts.get(), right, buttonsTop);
+	right += Tele::Scripting::LayoutButtons(
+		_wrap.get(),
+		_history ? _history->peer.get() : nullptr,
+		right,
+		buttonsTop,
+		true);
 	if (_ttlInfo) {
 		_ttlInfo->move(size.width() - right - _ttlInfo->width(), buttonsTop);
 	}
@@ -5543,6 +5855,7 @@ void ComposeControls::updateControlsVisibility() {
 	if (_scheduled) {
 		_scheduled->setVisible(!hide);
 	}
+	Tele::ComposeDraftsAllow(_teleDrafts.get(), !hide);
 	if (_giftToUser) {
 		_giftToUser->setVisible(showGiftToUser);
 	}
@@ -5830,7 +6143,9 @@ bool ComposeControls::hasVisibleSendText() const {
 }
 
 bool ComposeControls::hasSendableContent() const {
-	return hasVisibleSendText() || shouldShowRichDraftPreview();
+	return hasVisibleSendText()
+		|| shouldShowRichDraftPreview()
+		|| Tele::ComposeDockedHasFiles(_teleDocked.get());
 }
 
 bool ComposeControls::hideExtraButtons() const {
@@ -5938,7 +6253,8 @@ void ComposeControls::updateMessagesTTLShown() {
 	const auto peer = _history ? _history->peer.get() : nullptr;
 	const auto shown = _features.ttlInfo
 		&& peer
-		&& (peer->messagesTTL() > 0);
+		&& ((peer->messagesTTL() > 0)
+			|| Tele::Secret::ShowsTimerButton(peer));
 	if (!shown && _ttlInfo) {
 		_ttlInfo = nullptr;
 		updateControlsVisibility();
@@ -5965,12 +6281,13 @@ void ComposeControls::refreshSendGiftToggle() {
 	const auto has = _regularWindow
 		&& user
 		&& !_writeRestriction.current()
+		&& !Tele::HideGiftButton()
 		&& !user->isServiceUser()
 		&& !user->isSelf()
 		&& !user->isBot()
 		&& ((disallowed & Type::SendHide)
 			|| (session().user()->disallowedGiftTypes() & Type::SendHide)
-			|| Data::IsBirthdayToday(user->birthday()))
+			|| Tele::BirthdayToday(user->birthday()))
 		&& ((disallowed & all) != all);
 	if (!_giftToUser && has) {
 		_giftToUser = base::make_unique_q<Ui::IconButton>(
@@ -6053,7 +6370,7 @@ void ComposeControls::updateAttachBotsMenu() {
 	}
 	_attachBotsMenu->setOrigin(
 		Ui::PanelAnimation::Origin::BottomLeft);
-	if (!ChatHelpers::ShowPanelOnClick()) {
+	if (Tele::AttachMenuOnHover()) {
 		_attachToggle->installEventFilter(_attachBotsMenu.get());
 	}
 	_attachBotsMenu->heightValue(
@@ -6188,6 +6505,8 @@ int ComposeControls::composeFieldHeight() const {
 
 void ComposeControls::updateHeight() {
 	const auto height = (_header->isDisplayed() ? _header->height() : 0)
+		+ Tele::ComposeDraftsBarHeight(_teleDrafts.get())
+		+ Tele::ComposeDockedHeight(_teleDocked.get())
 		+ _st.padding.top()
 		+ composeFieldHeight()
 		+ _st.padding.bottom();
@@ -6364,6 +6683,19 @@ void ComposeControls::replyToMessage(FullReplyTo id) {
 
 	if (draftKey(DraftType::Normal) == Data::DraftKey::None()) {
 		return;
+	} else if (const auto item = _history->owner().message(id.messageId)
+		; item && Tele::SkipReplyTo(item)) {
+		return;
+	} else if (Tele::AppendQuote(_history, id, {
+			.current = draftReplyingToMessage(),
+			.editing = isEditingMessage(),
+			.editorOpen = isComposeBoxOpen(),
+			.rich = [=](std::shared_ptr<QMimeData> data) {
+				showRichEditorWithPaste(std::move(data));
+			},
+			.field = _field,
+		})) {
+		return;
 	}
 	id.topicRootId = _topicRootId;
 	id.monoforumPeerId = _monoforumPeerId;
@@ -6391,6 +6723,12 @@ void ComposeControls::replyToMessage(FullReplyTo id) {
 		_header->replyToMessage(id);
 	}
 	saveDraftWithTextNow();
+	Tele::ApplyRichQuote(_history, id, isEditingMessage(), {
+		.rich = [=](std::shared_ptr<QMimeData> data) {
+			showRichEditorWithPaste(std::move(data));
+		},
+		.field = _field,
+	});
 }
 
 void ComposeControls::replyToMessageExternal(FullReplyTo id) {
@@ -6572,7 +6910,7 @@ void ComposeControls::initWebpageProcess() {
 		Info::Profile::BirthdayValue(
 			user
 		) | rpl::map(
-			Data::IsBirthdayTodayValue
+			Tele::BirthdayTodayValue
 		) | rpl::flatten_latest(
 		) | rpl::distinct_until_changed(
 		) | rpl::on_next([=] {
@@ -6765,7 +7103,9 @@ void ComposeControls::updateInlineBotQuery() {
 	if (!_history || !_regularWindow) {
 		return;
 	}
-	const auto query = parseInlineBotQuery();
+	const auto query = Tele::Scripting::InlineScriptQuery(
+		_field,
+		parseInlineBotQuery());
 	if (_inlineBotUsername != query.username) {
 		_inlineBotUsername = query.username;
 		auto &api = session().api();
@@ -6780,7 +7120,7 @@ void ComposeControls::updateInlineBotQuery() {
 			_inlineBotResolveRequestId = api.request(
 				MTPcontacts_ResolveUsername(
 					MTP_flags(0),
-					MTP_string(username),
+					MTP_string(Tele::InlineBotUsername(&session(), username)),
 					MTP_string())
 			).done([=](const MTPcontacts_ResolvedPeer &result) {
 				Expects(result.type() == mtpc_contacts_resolvedPeer);

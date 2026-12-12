@@ -38,6 +38,7 @@ class FadeWrap;
 struct BackgroundPreviewArgs {
 	PeerData *forPeer = nullptr;
 	FullMsgId fromMessageId;
+	Fn<bool(const Data::WallPaper &, const QImage &)> teleApply;
 };
 
 class BackgroundPreviewBox
@@ -109,6 +110,7 @@ private:
 	PeerData * const _forPeer = nullptr;
 	bool _forPeerLevelCheck = false;
 	FullMsgId _fromMessageId;
+	Fn<bool(const Data::WallPaper &, const QImage &)> _teleApply;
 	std::unique_ptr<Ui::ChatStyle> _chatStyle;
 	const not_null<History*> _serviceHistory;
 	AdminLog::OwnedItem _service;

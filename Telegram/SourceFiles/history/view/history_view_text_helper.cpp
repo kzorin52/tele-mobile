@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "main/main_session.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_spoilers.h"
 
 namespace HistoryView {
 
@@ -36,6 +37,7 @@ void InitElementTextPart(not_null<Element*> view, Ui::Text::String &text) {
 			return true;
 		});
 	}
+	::Tele::RevealElementSpoilers(view, text);
 	if (text.hasCollapsedBlockquots()) {
 		const auto weak = base::make_weak(view);
 		text.setBlockquoteExpandCallback([=](int quoteIndex, bool expanded) {

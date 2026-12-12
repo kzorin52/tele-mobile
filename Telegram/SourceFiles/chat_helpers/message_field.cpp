@@ -46,6 +46,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_composer_editing.h"
+#include "tele/tele_link_rewrites.h"
+#include "tele/tele_live_markdown.h"
+#include "tele/tele_username_aliases.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -218,7 +222,7 @@ void EditLinkBox(
 
 	const auto submit = [=] {
 		const auto linkText = text->getTextWithTags();
-		const auto linkUrl = validate(url->getLastText());
+		const auto linkUrl = validate(Tele::UsernameToLink(url->getLastText()));
 		if (linkText.text.isEmpty()) {
 			text->showError();
 			return;
@@ -595,6 +599,9 @@ auto InitMessageFieldHandlers(MessageFieldHandlersArgs &&args)
 		const auto colorIndex = session->user()->colorIndex();
 		return style->coloredQuoteCache(false, colorIndex).get();
 	});
+	if (args.allowTypedMarkdown && !args.instantMarkdown) {
+		Tele::SetupLiveMarkdown(field, style, session);
+	}
 	return style;
 }
 
@@ -723,6 +730,7 @@ std::shared_ptr<Ui::ChatStyle> InitMessageField(
 		.allowPremiumEmoji = std::move(allowPremiumEmoji),
 	});
 	InitMessageFieldGeometry(field);
+	Tele::SetupComposerEditing(field);
 	return style;
 }
 
@@ -895,7 +903,8 @@ InlineBotQuery ParseInlineBotQuery(
 			auto username = base::StringViewMid(text, inlineUsernameStart, inlineUsernameLength);
 			if (username != result.username) {
 				result.username = username.toString();
-				if (const auto peer = session->data().peerByUsername(result.username)) {
+				if (const auto peer = session->data().peerByUsername(
+						Tele::InlineBotUsername(session, result.username))) {
 					if (const auto user = peer->asUser()) {
 						result.bot = user;
 					} else {
@@ -1761,7 +1770,7 @@ void FrozenInfoBox(
 Ui::InputField::MimeDataHook WrappedMessageFieldMimeHook(
 		Ui::InputField::MimeDataHook original,
 		not_null<Ui::InputField*> field) {
-	return [field, originalHook = std::move(original)](
+	return Tele::WithLinkRewrites(field, [field, originalHook = std::move(original)](
 			not_null<const QMimeData*> data,
 			Ui::InputField::MimeAction action) {
 		if (data->hasFormat(u"application/x-telegram-input-field"_q)) {
@@ -1774,7 +1783,7 @@ Ui::InputField::MimeDataHook WrappedMessageFieldMimeHook(
 			return true;
 		}
 		return originalHook ? originalHook(data, action) : false;
-	};
+	});
 }
 
 bool PasteAsPlainTextRequested() {

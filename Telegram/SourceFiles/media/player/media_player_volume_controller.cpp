@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_dropdown.h"
+#include "media/player/media_player_instance.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
@@ -24,27 +25,29 @@ namespace Media::Player {
 
 VolumeController::VolumeController(
 	QWidget *parent,
-	not_null<Window::SessionController*> controller)
+	not_null<Window::SessionController*> controller,
+	Fn<Tele::PlaybackCategory()> category)
 : RpWidget(parent)
-, _slider(this, st::mediaPlayerPanelPlayback) {
+, _slider(this, st::mediaPlayerPanelPlayback)
+, _category(std::move(category)) {
 	_slider->setMoveByWheel(true);
 	_slider->setChangeProgressCallback([=](float64 volume) {
 		applyVolumeChange(volume);
 	});
 	_slider->setChangeFinishedCallback([=](float64 volume) {
-		if (volume > 0) {
-			Core::App().settings().setRememberedSongVolume(volume);
-		}
 		applyVolumeChange(volume);
 		Core::App().saveSettingsDelayed();
 	});
-	Core::App().settings().songVolumeChanges(
-	) | rpl::on_next([=](float64 volume) {
+	rpl::merge(
+		Tele::PlaybackVolumeChanges(),
+		instance()->trackChanged() | rpl::to_empty,
+		instance()->updatedNotifier() | rpl::to_empty
+	) | rpl::on_next([=] {
 		if (!_slider->isChanging()) {
-			_slider->setValue(volume);
+			_slider->setValue(Tele::PlaybackVolume(_category()));
 		}
 	}, lifetime());
-	setVolume(Core::App().settings().songVolume());
+	_slider->setValue(Tele::PlaybackVolume(_category()));
 
 	resize(st::mediaPlayerPanelVolumeWidth, 2 * st::mediaPlayerPanelPlaybackPadding + st::mediaPlayerPanelPlayback.width);
 }
@@ -63,28 +66,19 @@ void VolumeController::resizeEvent(QResizeEvent *e) {
 	_slider->setGeometry(rect());
 }
 
-void VolumeController::setVolume(float64 volume) {
-	_slider->setValue(volume);
-	if (volume > 0) {
-		Core::App().settings().setRememberedSongVolume(volume);
-	}
-	applyVolumeChange(volume);
-}
-
 void VolumeController::applyVolumeChange(float64 volume) {
-	if (volume != Core::App().settings().songVolume()) {
-		mixer()->setSongVolume(volume);
-		Core::App().settings().setSongVolume(volume);
-	}
+	Tele::SetPlaybackVolume(_category(), volume);
 }
 
 void PrepareVolumeDropdown(
 		not_null<Dropdown*> dropdown,
 		not_null<Window::SessionController*> controller,
-		rpl::producer<not_null<QWheelEvent*>> outerWheelEvents) {
+		rpl::producer<not_null<QWheelEvent*>> outerWheelEvents,
+		Fn<Tele::PlaybackCategory()> category) {
 	const auto volume = Ui::CreateChild<VolumeController>(
 		dropdown.get(),
-		controller);
+		controller,
+		std::move(category));
 	volume->show();
 	volume->setIsVertical(true);
 

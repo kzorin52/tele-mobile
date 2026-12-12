@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_folders.h"
 
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
@@ -991,7 +992,7 @@ void LinksController::rowPaintIcon(
 
 std::vector<not_null<PeerData*>> CollectFilterLinkChats(
 		const Data::ChatFilter &filter) {
-	return filter.always() | ranges::views::filter([](
+	return Tele::ServerFolder(filter).always() | ranges::views::filter([](
 			not_null<History*> history) {
 		return !ErrorForSharing(history);
 	}) | ranges::views::transform(&History::peer) | ranges::to_vector;
@@ -1070,7 +1071,10 @@ object_ptr<Ui::BoxContent> ShowLinkBox(
 		not_null<Window::SessionController*> window,
 		const Data::ChatFilter &filter,
 		const Data::ChatFilterLink &link) {
-	auto controller = std::make_unique<LinkController>(window, filter, link);
+	auto controller = std::make_unique<LinkController>(
+		window,
+		Tele::ServerFolder(filter),
+		link);
 	controller->setStyleOverrides(&st::inviteLinkChatList);
 	const auto raw = controller.get();
 	auto initBox = [=](not_null<Ui::BoxContent*> box) {

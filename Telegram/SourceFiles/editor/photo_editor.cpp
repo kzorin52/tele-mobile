@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "media/audio/media_audio_capture.h"
 #include "ui/controls/round_video_recorder.h"
+#include "tele/tele_editor_eyedropper.h"
 #include "ui/layers/layer_manager.h"
 #include "ui/layers/layer_widget.h"
 #include "ui/wrap/fade_wrap.h"
@@ -363,6 +364,11 @@ PhotoEditor::PhotoEditor(
 	if (data.story && !data.story->videoObject.empty()) {
 		_content->addVideoObject(std::move(data.story->videoObject));
 	}
+	Tele::SetupEditorEyedropper(
+		this,
+		_content.get(),
+		photo,
+		_colorPicker.get());
 
 	events(
 	) | rpl::on_next([=](not_null<QEvent*> e) {

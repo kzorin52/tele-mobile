@@ -74,12 +74,23 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_facade.h"
 #include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/scripting/tele_script_messages.h"
+#include "tele/tele_min_peers.h"
+#include "tele/tele_drafts_compose.h"
 #include "tgw/tgw_storage.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "ui/painter.h" // remove when History::paintUserpic accepts QPainter
 #include "window/notifications_manager.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_local_drafts.h"
+#include "tele/tele_options.h"
+#include "tele/tele_read_log.h"
+#include "tele/tele_recover_forwarded.h"
 
 #include "styles/style_dialogs.h"
 
@@ -277,7 +288,8 @@ void History::itemVanished(not_null<HistoryItem*> item) {
 	}
 	if ((!item->out() || item->isPost())
 		&& item->unread(this)
-		&& unreadCount() > 0) {
+		&& unreadCount() > 0
+		&& !Tele::LeftOutOfLists(item)) {
 		setUnreadCount(unreadCount() - 1);
 	}
 	if (const auto media = item->media()) {
@@ -315,6 +327,7 @@ void History::takeLocalDraft(not_null<History*> from) {
 void History::createLocalDraftFromCloud(
 		MsgId topicRootId,
 		PeerId monoforumPeerId) {
+	Tele::NoteCloudDraftReplace(this, topicRootId, monoforumPeerId);
 	const auto draft = cloudDraft(topicRootId, monoforumPeerId);
 	if (!draft) {
 		clearLocalDraft(topicRootId, monoforumPeerId);
@@ -456,6 +469,9 @@ bool History::skipCloudDraftUpdate(
 		MsgId topicRootId,
 		PeerId monoforumPeerId,
 		TimeId date) const {
+	if (Tele::LocalDrafts()) {
+		return true;
+	}
 	if (Iv::Editor::IsComposeBoxOpen(
 			&session(),
 			peer->id,
@@ -619,6 +635,7 @@ not_null<HistoryItem*> History::createItem(
 		bool detachExistingItem,
 		bool newMessage) {
 	owner().fillMessagePeers(peer->id, message);
+	Tele::DropRecovered(this, id, message);
 	if (const auto result = owner().message(peer, id)) {
 		if (detachExistingItem) {
 			result->removeMainView(Data::ViewRemovalReason::Detached);
@@ -626,11 +643,15 @@ not_null<HistoryItem*> History::createItem(
 		if (result->needsUpdateForVideoQualities(message)) {
 			owner().updateEditedMessage(message);
 		}
+		Tele::Scripting::MessageArrived(result, message, false);
+		Tele::RememberMinPeers(result);
 		return result;
 	}
 	const auto result = message.match([&](const auto &data) {
 		return makeMessage(id, data, localFlags);
 	});
+	Tele::Scripting::MessageArrived(result, message, true);
+	Tele::RememberMinPeers(result);
 	if (newMessage && result->out() && result->isRegular()) {
 		session().topPeers().increment(peer, result->date());
 		if (result->starsPaid()) {
@@ -1910,6 +1931,10 @@ void History::addEdgesToSharedMedia() {
 void History::addOlderSlice(const QVector<MTPMessage> &slice) {
 	if (slice.isEmpty()) {
 		_loadedAtTop = true;
+		const auto kept = Tele::WithKeptDeleted(this, {}, true);
+		if (!kept.empty()) {
+			addCreatedOlderSlice(kept);
+		}
 		checkLocalMessages();
 		return;
 	}
@@ -1924,7 +1949,9 @@ void History::addOlderSlice(const QVector<MTPMessage> &slice) {
 		}
 	}
 
-	if (const auto added = createItems(slice); !added.empty()) {
+	Tele::KeepMissingFromSlice(this, slice, _items);
+	const auto added = Tele::WithKeptDeleted(this, createItems(slice), true);
+	if (!added.empty()) {
 		addCreatedOlderSlice(added);
 	} else {
 		// If no items were added it means we've loaded everything old.
@@ -1966,7 +1993,9 @@ void History::addNewerSlice(const QVector<MTPMessage> &slice) {
 		}
 	}
 
-	if (const auto added = createItems(slice); !added.empty()) {
+	Tele::KeepMissingFromSlice(this, slice, _items);
+	const auto added = Tele::WithKeptDeleted(this, createItems(slice), false);
+	if (!added.empty()) {
 		Assert(!isBuildingFrontBlock());
 
 		for (const auto &item : added) {
@@ -2218,7 +2247,8 @@ std::optional<int> History::countStillUnreadLocal(MsgId readTillId) const {
 				for (const auto &message : block->messages) {
 					const auto item = message->data();
 					if (!item->isRegular()
-						|| (item->out() && !item->isFromScheduled())) {
+						|| (item->out() && !item->isFromScheduled())
+						|| Tele::LeftOutOfLists(item)) {
 						continue;
 					} else if (item->id > readTillId) {
 						break;
@@ -2252,7 +2282,7 @@ std::optional<int> History::countStillUnreadLocal(MsgId readTillId) const {
 			if (item->isRegular()) {
 				if (item->id <= readTillId) {
 					return result;
-				} else if (!item->out()) {
+				} else if (!item->out() && !Tele::LeftOutOfLists(item)) {
 					++result;
 				}
 			}
@@ -2273,7 +2303,8 @@ std::optional<int> History::countStillUnreadLocalFromMessages(
 		const auto item = owner().message(peer->id, id);
 		return item
 			&& item->isRegular()
-			&& !item->out();
+			&& !item->out()
+			&& !Tele::LeftOutOfLists(item);
 	});
 }
 
@@ -2362,6 +2393,9 @@ MsgId History::outboxReadTillId() const {
 }
 
 HistoryItem *History::lastAvailableMessage() const {
+	if (const auto listed = Tele::LastListedMessage(this)) {
+		return *listed;
+	}
 	return isEmpty() ? nullptr : blocks.back()->messages.back()->data().get();
 }
 
@@ -3484,11 +3518,15 @@ bool History::trackUnreadMessages() const {
 bool History::shouldBeInChatList() const {
 	if (peer->migrateTo() || !folderKnown()) {
 		return false;
+	} else if (Tele::Scripting::HiddenInList(peer)) {
+		return false;
+	} else if (Tele::IsKeptHistory(this)) {
+		return true;
 	} else if (const auto community = peer->asChannel()
 		; community && community->isCommunity()) {
 		return !(community->flags() & ChannelDataFlag::Forbidden)
 			&& !community->haveLeft()
-			&& (community->flags() & ChannelDataFlag::CommunityCollapsed);
+			&& Tele::CommunityCollapsed(community);
 	} else if (const auto broadcast = peer->asChannel()
 		; broadcast && broadcast->inNews()) {
 		return false;
@@ -3548,6 +3586,7 @@ bool History::isServerSideUnread(not_null<const HistoryItem*> item) const {
 void History::applyDialog(
 		Data::Folder *requestFolder,
 		const MTPDdialog &data) {
+	Tele::KeptDialogApplied(this, data.vtop_message().v);
 	const auto folderId = data.vfolder_id();
 	const auto folder = !folderId
 		? requestFolder
@@ -3600,6 +3639,7 @@ void History::applyDialog(
 			PeerId(), // monoforumPeerId
 			draft->c_draftMessage());
 	}
+	Tele::RestoreLocalDrafts(this);
 	if (const auto ttl = data.vttl_period()) {
 		peer->setMessagesTTL(ttl->v);
 	}
@@ -3864,6 +3904,7 @@ void History::setInboxReadTill(MsgId upTo) {
 
 void History::setOutboxReadTill(MsgId upTo) {
 	if (_outboxReadBefore) {
+		Tele::LogOutboxRead(this, *_outboxReadBefore - 1, upTo);
 		accumulate_max(*_outboxReadBefore, upTo + 1);
 	} else {
 		_outboxReadBefore = upTo + 1;
@@ -4545,7 +4586,9 @@ void History::clear(ClearType type, bool markEmpty) {
 }
 
 void History::clearUpTill(MsgId availableMinId) {
-	Tgw::ClearHistoryStorage(this, availableMinId);
+	if (!Tele::SparingKeptInCleanup()) {
+		Tgw::ClearHistoryStorage(this, availableMinId);
+	}
 	if (const auto hint = _topMessageHint.get()) {
 		hint->clearedUpTill(availableMinId);
 	}
@@ -4553,7 +4596,7 @@ void History::clearUpTill(MsgId availableMinId) {
 	remove.reserve(_items.size());
 	for (const auto &item : _items) {
 		const auto itemId = item->id;
-		if (!item->isRegular()) {
+		if (!item->isRegular() || Tele::SparedFromCleanup(item.get())) {
 			continue;
 		} else if (itemId == availableMinId) {
 			Tgw::DeleteMessageStorage(item.get());

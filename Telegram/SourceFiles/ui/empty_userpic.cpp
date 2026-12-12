@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/empty_userpic.h"
 
 #include "info/channel_statistics/earn/earn_icons.h"
+#include "tele/tele_avatar_shape.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/animation_value.h"
 #include "ui/emoji_config.h"
@@ -341,7 +342,7 @@ void EmptyUserpic::paintCircle(
 		int outerWidth,
 		int size) const {
 	paint(p, x, y, outerWidth, size, [&] {
-		p.drawEllipse(x, y, size, size);
+		Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 	});
 }
 
@@ -407,7 +408,7 @@ void EmptyUserpic::PaintSavedMessages(
 	auto hq = PainterHighQualityEnabler(p);
 	p.setBrush(std::move(bg));
 	p.setPen(Qt::NoPen);
-	p.drawEllipse(x, y, size, size);
+	Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 
 	PaintSavedMessagesInner(p, x, y, size, fg);
 }
@@ -446,7 +447,7 @@ void EmptyUserpic::PaintRepliesMessages(
 	auto hq = PainterHighQualityEnabler(p);
 	p.setBrush(bg);
 	p.setPen(Qt::NoPen);
-	p.drawEllipse(x, y, size, size);
+	Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 
 	PaintRepliesMessagesInner(p, x, y, size, fg);
 }
@@ -485,7 +486,7 @@ void EmptyUserpic::PaintHiddenAuthor(
 	auto hq = PainterHighQualityEnabler(p);
 	p.setBrush(bg);
 	p.setPen(Qt::NoPen);
-	p.drawEllipse(x, y, size, size);
+	Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 
 	PaintHiddenAuthorInner(p, x, y, size, fg);
 }
@@ -518,7 +519,7 @@ void EmptyUserpic::PaintMyNotes(
 	auto hq = PainterHighQualityEnabler(p);
 	p.setBrush(bg);
 	p.setPen(Qt::NoPen);
-	p.drawEllipse(x, y, size, size);
+	Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 
 	PaintMyNotesInner(p, x, y, size, fg);
 }
@@ -551,7 +552,7 @@ void EmptyUserpic::PaintCurrency(
 	auto hq = PainterHighQualityEnabler(p);
 	p.setBrush(bg);
 	p.setPen(Qt::NoPen);
-	p.drawEllipse(x, y, size, size);
+	Tele::DrawAvatarShape(p, QRectF(x, y, size, size));
 
 	PaintCurrencyInner(p, x, y, size, fg);
 }

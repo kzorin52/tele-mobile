@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_element.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "tele/tele_options.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_style_radius.h"
 #include "ui/effects/animation_value.h"
@@ -539,6 +540,9 @@ std::optional<MessageSendingAnimationFrom> PrepareTextSending(
 		const TextWithTags &sending,
 		MsgId localId,
 		bool scheduled) {
+	if (Tele::NoTextSendingAnimation()) {
+		return std::nullopt;
+	}
 	auto fieldText = scheduled
 		? std::nullopt
 		: GrabSendingFieldText(field, sending);

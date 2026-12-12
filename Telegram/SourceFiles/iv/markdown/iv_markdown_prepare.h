@@ -712,6 +712,8 @@ struct PreparedBlock {
 	std::vector<TableAlignment> tableAlignments;
 	TableAlignment flowAlignment = TableAlignment::Left;
 	QString codeLanguage;
+	int codeLineStart = 0;
+	int codeLineTotal = 0;
 	QString formulaTex;
 	QString anchorId;
 	QString collapseToggleId;

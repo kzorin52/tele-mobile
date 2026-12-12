@@ -133,6 +133,31 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_restrict.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_chat_backgrounds.h"
+#include "tele/tele_deleted_section.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_download_folders.h"
+#include "tele/tele_export_forum.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_hidden_words.h"
+#include "tele/tele_ignored.h"
+#include "tele/tele_jump_to_first.h"
+#include "tele/tele_local_names.h"
+#include "tele/tele_local_pins.h"
+#include "tele/tele_menu_apply.h"
+#include "tele/tele_mtp_inspector.h"
+#include "tele/tele_online_notify.h"
+#include "tele/tele_peek.h"
+#include "tele/tele_remove_mine.h"
+#include "tele/tele_show_pinned.h"
+#include "tele/tele_silent.h"
+#include "tele/tele_unsorted_folder.h"
+#include "tele/tele_username_aliases.h"
+#include "tele/tele_view_tl.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
@@ -447,6 +472,9 @@ void TogglePinnedThread(
 	if (!entry->folderKnown()) {
 		return;
 	}
+	if (Tele::ToggleLocalPin(controller, entry, FilterId(), onToggled)) {
+		return;
+	}
 	const auto owner = &entry->owner();
 	const auto isPinned = !entry->isPinnedDialog(FilterId());
 	if (isPinned && PinnedLimitReached(controller, entry)) {
@@ -470,7 +498,7 @@ void TogglePinnedThread(
 			if (onToggled) {
 				onToggled();
 			}
-		}).send();
+		}).fail(Tele::LocalPinFallback(entry)).send();
 		if (isPinned) {
 			controller->content()->dialogsToUp();
 		}
@@ -485,7 +513,7 @@ void TogglePinnedThread(
 			if (onToggled) {
 				onToggled();
 			}
-		}).send();
+		}).fail(Tele::LocalPinFallback(entry)).send();
 	} else if (const auto sublist = entry->asSublist()) {
 		const auto flags = isPinned
 			? MTPmessages_ToggleSavedDialogPin::Flag::f_pinned
@@ -498,7 +526,7 @@ void TogglePinnedThread(
 			if (onToggled) {
 				onToggled();
 			}
-		}).send();
+		}).fail(Tele::LocalPinFallback(entry)).send();
 		//if (isPinned) {
 		//	controller->content()->dialogsToUp();
 		//}
@@ -567,6 +595,8 @@ void Filler::addTogglePin() {
 	const auto filterId = _request.filterId;
 	const auto entry = _thread ? (Dialogs::Entry*)_thread : _sublist;
 	if (!entry || entry->fixedOnTopIndex()) {
+		return;
+	} else if (Tele::IsUnsortedFolder(filterId)) {
 		return;
 	}
 	const auto community = _peer ? _peer->asChannel() : nullptr;
@@ -1107,7 +1137,10 @@ void Filler::addDirectMessages() {
 }
 
 void Filler::addExportChat() {
-	if (!_peer->canExportChatHistory()) {
+	if (!_thread->asTopic()
+		&& Tele::AddExportForumAction(_controller, _peer, _addAction)) {
+		return;
+	} else if (!_peer->canExportChatHistory()) {
 		return;
 	}
 	const auto peer = _peer;
@@ -1973,10 +2006,12 @@ void Filler::fillContextMenuActions() {
 		}
 	}
 	addBanFromChannel();
+	Tele::AddRemoveMyMessagesAction(_controller, _thread, _addAction);
 	addClearHistory();
 	addDeleteChat();
 	addLeaveChat();
 	addDeleteTopic();
+	Tele::AddKeptChatActions(_controller, _thread, _addAction);
 }
 
 void Filler::fillSearchResultMenuActions() {
@@ -1996,8 +2031,19 @@ void Filler::fillSearchResultMenuActions() {
 
 void Filler::fillHistoryActions() {
 	addToggleMuteSubmenu(true);
+	Tele::AddGhostChatAction(_peer, _addAction);
+	Tele::AddSilentChatAction(_peer, _addAction);
+	Tele::AddOnlineNotifyAction(_peer, _addAction);
+	Tele::AddPeekLastSeenAction(_peer, _addAction);
 	addCreateTopic();
 	addInfo();
+	Tele::Secret::AddStartAction(_controller, _peer, _addAction);
+	Tele::AddJumpToFirstAction(_controller, _thread, _addAction);
+	Tele::AddBookmarksAction(_controller, _thread, _addAction);
+	Tele::AddPinnedBarAction(_controller, _thread, _addAction);
+	Tele::AddUsernameAliasAction(_controller, _peer, _addAction);
+	Tele::AddLocalNameAction(_controller, _peer, _addAction);
+	Tele::AddHiddenWordsAction(_controller, _peer, _addAction);
 	addViewAsTopics();
 	addManageChat();
 	addPostStory();
@@ -2008,15 +2054,20 @@ void Filler::fillHistoryActions() {
 	addCreatePoll();
 	addCreateTodoList();
 	addThemeEdit();
+	Tele::AddChatBackgroundAction(_controller, _peer, _addAction);
+	Tele::AddDownloadFolderAction(_controller, _peer, _addAction);
 	addToggleNoForwards();
 	addViewDiscussion();
 	addDirectMessages();
 	addExportChat();
+	Tele::AddDeletedActions(_controller, _thread, _addAction);
 	addTranslate();
 	addReport();
+	Tele::AddRemoveMyMessagesAction(_controller, _thread, _addAction);
 	addClearHistory();
 	addDeleteChat();
 	addLeaveChat();
+	Tele::AddKeptChatActions(_controller, _thread, _addAction);
 }
 
 void Filler::fillProfileActions() {
@@ -2025,6 +2076,15 @@ void Filler::fillProfileActions() {
 	addNewContact();
 	addShareContact();
 	addEditContact();
+	Tele::Secret::AddStartAction(_controller, _peer, _addAction);
+	Tele::AddUsernameAliasAction(_controller, _peer, _addAction);
+	Tele::AddLocalNameAction(_controller, _peer, _addAction);
+	Tele::AddHiddenWordsAction(_controller, _peer, _addAction);
+	Tele::AddChatBackgroundAction(_controller, _peer, _addAction);
+	Tele::AddDownloadFolderAction(_controller, _peer, _addAction);
+	Tele::AddOnlineNotifyAction(_peer, _addAction);
+	Tele::AddPeekLastSeenAction(_peer, _addAction);
+	Tele::AddPinnedBarAction(_controller, _thread, _addAction);
 	addBotToGroup();
 	addNewMembers();
 	addSendGift();
@@ -2054,13 +2114,21 @@ void Filler::fillProfileActions() {
 void Filler::fillRepliesActions() {
 	if (_topic) {
 		addInfo();
+		Tele::AddJumpToFirstAction(_controller, _topic, _addAction);
+		Tele::AddBookmarksAction(_controller, _topic, _addAction);
+		Tele::AddPinnedBarAction(_controller, _topic, _addAction);
 		addManageTopic();
+		Tele::AddChatBackgroundAction(_controller, _peer, _addAction);
 	}
 	addBoostChat();
 	addCreatePoll();
 	addCreateTodoList();
+	if (_topic) {
+		Tele::AddRemoveMyMessagesAction(_controller, _topic, _addAction);
+	}
 	addToggleTopicClosed();
 	addDeleteTopic();
+	Tele::AddKeptChatActions(_controller, _thread, _addAction);
 }
 
 void Filler::fillScheduledActions() {
@@ -2369,6 +2437,7 @@ void PeerMenuDeleteTopic(
 		if (offset > 0) {
 			PeerMenuDeleteTopic(navigation, peer, rootId);
 		} else if (const auto forum = peer->forum()) {
+			Tele::NoteOwnTopicDelete(forum, rootId);
 			forum->applyTopicDeleted(rootId);
 		}
 	}).send();
@@ -2377,6 +2446,9 @@ void PeerMenuDeleteTopic(
 void PeerMenuDeleteTopic(
 		not_null<Window::SessionNavigation*> navigation,
 		not_null<Data::ForumTopic*> topic) {
+	if (Tele::HandleTopicDelete(topic)) {
+		return;
+	}
 	PeerMenuDeleteTopic(navigation, topic->peer(), topic->rootId());
 }
 
@@ -4361,7 +4433,16 @@ void FillDialogsEntryMenu(
 		Dialogs::EntryState request,
 		const PeerMenuCallback &callback,
 		Fn<void()> restartBot) {
-	Filler(controller, request, callback, std::move(restartBot)).fill();
+	if (Tele::FillChangelogMenu(controller, request, callback)) {
+		return;
+	} else if (Tele::Secret::FillMenu(controller, request, callback)) {
+		return;
+	}
+	const auto scope = Tele::MenuScope(request, callback);
+	Filler(controller, request, scope.callback(), std::move(restartBot)).fill();
+	Tele::AddViewTlAction(callback, controller->uiShow(), request);
+	Tele::AddMtpInspectorAction(callback, controller->uiShow(), request);
+	scope.apply();
 }
 
 bool FillVideoChatMenu(
@@ -4447,7 +4528,7 @@ void FillSenderUserpicMenu(
 				fieldForMention->insertTag('@' + username);
 			} else {
 				fieldForMention->insertTag(
-					peer->shortName(),
+					peer->asUser()->firstName,
 					PrepareMentionTag(peer->asUser()));
 			}
 		}), &st::menuIconUsername);
@@ -4511,6 +4592,10 @@ void FillSenderUserpicMenu(
 			}
 		}
 	}
+	Tele::AddIgnoreAction(peer, addAction);
+	Tele::AddRestrictAction(controller, groupPeer, peer, addAction);
+	Tele::AddViewTlAction(addAction, controller->uiShow(), peer);
+	Tele::AddMtpInspectorAction(addAction, controller->uiShow(), peer);
 }
 
 void AddSenderUserpicModerateAction(
@@ -4639,6 +4724,10 @@ void TogglePinnedThread(
 			filterId,
 			&Data::ChatFilter::id)) {
 		controller->showToast(tr::lng_cant_do_this(tr::now));
+		return;
+	}
+
+	if (Tele::ToggleLocalPin(controller, entry, filterId, onToggled)) {
 		return;
 	}
 

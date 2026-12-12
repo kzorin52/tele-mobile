@@ -6,6 +6,13 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_item_components.h"
+#include "tele/tele_bubble_badges.h"
+#include "tele/tele_button_payload.h"
+#include "tele/tele_options.h"
+#include "tele/tele_time.h"
+#include "tele/tele_recover_forwarded.h"
+#include "tele/tele_rich_timestamps.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "api/api_bot.h"
 #include "api/api_text_entities.h"
@@ -182,7 +189,7 @@ void HistoryMessageGuestChat::create(
 		PeerId visitorId) {
 	visitor = owner->peer(visitorId);
 	const auto firstName = visitor->isUser()
-		? visitor->asUser()->firstName
+		? visitor->asUser()->shortName()
 		: visitor->name();
 	maxWidth = st::msgServiceNameFont->width(
 		tr::lng_guest_chat_for(tr::now, lt_user, firstName));
@@ -201,7 +208,7 @@ void HistoryMessageGuestChat::resize(int32 availw) const {
 		width = 0;
 	} else {
 		const auto firstName = visitor->isUser()
-			? visitor->asUser()->firstName
+			? visitor->asUser()->shortName()
 			: visitor->name();
 		text = tr::lng_guest_chat_for(tr::now, lt_user, firstName);
 		if (availw < maxWidth) {
@@ -287,7 +294,7 @@ bool HiddenSenderInfo::paintCustomUserpic(
 		view,
 		image.isNull() ? nullptr : &image,
 		image.isNull() ? &emptyUserpic : nullptr,
-		size * style::DevicePixelRatio(),
+		size * Tele::ShotPixelRatio(),
 		Ui::PeerUserpicShape::Circle);
 	p.drawImage(QRect(x, y, size, size), view.cached);
 	return valid;
@@ -295,13 +302,17 @@ bool HiddenSenderInfo::paintCustomUserpic(
 
 TextWithEntities HistoryMessageForwarded::phrase(
 		const HistoryMessageVia *via,
-		TextWithEntities userpic) const {
+		TextWithEntities userpic,
+		bool badges) const {
 	const auto fromChannel = IsForwardedFromChannel(originalSender);
-	const auto name = TextWithEntities{
+	const auto plain = TextWithEntities{
 		.text = (originalSender
 			? originalSender->name()
 			: originalHiddenSenderInfo->name)
 	};
+	const auto name = badges
+		? Tele::BadgedHeaderName(originalSender, plain)
+		: plain;
 	auto result = std::move(userpic);
 	if (!originalPostAuthor.isEmpty()) {
 		result.append(
@@ -400,17 +411,34 @@ void HistoryMessageForwarded::create(
 				copy,
 				st::fwdTextUserpicPadding));
 	}
+	auto header = phrase(via, std::move(userpic), true);
+	if (Tele::ForwardOriginalDate()
+		&& originalDate
+		&& !story
+		&& psaType.isEmpty()
+		&& !item->history()->peer->isSelf()
+		&& !(savedFromMsgId && savedFromDate)
+		&& !item->savedSublist()) {
+		header.append(
+			QString(QChar(0x00A0))
+			+ QChar(0x00B7)
+			+ QChar(0x00A0)
+			+ Tele::FormatForwardOriginalDate(originalDate).replace(
+				QChar(' '),
+				QChar(0x00A0)));
+	}
 	text.setMarkedText(
 		st::fwdTextStyle,
-		phrase(via, std::move(userpic)),
+		std::move(header),
 		kMarkupTextOptions,
-		context);
+		Tele::WithBadgeObjects(std::move(context), st::fwdTextStyle));
 
 	text.setLink(
 		1,
 		IsForwardedFromChannel(originalSender)
-			? HistoryView::VisitForwardHeaderLink(
-				JumpToMessageClickHandler(originalSender, originalId))
+			? HistoryView::VisitForwardHeaderLink(Tele::ForwardOriginalLink(
+				item,
+				JumpToMessageClickHandler(originalSender, originalId)))
 			: originalSender
 			? originalSender->openLink()
 			: HiddenSenderInfo::ForwardClickHandler());
@@ -779,6 +807,10 @@ void HistoryMessageReply::refreshReplyToMedia() {
 			replyToWebPageId = webpage->id;
 		}
 	}
+	if (!replyToDocumentId && !replyToWebPageId) {
+		replyToDocumentId = Tele::RichTimestampDocumentId(
+			resolvedMessage.get());
+	}
 }
 
 ReplyMarkupClickHandler::ReplyMarkupClickHandler(
@@ -845,6 +877,13 @@ QString ReplyMarkupClickHandler::buttonText() const {
 }
 
 QString ReplyMarkupClickHandler::tooltip() const {
+	if (auto payload = Tele::MarkupButtonTooltip(
+			_owner,
+			_itemId,
+			getButton(),
+			_fullDisplayed); !payload.isEmpty()) {
+		return payload;
+	}
 	if (const auto button = getButton()) {
 		if (button->type == HistoryMessageMarkupButton::Type::CopyText) {
 			return tr::lng_bot_copy_text_tooltip(
@@ -873,10 +912,13 @@ ReplyKeyboard::Button::~Button() = default;
 
 ReplyKeyboard::ReplyKeyboard(
 	not_null<const HistoryItem*> item,
-	std::unique_ptr<Style> &&s)
+	std::unique_ptr<Style> &&s,
+	bool withMarkup)
 : _item(item)
 , _st(std::move(s)) {
-	if (const auto markup = _item->Get<HistoryMessageReplyMarkup>()) {
+	if (const auto markup = withMarkup
+			? _item->Get<HistoryMessageReplyMarkup>()
+			: nullptr) {
 		const auto owner = &_item->history()->owner();
 		const auto session = &owner->session();
 		const auto context = _item->fullId();
@@ -986,6 +1028,29 @@ void ReplyKeyboard::updateMessageId() {
 	}
 }
 
+void ReplyKeyboard::appendRows(
+		std::vector<std::vector<ExtraButton>> &&rows) {
+	for (auto &row : rows) {
+		auto newRow = std::vector<Button>();
+		newRow.reserve(row.size());
+		for (auto &extra : row) {
+			auto button = Button();
+			button.text.setText(
+				_st->textStyle(),
+				TextUtilities::SingleLine(extra.text),
+				kPlainTextOptions);
+			button.characters = extra.text.isEmpty() ? 1 : extra.text.size();
+			button.color = extra.color;
+			button.link = std::move(extra.link);
+			button.paint = std::move(extra.paint);
+			button.extraWidth = extra.extraWidth;
+			newRow.push_back(std::move(button));
+		}
+		_rows.push_back(std::move(newRow));
+		++_extraRows;
+	}
+}
+
 void ReplyKeyboard::resize(int width, int height) {
 	_width = width;
 
@@ -1001,7 +1066,8 @@ void ReplyKeyboard::resize(int width, int height) {
 		auto widthOfText = 0;
 		auto maxMinButtonWidth = 0;
 		for (const auto &button : row) {
-			widthOfText += std::max(button.text.maxWidth(), 1);
+			widthOfText += std::max(button.text.maxWidth(), 1)
+				+ button.extraWidth;
 			int minButtonWidth = _st->minButtonWidth(button.iconType);
 			widthForText -= minButtonWidth;
 			accumulate_max(maxMinButtonWidth, minButtonWidth);
@@ -1012,7 +1078,8 @@ void ReplyKeyboard::resize(int width, int height) {
 
 		auto x = 0.;
 		for (auto &button : row) {
-			int buttonw = std::max(button.text.maxWidth(), 1);
+			int buttonw = std::max(button.text.maxWidth(), 1)
+				+ button.extraWidth;
 			float64 textw = buttonw, minw = _st->minButtonWidth(button.iconType);
 			float64 w = textw;
 			if (exact) {
@@ -1052,7 +1119,8 @@ bool ReplyKeyboard::isEnoughSpace(
 		auto s = int(row.size());
 		auto widthLeft = width - ((s - 1) * st.margin + s * 2 * st.padding);
 		for (const auto &button : row) {
-			widthLeft -= std::max(button.text.maxWidth(), 1);
+			widthLeft -= std::max(button.text.maxWidth(), 1)
+				+ button.extraWidth;
 			if (widthLeft < 0) {
 				if (row.size() > 3) {
 					return false;
@@ -1082,7 +1150,9 @@ int ReplyKeyboard::naturalWidth() const {
 		for (const auto &button : row) {
 			accumulate_max(
 				rowMaxButtonWidth,
-				std::max(button.text.maxWidth(), 1) + maxMinButtonWidth);
+				std::max(button.text.maxWidth(), 1)
+					+ button.extraWidth
+					+ maxMinButtonWidth);
 		}
 
 		const auto rowSize = int(row.size());
@@ -1157,7 +1227,7 @@ void ReplyKeyboard::paint(
 				buttonRounding,
 				paused);
 
-			if (number) {
+			if (number && (y < rowsCount - _extraRows)) {
 				p.setFont(st::dialogsUnreadFont);
 				p.setPen(st->msgServiceFg());
 				p.drawText(
@@ -1316,6 +1386,23 @@ void ReplyKeyboard::Style::paintButton(
 		Ui::BubbleRounding rounding,
 		bool paused) const {
 	const auto &rect = button.rect;
+	if (button.paint) {
+		button.paint(p, {
+			.rect = rect,
+			.rounding = rounding,
+			.over = button.howMuchOver,
+			.text = &button.text,
+			.paused = paused,
+		});
+		if (button.ripple) {
+			static const auto color = QColor(255, 255, 255, 64);
+			button.ripple->paint(p, rect.x(), rect.y(), outerWidth, &color);
+			if (button.ripple->empty()) {
+				button.ripple.reset();
+			}
+		}
+		return;
+	}
 	paintButtonBg(p, st, rect, button.color, rounding, button.howMuchOver);
 	if (button.ripple) {
 		const auto color = st

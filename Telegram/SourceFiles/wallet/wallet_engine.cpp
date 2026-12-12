@@ -614,7 +614,7 @@ public:
 				throw HostFailed(
 					engine::StatuslessHostErrorKind::kCancelled,
 					u"wallet engine is closing"_q);
-			} else if (_cancelledEarly.remove(id)) {
+			} else if (_cancelledEarly.remove(id) || _refusing) {
 				throw HostFailed(
 					engine::StatuslessHostErrorKind::kCancelled,
 					u"cancelled before start"_q);
@@ -837,6 +837,7 @@ public:
 			}
 			_baseUrl = base;
 			_basePath = QUrl(base).path();
+			_refusing = false;
 			pending = base::take(_pending);
 			_cancelledEarly.clear();
 		}
@@ -845,6 +846,22 @@ public:
 				entry,
 				engine::StatuslessHostErrorKind::kCancelled,
 				u"client replaced"_q);
+		}
+	}
+
+	void cancelPending() {
+		auto pending = base::flat_map<uint64, std::shared_ptr<Pending>>();
+		{
+			auto lock = std::lock_guard(_mutex);
+			_refusing = true;
+			pending = base::take(_pending);
+			_cancelledEarly.clear();
+		}
+		for (const auto &[id, entry] : pending) {
+			Fail(
+				entry,
+				engine::StatuslessHostErrorKind::kCancelled,
+				u"cancelled"_q);
 		}
 	}
 
@@ -920,6 +937,7 @@ private:
 
 	std::mutex _mutex;
 	bool _closed = false;
+	bool _refusing = false;
 	QString _baseUrl;
 	QString _basePath;
 	base::flat_map<uint64, std::shared_ptr<Pending>> _pending;
@@ -1221,6 +1239,7 @@ Engine::Engine(not_null<Main::Session*> session, not_null<Api*> api)
 : _session(session)
 , _accountId(session->uniqueId())
 , _statuslessHost(std::make_shared<StatuslessHost>(base::make_weak(this), api))
+, _recoveryHost(std::make_shared<StatuslessHost>(base::make_weak(this), api))
 , _vault(session->domain().walletKeyring().shared_from_this())
 , _platformHost(std::make_shared<PlatformHost>(
 	base::make_weak(this),
@@ -1241,6 +1260,7 @@ Engine::~Engine() {
 	// The send journal is durable, so an interrupted shutdown is recovered
 	// by resolve_pending() on the next launch by the engine's own design.
 	_statuslessHost->close();
+	_recoveryHost->close();
 	_platformHost->close();
 	_lifetime.destroy();
 	_vault->unregisterAccount(_accountId);
@@ -1301,6 +1321,20 @@ void Engine::startClient(const engine::WalletClientConfig &config) {
 		config,
 		_statuslessHost,
 		_platformHost);
+}
+
+auto Engine::recoveryClient(const engine::WalletClientConfig &config)
+-> std::shared_ptr<wallet_engine::WalletClient> {
+	_recoveryHost->startClient(
+		QString::fromStdString(config.providers.toncenter_base_url));
+	return engine::WalletClient::new_statusless(
+		config,
+		_recoveryHost,
+		_platformHost);
+}
+
+void Engine::cancelRecovery() {
+	_recoveryHost->cancelPending();
 }
 
 auto Engine::client() const

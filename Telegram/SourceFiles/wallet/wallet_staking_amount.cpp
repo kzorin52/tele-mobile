@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_session.h"
 #include "mtproto/mtproto_response.h"
+#include "tele/tele_local_password.h"
 #include "ui/controls/ton_common.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/format_values.h"
@@ -171,6 +172,11 @@ void StakingPress::press(int64 amountNano, bool all) {
 		return;
 	} else if (!current()) {
 		_signing.close();
+		return;
+	} else if (Tele::InterceptLocalPassword(
+			_show,
+			Tele::LocalPasswordAction::StakingGrams,
+			crl::guard(this, [=] { press(amountNano, all); }))) {
 		return;
 	}
 	_identity = _wallet->transferWalletIdentity();

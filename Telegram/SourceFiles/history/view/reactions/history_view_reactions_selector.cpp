@@ -36,6 +36,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_reaction_order.h"
+#include "tele/tele_reaction_strip.h"
 
 #include <QtGui/QPainter>
 #include <QCoreApplication>
@@ -248,7 +250,7 @@ Selector::Selector(
 : RpWidget(parent)
 , _st(st)
 , _show(std::move(show))
-, _reactions(reactions)
+, _reactions(Tele::ReactionStripOrder(&_show->session(), reactions))
 , _recent(std::move(recent))
 , _listMode(mode)
 , _paused(std::move(paused))
@@ -314,31 +316,70 @@ int Selector::countWidth(int desiredWidth, int maxWidth) {
 	const auto possibleColumns = std::min(
 		desiredColumns,
 		(maxWidth - 2 * _skipx) / _size);
-	_columns = _strip ? std::min(possibleColumns, max) : kDefaultColumns;
+	_columns = _strip
+		? Tele::ReactionStripColumns(
+			_reactions,
+			std::min(possibleColumns, max),
+			max)
+		: kDefaultColumns;
 	_small = (possibleColumns - _columns > 1);
 	_recentRows = (recentCount() + _columns - 1) / _columns;
+	if (_strip) {
+		applyStripList(false);
+	}
+	return std::max(2 * _skipx + _columns * _size, desiredWidth);
+}
+
+void Selector::applyStripList(bool keepState) {
+	Expects(_strip != nullptr);
+
+	const auto addedToMax = _reactions.customAllowed;
+	const auto max = recentCount() + (addedToMax ? 1 : 0);
 	const auto added = (_columns < max || _reactions.customAllowed)
 		? Strip::AddedButton::Expand
 		: Strip::AddedButton::None;
-	if (_strip) {
-		const auto &real = _reactions.recent;
-		auto list = std::vector<not_null<const Data::Reaction*>>();
-		list.reserve(_columns);
-		if (const auto cut = max - _columns) {
-			const auto from = begin(real);
-			const auto till = end(real) - (cut + (addedToMax ? 0 : 1));
-			for (auto i = from; i != till; ++i) {
-				list.push_back(&*i);
-			}
-		} else {
-			for (const auto &reaction : real) {
-				list.push_back(&reaction);
-			}
+	const auto &real = _reactions.recent;
+	auto list = std::vector<not_null<const Data::Reaction*>>();
+	list.reserve(_columns);
+	if (const auto cut = std::max(max - _columns, 0)) {
+		const auto from = begin(real);
+		const auto till = end(real) - (cut + (addedToMax ? 0 : 1));
+		for (auto i = from; i != till; ++i) {
+			list.push_back(&*i);
 		}
+	} else {
+		for (const auto &reaction : real) {
+			list.push_back(&reaction);
+		}
+	}
+	if (keepState) {
+		_strip->applyListKeepingState(list, added);
+	} else {
 		_strip->applyList(list, added);
 		_strip->clearAppearAnimations(false);
 	}
-	return std::max(2 * _skipx + _columns * _size, desiredWidth);
+}
+
+not_null<Strip*> Selector::strip() const {
+	Expects(_strip != nullptr);
+
+	return _strip.get();
+}
+
+QRect Selector::stripSlot(int index) const {
+	return QRect(
+		_inner.x() + _skipx + index * _size,
+		_inner.y() + _skipy - skipYBubbleUpShift(),
+		_size,
+		_size);
+}
+
+void Selector::applyStripReactions(
+		const Data::PossibleItemReactionsRef &reactions) {
+	Expects(_strip != nullptr);
+
+	_reactions = Data::PossibleItemReactions(reactions);
+	applyStripList(true);
 }
 
 int Selector::effectPreviewHeight() const {

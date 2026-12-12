@@ -74,6 +74,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <memory>
 #include <vector>
 
+#include "tele/tele_options.h"
 #include "styles/style_basic.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_iv.h"
@@ -1805,7 +1806,8 @@ void WindowHost::Impl::setupWindow(ShowWindowDescriptor &&descriptor) {
 			}
 		});
 	}
-	if (!base::options::value<bool>(Ui::kOptionHideAiButton)) {
+	if (!base::options::value<bool>(Ui::kOptionHideAiButton)
+		&& !Tele::NoAi()) {
 		const auto session = descriptor.session;
 		_aiPill = object_ptr<ToolbarPill>(
 			_bottom.data(),

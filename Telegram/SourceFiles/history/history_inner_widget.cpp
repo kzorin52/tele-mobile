@@ -125,6 +125,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/delayed_activation.h"
 #include "ui/inactive_press.h"
+#include "ui/chat/chat_theme.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
@@ -133,6 +134,35 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_sticker_zip.h"
+#include "tele/scripting/tele_script_local.h"
+#include "tele/tele_ton_links.h"
+#include "tele/tele_file_names.h"
+#include "tele/tele_restrict.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_button_payload.h"
+#include "tele/tele_copy_markdown.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_edit_history.h"
+#include "tele/tele_failed_sends.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_ghost_pending.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_ignored.h"
+#include "tele/tele_secret_media.h"
+#include "tele/tele_select_many.h"
+#include "tele/tele_shot.h"
+#include "tele/tele_message_menu.h"
+#include "tele/tele_options.h"
+#include "tele/tele_upload_edit.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_save_selected.h"
+#include "tele/tele_rich_quote.h"
+#include "tele/tele_rmb_beside_bubble.h"
+#include "tele/tele_scroll_layer.h"
+#include "tele/tele_select_service.h"
+#include "tele/tele_send_order.h"
+#include "tele/tele_wallet_links.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -396,7 +426,12 @@ HistoryInner::HistoryInner(
 , _pathGradient(
 	HistoryView::MakePathShiftGradient(
 		controller->chatStyle(),
-		[=] { update(); }))
+		[=] {
+			if (_teleScrollLayer) {
+				_teleScrollLayer->invalidate();
+			}
+			update();
+		}))
 , _reactionsManager(
 	std::make_unique<HistoryView::Reactions::Manager>(
 		this,
@@ -415,8 +450,20 @@ HistoryInner::HistoryInner(
 	[=] { mouseActionUpdate(QCursor::pos()); setCursor(_cursor); },
 	[=] { return window()->isActiveWindow(); })
 , _scrollDateCheck([this] { scrollDateCheck(); })
-, _scrollDateHideTimer([this] { scrollDateHideByTimer(); }) {
+, _scrollDateHideTimer([this] { scrollDateHideByTimer(); })
+, _teleScrollLayer(std::make_unique<Tele::ScrollLayer>(
+	this,
+	scroll,
+	[=](QPainter &p, QRect clip) {
+		paintChat(p, clip, ChatPaint::Messages);
+	})) {
 	hide();
+	rpl::merge(
+		style::PaletteChanged(),
+		controller->chatStyle()->paletteChanged()
+	) | rpl::on_next([=] {
+		_teleScrollLayer->invalidate();
+	}, lifetime());
 	_history->delegateMixin()->setCurrent(this);
 	if (_migrated) {
 		_migrated->delegateMixin()->setCurrent(this);
@@ -446,8 +493,13 @@ HistoryInner::HistoryInner(
 	_controller->gifPauseLevelChanged(
 	) | rpl::on_next([=] {
 		if (!elementAnimationsPaused()) {
+			_teleScrollLayer->invalidate();
 			update();
 		}
+	}, lifetime());
+	::Tele::StaticUserpicsChatsChanges(
+	) | rpl::on_next([=] {
+		update();
 	}, lifetime());
 
 	using PlayRequest = ChatHelpers::EmojiInteractionPlayRequest;
@@ -473,6 +525,7 @@ HistoryInner::HistoryInner(
 
 	session().data().peerDecorationsUpdated(
 	) | rpl::on_next([=] {
+		_teleScrollLayer->invalidate();
 		update();
 	}, lifetime());
 	session().data().itemRemoved(
@@ -508,6 +561,10 @@ HistoryInner::HistoryInner(
 	) | rpl::filter([=](not_null<const Element*> view) {
 		return (view == viewByItem(view->data()));
 	}) | rpl::on_next([=](not_null<const Element*> view) {
+		if (const auto top = itemTop(view); top >= 0) {
+			_teleScrollLayer->invalidate(
+				QRect(0, top, width(), view->height()));
+		}
 		markReadMetricsStale();
 		if (view->isUnderCursor()) {
 			mouseActionUpdate();
@@ -526,6 +583,7 @@ HistoryInner::HistoryInner(
 		(Data::HistoryUpdate::Flag::OutboxRead
 			| Data::HistoryUpdate::Flag::TranslatedTo)
 	) | rpl::on_next([=] {
+		_teleScrollLayer->invalidate();
 		update();
 	}, lifetime());
 
@@ -751,6 +809,9 @@ void HistoryInner::setupSwipeReplyAndBack() {
 		if (inSelectionMode().inSelectionMode) {
 			return result;
 		}
+		if (Tele::NoSwipeReply()) {
+			return result;
+		}
 		enumerateItems<EnumItemsDirection::BottomToTop>([&](
 				not_null<Element*> view,
 				int itemtop,
@@ -782,15 +843,22 @@ void HistoryInner::setupSwipeReplyAndBack() {
 			result.msgBareId = viewItemId.msg.bare;
 			result.callback = [=] {
 				const auto still = show->session().data().message(viewItemId);
-				const auto selected = still
+				auto selected = still
 					? selectedQuote(still)
 					: HistoryView::SelectedQuote();
+				const auto rich = Tele::TakeRichQuote(
+					selected,
+					(still && _selectedTextItem == still)
+						? still->mainView()
+						: nullptr,
+					_selectedTextSelection);
 				const auto exact = selected.item
 					? selected.item
 					: show->session().data().message(itemId);
 				if (!exact) {
 					return;
 				}
+				Tele::RequestRichQuote(exact->fullId(), rich);
 				Window::ActivateWindow(_controller);
 				_widget->replyToMessage({
 					.messageId = exact->fullId(),
@@ -836,7 +904,7 @@ bool HistoryInner::hasSelectRestriction() const {
 		return false;
 	} else if (session().frozen()) {
 		return true;
-	} else if (!_sharingDisallowed.current()) {
+	} else if (!_sharingDisallowed.current() || Tele::CopyProtected()) {
 		return false;
 	} else if (const auto chat = _peer->asChat()) {
 		return !chat->canDeleteMessages();
@@ -1438,15 +1506,94 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 	const auto pendingResized = hasPendingResizedItems();
 	refreshReadMetricsScreen();
 	if (overlapped || pendingResized) {
+		if (pendingResized) {
+			_teleScrollLayer->invalidate();
+		}
 		return;
 	} else if (_recountedAfterPendingResizedItems) {
 		_recountedAfterPendingResizedItems = false;
 		mouseActionUpdate();
 	}
 
+	const auto teleTiming = _teleScrollLayer->measure();
 	auto p = QPainter(this);
-	auto clip = e->rect();
+	const auto clip = e->rect();
+	if (!paintScrollLayer(p, clip)) {
+		paintChat(p, clip, ChatPaint::Full);
+	}
+}
 
+bool HistoryInner::paintScrollLayer(QPainter &p, QRect clip) {
+	if (!_teleScrollLayer->gliding()) {
+		return false;
+	}
+	const auto mtop = migratedTop();
+	const auto htop = historyTop();
+	const auto historyDisplayedEmpty = _history->isDisplayedEmpty()
+		&& (!_migrated || _migrated->isDisplayedEmpty());
+	const auto usable = !historyDisplayedEmpty
+		&& (mtop >= 0 || htop >= 0)
+		&& !_theme->bubblesBackgroundPattern()
+		&& !_gestureHorizontal
+		&& !_inSelectionModeAnimation.animating();
+	if (usable && !Tele::NoAi()) {
+		const auto band = st::msgDateImgDelta + st::historyFastShareSize;
+		enumerateItems<EnumItemsDirection::TopToBottom>([&](
+				not_null<Element*> view,
+				int itemtop,
+				int itembottom) {
+			if (itemtop >= _visibleAreaTop + st::msgDateImgDelta) {
+				return false;
+			} else if (view->data()->canBeSummarized()) {
+				const auto from = std::max(itemtop, _visibleAreaTop);
+				const auto till = std::min(
+					itembottom,
+					_visibleAreaTop + band);
+				_teleScrollLayer->stick(QRect(0, from, width(), till - from));
+			}
+			return true;
+		});
+	}
+	const auto key = Tele::ScrollLayerKey(
+		width(),
+		height(),
+		mtop,
+		htop,
+		_contentWidth,
+		_isChatWide,
+		_theme.get(),
+		_selected.size(),
+		_dragSelFrom,
+		_dragSelTo,
+		_dragSelecting,
+		_mouseAction,
+		_lastInSelectionMode,
+		collapseGaps().size(),
+		_aboutView ? _aboutView->top : -1);
+	if (!_teleScrollLayer->paint(p, clip, usable, key)) {
+		return false;
+	}
+	if (base::take(_readMetricsStale)) {
+		_readMetricsTracker->startBatch(_visibleAreaTop, _visibleAreaBottom);
+		enumerateItems<EnumItemsDirection::TopToBottom>([&](
+				not_null<Element*> view,
+				int itemtop,
+				int itembottom) {
+			if (itembottom > itemtop) {
+				_readMetricsTracker->push(
+					view->data(),
+					itemtop,
+					itembottom - itemtop);
+			}
+			return true;
+		});
+		_readMetricsTracker->endBatch();
+	}
+	paintChat(p, clip, ChatPaint::Overlay);
+	return true;
+}
+
+void HistoryInner::paintChat(QPainter &p, QRect clip, ChatPaint what) {
 	auto context = preparePaintContext(clip);
 	context.gestureHorizontal = _gestureHorizontal;
 	context.highlightPathCache = &_highlightPathCache;
@@ -1457,34 +1604,48 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 
 	const auto historyDisplayedEmpty = _history->isDisplayedEmpty()
 		&& (!_migrated || _migrated->isDisplayedEmpty());
-	if (const auto view = _aboutView ? _aboutView->view() : nullptr) {
-		if (clip.y() < _aboutView->top + _aboutView->height
-			&& clip.y() + clip.height() > _aboutView->top) {
-			const auto top = _aboutView->top;
-			context.translate(0, -top);
-			const auto selection = computeRenderSelection(&_selected, view);
-			context.selection = selection.selection;
-			context.fullMessageSelected = selection.fullMessageSelected;
-			context.messageSelection = selection.messageSelection;
-			p.translate(0, top);
-			view->draw(p, context);
-			context.translate(0, top);
-			p.translate(0, -top);
+	if (what != ChatPaint::Overlay) {
+		if (const auto view = _aboutView ? _aboutView->view() : nullptr) {
+			if (clip.y() < _aboutView->top + _aboutView->height
+				&& clip.y() + clip.height() > _aboutView->top) {
+				const auto top = _aboutView->top;
+				context.translate(0, -top);
+				const auto selection = computeRenderSelection(&_selected, view);
+				context.selection = selection.selection;
+				context.fullMessageSelected = selection.fullMessageSelected;
+				context.messageSelection = selection.messageSelection;
+				p.translate(0, top);
+				view->draw(p, context);
+				context.translate(0, top);
+				p.translate(0, -top);
+			}
+		} else if (historyDisplayedEmpty) {
+			paintEmpty(p, context.st, width(), height());
+		} else {
+			_emptyPainter = nullptr;
 		}
-	} else if (historyDisplayedEmpty) {
-		paintEmpty(p, context.st, width(), height());
-	} else {
-		_emptyPainter = nullptr;
 	}
 
 	const auto mtop = migratedTop();
 	const auto htop = historyTop();
 	if (historyDisplayedEmpty || (mtop < 0 && htop < 0)) {
 		return;
+	} else if (what == ChatPaint::Overlay) {
+		if (htop >= 0) {
+			context.clip = clip.intersected(QRect(
+				0,
+				historyDrawTop(),
+				width(),
+				clip.top() + clip.height()));
+		}
+		paintChatOverlay(p, clip, context);
+		_userpicsCache.clear();
+		return;
 	}
 
 	_translateTracker->startBunch();
-	const auto metricsStale = base::take(_readMetricsStale);
+	const auto metricsStale = (what == ChatPaint::Full)
+		&& base::take(_readMetricsStale);
 	if (metricsStale) {
 		_readMetricsTracker->startBatch(_visibleAreaTop, _visibleAreaBottom);
 	}
@@ -1518,7 +1679,9 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		if (markingAsViewed && !readContents.empty()) {
 			session().api().markContentsRead(readContents);
 		}
-		_userpicsCache.clear();
+		if (what == ChatPaint::Full) {
+			_userpicsCache.clear();
+		}
 	});
 
 	const auto processPainted = [&](
@@ -1647,7 +1810,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			context.fullMessageSelected = selection.fullMessageSelected;
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _widget->itemHighlight(view->data());
-			view->draw(p, context);
+			Tele::Scripting::DrawElement(p, view, context);
 			processPainted(view, top, height);
 
 			top += height;
@@ -1716,7 +1879,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 				context.fullMessageSelected = selection.fullMessageSelected;
 				context.messageSelection = selection.messageSelection;
 				context.highlight = _widget->itemHighlight(item);
-				view->draw(p, context);
+				Tele::Scripting::DrawElement(p, view, context);
 				processPainted(view, top, height);
 			}
 			top += height;
@@ -1737,7 +1900,15 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		context.translate(0, top);
 		p.translate(0, -top);
 	}
+	if (what == ChatPaint::Full) {
+		paintChatOverlay(p, clip, context);
+	}
+}
 
+void HistoryInner::paintChatOverlay(
+		QPainter &p,
+		QRect clip,
+		const Ui::ChatPaintContext &context) {
 	enumerateUserpics([&](not_null<Element*> view, int userpicTop) {
 		// stop the enumeration if the userpic is below the painted rect
 		if (userpicTop >= clip.top() + clip.height()) {
@@ -1747,6 +1918,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
 			const auto item = view->data();
+			const auto fade = Tele::IgnoredFade(p, view);
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
 				item->id.bare);
 			if (shift) {
@@ -1906,7 +2078,8 @@ HistoryInner::VideoUserpic *HistoryInner::validateVideoUserpic(
 		not_null<PeerData*> peer) {
 	if (!peer->isPremium()
 		|| peer->userpicPhotoUnknown()
-		|| !peer->userpicHasVideo()) {
+		|| !peer->userpicHasVideo()
+		|| ::Tele::StaticUserpicsChats()) {
 		_videoUserpics.remove(peer);
 		return nullptr;
 	}
@@ -2443,7 +2616,7 @@ std::unique_ptr<QMimeData> HistoryInner::prepareDrag() {
 			forwardIds = getSelectedForwardItems();
 		} else if (_mouseCursorState == CursorState::Date) {
 			const auto item = _mouseActionItem;
-			if (item && item->allowsForward()) {
+			if (item && Tele::AllowsForward(item)) {
 				forwardIds = session().data().itemOrItsGroup(item);
 			}
 		} else if ((pressedView->isHiddenByGroup() && pressedHandler)
@@ -2452,7 +2625,7 @@ std::unique_ptr<QMimeData> HistoryInner::prepareDrag() {
 			const auto item = _dragStateItem
 				? _dragStateItem
 				: _mouseActionItem;
-			if (item && item->allowsForward()) {
+			if (item && Tele::AllowsForward(item)) {
 				forwardIds = MessageIdsList(1, item->fullId());
 			}
 		}
@@ -2907,6 +3080,11 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			return;
 		}
 	}
+	const auto menuHovered = Tele::MenuHoveredView(
+		Element::Hovered(),
+		Element::Moused(),
+		mapPointToItem(mapFromGlobal(_mousePosition), Element::Moused()),
+		(link != nullptr));
 	auto selectedState = getSelectionState();
 
 	// -2 - has full selected items, but not over, -1 - has selection, but no over, 0 - no selection, 1 - over text, 2 - over full selected items
@@ -3116,6 +3294,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				}
 			}, &st::menuIconEdit);
 		}
+		Tele::AddEditHistoryAction(
+			_menu.get(),
+			controller,
+			albumPartItem ? albumPartItem : item);
+		Tele::AddMarkViewedAction(_menu.get(), item);
+		Tele::AddMarkReadAction(_menu.get(), item);
+		Tele::AddBookmarkActions(_menu.get(), controller->uiShow(), item);
 		if (session->factchecks().canEdit(item)) {
 			const auto text = item->factcheckText();
 			const auto phrase = text.empty()
@@ -3157,6 +3342,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		const auto itemId = item ? item->fullId() : FullMsgId();
 		if (!photo->isNull() && media && media->loaded() && !hasCopyMediaRestriction(item)) {
 			_menu->addAction(tr::lng_context_save_image(tr::now), base::fn_delayed(st::defaultDropdownMenu.menu.ripple.hideDuration, this, [=] {
+				const auto nameItem = Tele::FileNameItem(itemId);
 				savePhotoToFile(photo);
 			}), &st::menuIconSaveImage);
 			_menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
@@ -3340,7 +3526,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				}
 				const auto start = (topToBottom ? nearestItem : toItem);
 				const auto end = (topToBottom ? toItem : nearestItem);
-				const auto left = MaxSelectedItems
+				const auto left = Tele::MaxSelectedItems()
 					- selectedState.count
 					+ (topToBottom ? 0 : 1);
 				if (collectBetween(start, end, left).empty()) {
@@ -3380,8 +3566,12 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		const auto canSendReply = CanSendReply(item);
 		const auto canReply = canSendReply || item->allowsForward();
 		if (canReply) {
-			const auto selected = selectedQuote(item);
-			auto text = (selected
+			auto selected = selectedQuote(item);
+			const auto rich = Tele::TakeRichQuote(
+				selected,
+				(_selectedTextItem == item) ? item->mainView() : nullptr,
+				_selectedTextSelection);
+			auto text = ((selected || !rich.empty())
 				? tr::lng_context_quote_and_reply
 				: todoListTaskId
 				? tr::lng_context_reply_to_task
@@ -3391,6 +3581,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			const auto replyToItem = selected.item ? selected.item : item;
 			const auto itemId = replyToItem->fullId();
 			_menu->addAction(std::move(text), [=] {
+				Tele::RequestRichQuote(itemId, rich);
 				_widget->replyToMessage({
 					.messageId = itemId,
 					.quote = selected.highlight.quote,
@@ -3487,6 +3678,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 						}
 					},
 					&st::menuIconCopy);
+				Tele::AddCopyMarkupActions(_menu.get(), selectedText.rich);
 			}
 			if (item && !Ui::SkipTranslate(selectedText.rich)) {
 				const auto peer = item->history()->peer;
@@ -3540,6 +3732,12 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					controller,
 					selectedItemsForExport(),
 					this);
+			} else if (selectedState.count > 0) {
+				Tele::AddSaveSelectedActions(
+					_menu,
+					controller,
+					selectedItemsForExport(),
+					this);
 			}
 			_menu->addAction(tr::lng_context_clear_selection(tr::now), [=] {
 				_widget->clearSelected();
@@ -3548,7 +3746,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			const auto itemId = item->fullId();
 			const auto blockSender = item->history()->peer->isRepliesChat();
 			if (isUponSelected != -2) {
-				if (item->allowsForward() && !IsAnchoredEphemeral(item)) {
+				if (Tele::AllowsForward(item) && !IsAnchoredEphemeral(item)) {
 					_menu->addAction(tr::lng_context_forward_msg(tr::now), [=] {
 						forwardItem(itemId);
 					}, &st::menuIconForward);
@@ -3596,6 +3794,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					blockSenderItem(itemId);
 				}, &st::menuIconBlock);
 			}
+			if (isUponSelected != -2 && item) {
+				Tele::AddRestrictAction(_menu, _controller, item);
+			}
 		}
 	} else { // maybe cursor on some text history item?
 		const auto albumPartItem = _dragStateItem;
@@ -3604,8 +3805,8 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				&& _dragStateItem) {
 				return groupLeaderOrSelf(_dragStateItem);
 			}
-			const auto result = Element::Hovered()
-				? Element::Hovered()->data().get()
+			const auto result = menuHovered
+				? menuHovered->data().get()
 				: Element::HoveredLink()
 				? Element::HoveredLink()->data().get()
 				: nullptr;
@@ -3617,9 +3818,11 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		const auto itemId = item ? item->fullId() : FullMsgId();
 		const auto canDelete = item
 			&& item->canDelete()
-			&& (item->isRegular() || !item->isService());
+			&& (item->isRegular()
+				|| !item->isService()
+				|| Tele::Scripting::IsScriptLocal(item));
 		const auto canForward = item
-			&& item->allowsForward()
+			&& Tele::AllowsForward(item)
 			&& !IsAnchoredEphemeral(item);
 		const auto canReport = item && item->suggestReport();
 		const auto canBlockSender = item && item->history()->peer->isRepliesChat();
@@ -3654,6 +3857,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 						}
 					},
 					&st::menuIconCopy);
+				Tele::AddCopyMarkupActions(_menu.get(), selectedText.rich);
 			}
 			if (item && !Ui::SkipTranslate(selectedText.rich)) {
 				const auto peer = item->history()->peer;
@@ -3708,7 +3912,11 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 								Api::ToggleFavedSticker(controller->uiShow(), document, itemId);
 							}, isFaved ? &st::menuIconUnfave : &st::menuIconFave);
 						}
-						if (!hasCopyMediaRestriction(item)) {
+						if (!hasCopyMediaRestriction(item)
+							&& !Tele::AddStickerSaveActions(
+								_menu.get(),
+								_controller->uiShow(),
+								document)) {
 							_menu->addAction(tr::lng_context_save_image(tr::now), base::fn_delayed(st::defaultDropdownMenu.menu.ripple.hideDuration, this, [=] {
 								saveDocumentToFile(itemId, document);
 							}), &st::menuIconDownload);
@@ -3752,6 +3960,10 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 							Ui::Menu::CreateAddActionCallback(_menu));
 					}
 				}
+				Tele::AddTransferMessageLinkActions(
+					_menu.get(),
+					controller->uiShow(),
+					item);
 				if (!item->isService() && view && actionText.isEmpty()) {
 					const auto hasRestriction = hasCopyRestriction(item);
 					if (!hasRestriction
@@ -3760,6 +3972,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 							tr::lng_context_copy_text(tr::now),
 							[=] { copyContextText(itemId); },
 							&st::menuIconCopy);
+						Tele::AddCopyMarkupActions(_menu.get(), item);
 					}
 					if ((!item->translation() || !_history->translatedTo())
 						&& (view->hasVisibleText() || mediaHasTextForCopy)) {
@@ -3786,6 +3999,12 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				if (view) {
 					Tgw::AddLogAction(_menu, view, controller->uiShow());
 				}
+				if (view && actionText.isEmpty() && !hasCopyRestriction(item)) {
+					Tele::AddCopyServiceTextAction(_menu.get(), view, [=] {
+						return showCopyRestriction(
+							session->data().message(itemId));
+					});
+				}
 			}
 		}
 		if (!actionText.isEmpty()) {
@@ -3795,6 +4014,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					QGuiApplication::clipboard()->setText(text);
 				},
 				&st::menuIconCopy);
+			Tele::AddTonExplorerAction(_menu.get(), link);
 		} else if (item
 			&& item->hasDirectLink()
 			&& isUponSelected != 2
@@ -3804,6 +4024,10 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				HistoryView::CopyPostLink(controller, itemId, HistoryView::Context::History);
 			}, &st::menuIconLink);
 		}
+		Tele::AddCopyButtonPayloadAction(
+			_menu.get(),
+			controller->uiShow(),
+			link);
 		if (sponsored) {
 			const auto about = tr::lng_sponsored_menu_revenued_about(tr::now);
 			const auto hasAbout = ranges::contains(
@@ -3847,6 +4071,12 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					selectedItemsForExport(),
 					this);
 				Iv::AddSaveRichMessageHtmlAction(
+					_menu,
+					controller,
+					selectedItemsForExport(),
+					this);
+			} else if (selectedState.count > 0) {
+				Tele::AddSaveSelectedActions(
 					_menu,
 					controller,
 					selectedItemsForExport(),
@@ -3910,6 +4140,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					blockSenderAsGroup(itemId);
 				}, &st::menuIconBlock);
 			}
+			if (isUponSelected != -2 && item) {
+				Tele::AddRestrictAction(_menu, _controller, item);
+			}
 		} else if (Element::Moused()) {
 			addSelectMessageAction(Element::Moused()->data());
 		}
@@ -3950,6 +4183,33 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			Menu::RateTranscribeCallbackFactory(rateTranscriptionItem)));
 	}
 
+	Tele::AddShotAction(
+		_menu.get(),
+		controller,
+		(isUponSelected > 1) ? getSelectedItems() : MessageIdsList(),
+		(isUponSelected != -2) ? _dragStateItem : nullptr,
+		width(),
+		crl::guard(this, [=] { _widget->clearSelected(); }));
+	Tele::AddRetryFailedActions(
+		_menu.get(),
+		(isUponSelected != -2) ? _dragStateItem : nullptr);
+	Tele::AddResendAsGifAction(
+		_menu.get(),
+		controller,
+		(isUponSelected != -2) ? _dragStateItem : nullptr);
+	Tele::AddSendHeldNowAction(
+		_menu.get(),
+		(isUponSelected != -2) ? _dragStateItem : nullptr);
+	Tele::AddGhostPendingActions(
+		_menu.get(),
+		(isUponSelected != -2) ? _dragStateItem : nullptr);
+	Tele::InsertMessageTools(
+		_menu.get(),
+		controller->uiShow(),
+		_dragStateItem,
+		Element::Moused(),
+		mapPointToItem(mapFromGlobal(_mousePosition), Element::Moused()));
+
 	if (!pollOptionLink.isEmpty() && leaderOrSelf && !_menu->empty()) {
 		const auto pollItemId = leaderOrSelf->fullId();
 		_menu->stashContent([=](not_null<Ui::PopupMenu*> menu) {
@@ -3988,8 +4248,8 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	}
 	using namespace HistoryView::Reactions;
 	const auto desiredPosition = e->globalPos();
-	const auto reactItem = Element::Hovered()
-		? Element::Hovered()->data().get()
+	const auto reactItem = (menuHovered && Tele::MessageMenuReactions())
+		? menuHovered->data().get()
 		: nullptr;
 	const auto attached = reactItem
 		? AttachSelectorToMenu(
@@ -4014,12 +4274,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 }
 
 bool HistoryInner::hasCopyRestriction(HistoryItem *item) const {
-	return !_peer->allowsForwarding() || (item && item->forbidsForward());
+	return !Tele::AllowsForwarding(_peer)
+		|| (item && Tele::ForbidsForward(item));
 }
 
 bool HistoryInner::hasCopyMediaRestriction(
 		not_null<HistoryItem*> item) const {
-	return hasCopyRestriction(item) || item->forbidsSaving();
+	return hasCopyRestriction(item) || Tele::ForbidsSaving(item);
 }
 
 bool HistoryInner::showCopyRestriction(HistoryItem *item) {
@@ -4051,14 +4312,14 @@ bool HistoryInner::hasCopyRestrictionForSelected() const {
 		return true;
 	}
 	for (const auto &item : _selected) {
-		if (item && item->forbidsForward()) {
+		if (item && Tele::ForbidsForward(item)) {
 			return true;
 		}
 	}
 	const auto textItem = hasSelectedText()
 		? _selectedTextItem
 		: _widgetSelection->item();
-	return textItem && textItem->forbidsForward();
+	return textItem && Tele::ForbidsForward(textItem);
 }
 
 bool HistoryInner::showCopyRestrictionForSelected() {
@@ -4091,7 +4352,9 @@ void HistoryInner::copySelectedText(bool withImageText) {
 }
 
 void HistoryInner::editCaptionUploadLayer(not_null<HistoryItem*> item) {
-	if (const auto view = viewByItem(item)) {
+	if (Tele::EditUploadInComposer(item)) {
+		_widget->editMessage(item, {});
+	} else if (const auto view = viewByItem(item)) {
 		if (item->isUploading()) {
 			_controller->uiShow()->show(Box(Ui::EditCaptionBox, view));
 		}
@@ -4109,7 +4372,15 @@ void HistoryInner::savePhotoToFile(not_null<PhotoData*> photo) {
 		this,
 		tr::lng_save_photo(tr::now),
 		filter,
-		filedialogDefaultName(u"photo"_q, u".jpg"_q),
+		[&] {
+			const auto templated = Tele::TemplatedPhotoDialogPath(
+				photo,
+				Tele::CurrentFileNameItem(),
+				u".jpg"_q);
+			return templated.isEmpty()
+				? filedialogDefaultName(u"photo"_q, u".jpg"_q)
+				: templated;
+		}(),
 		crl::guard(this, [=](const QString &result) {
 			if (!result.isEmpty()) {
 				media->saveToFile(result);
@@ -4214,6 +4485,7 @@ HistorySelectedTextParts HistoryInner::getSelectedTextParts() const {
 	if (_mouseAction == MouseAction::Selecting && _dragSelFrom && _dragSelTo) {
 		applyDragSelection(&selected);
 	}
+	Tele::DropSelectedService(selected);
 
 	if (selected.empty()) {
 		if (const auto view = viewByItem(_selectedTextItem)) {
@@ -4925,6 +5197,7 @@ void HistoryInner::updateSize() {
 			mouseActionUpdate(QCursor::pos());
 		}
 	} else {
+		_teleScrollLayer->invalidate();
 		update();
 	}
 
@@ -5374,8 +5647,11 @@ auto HistoryInner::getSelectionState() const
 		if (item->isEphemeral() || item->canDelete()) {
 			++result.canDeleteCount;
 		}
-		if (item->allowsForward()) {
+		if (Tele::AllowsForward(item)) {
 			++result.canForwardCount;
+		}
+		if (Tele::CanSaveSelected(item)) {
+			++result.teleSaveCount;
 		}
 	}
 	result.textSelected = (hasSelectedText()
@@ -5417,7 +5693,7 @@ MessageIdsList HistoryInner::getSelectedItems() const {
 		_selected.begin(),
 		_selected.end()
 	) | views::filter([](const auto &item) {
-		return !item->isService() && item->isRegular();
+		return item->isRegular();
 	}) | views::transform([](const auto &item) {
 		return item->fullId();
 	}) | to_vector;
@@ -6158,7 +6434,7 @@ void HistoryInner::changeSelection(
 	const auto add = (action == SelectAction::Select);
 	if (add
 		&& goodForSelection(toItems, item, total)
-		&& total <= MaxSelectedItems) {
+		&& total <= Tele::MaxSelectedItems()) {
 		addToSelection(toItems, item);
 	} else {
 		removeFromSelection(toItems, item);
@@ -6185,7 +6461,7 @@ void HistoryInner::changeSelectionAsGroup(
 				return false;
 			}
 		}
-		return (total <= MaxSelectedItems);
+		return (total <= Tele::MaxSelectedItems());
 	}();
 	if (action == SelectAction::Select && canSelect) {
 		for (const auto &other : group->items) {
@@ -6453,7 +6729,7 @@ void HistoryInner::addSelectionRange(
 				auto item = block->messages[fromitem]->data();
 				changeSelectionAsGroup(toItems, item, SelectAction::Select);
 			}
-			if (toItems->size() >= MaxSelectedItems) break;
+			if (int(toItems->size()) >= Tele::MaxSelectedItems()) break;
 			fromitem = 0;
 		}
 	}
@@ -6647,6 +6923,9 @@ auto HistoryInner::DelegateMixin()
 }
 
 bool CanSendReply(not_null<const HistoryItem*> item) {
+	if (Tele::SkipReplyTo(item)) {
+		return false;
+	}
 	if (item->isEphemeral() && !CanReplyToEphemeral(item)) {
 		return false;
 	}

@@ -58,6 +58,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "storage/storage_account.h"
 #include "storage/storage_domain.h"
+#include "tele/scripting/tele_script_widgets.h"
+#include "tele/tele_gift_tile.h"
+#include "tele/tele_local_password.h"
+#include "tele/tele_lowercase.h"
+#include "tele/tele_options.h"
+#include "tele/tele_wallet_address.h"
+#include "tele/tele_wallet_keys.h"
+#include "tele/tele_wallet_links.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/feature_list.h"
 #include "ui/controls/table_rows.h"
@@ -1070,6 +1078,46 @@ QString EncryptedCommentLabel::accessibilityName() {
 	return st::walletPanelSize.width()
 		- st::walletCardMargin.left()
 		- st::walletCardMargin.right();
+}
+
+class PanelColumn final : public Ui::RpWidget {
+public:
+	PanelColumn(QWidget *parent, object_ptr<Ui::RpWidget> child)
+	: RpWidget(parent)
+	, _child(std::move(child)) {
+		_child->setParent(this);
+		_child->show();
+		_child->heightValue(
+		) | rpl::on_next([=](int height) {
+			resize(width(), height);
+		}, lifetime());
+	}
+
+protected:
+	int resizeGetHeight(int newWidth) override {
+		const auto inner = std::min(newWidth, st::walletPanelSize.width());
+		_child->resizeToWidth(inner);
+		_child->moveToLeft((newWidth - inner) / 2, 0, newWidth);
+		return _child->height();
+	}
+	void visibleTopBottomUpdated(
+			int visibleTop,
+			int visibleBottom) override {
+		setChildVisibleTopBottom(_child, visibleTop, visibleBottom);
+	}
+
+private:
+	object_ptr<Ui::RpWidget> _child;
+
+};
+
+template <typename Widget>
+not_null<Widget*> AddPanelColumn(
+		not_null<Ui::VerticalLayout*> container,
+		object_ptr<Widget> widget) {
+	const auto result = widget.data();
+	container->add(object_ptr<PanelColumn>(container, std::move(widget)));
+	return result;
 }
 
 [[nodiscard]] QRect TransferCardInfoRect(int cardWidth) {
@@ -3534,10 +3582,21 @@ void AddDetailsCollectibleHeader(
 		st::walletDetailsCollectibleSize,
 		st::walletDetailsCollectibleSize);
 	artwork->setAttribute(Qt::WA_TransparentForMouseEvents);
+	const auto tile = artwork->lifetime().make_state<Tele::GiftTile>(
+		session,
+		true,
+		[=] { artwork->update(); });
 	artwork->show();
 	artwork->paintRequest(
 	) | rpl::on_next([=] {
 		auto p = QPainter(artwork);
+		if (tile->paint(
+				p,
+				media->uniqueGift(key),
+				artwork->rect(),
+				st::walletDetailsCollectibleRadius)) {
+			return;
+		}
 		media->paint(
 			p,
 			key,
@@ -3559,8 +3618,7 @@ void AddDetailsCollectibleHeader(
 	collection->setClickedCallback([=] {
 		const auto contract = media->collection(collectionKey());
 		if (!contract.isEmpty()) {
-			UrlClickHandler::Open(Core::TonExplorerUrl(
-				session,
+			UrlClickHandler::Open(Tele::WalletAddressUrl(
 				FormatFriendly(contract, true)));
 		}
 	});
@@ -3827,6 +3885,9 @@ void AddDetailsComment(
 			item,
 			std::move(originCurrent)))
 		: object_ptr<Ui::FlatLabel>(layout, comment, st::walletCommentLabel);
+	if (!item.commentEncrypted) {
+		label->setSelectable(true);
+	}
 	// The bubble stands inside the gap between the amount and the table
 	// rather than under the amount: the header leaves half of that gap and
 	// the bubble takes the other half, so it reads as its own line.
@@ -5034,15 +5095,8 @@ void SetupIntroTooltip(
 	}, parent->lifetime());
 }
 
-[[nodiscard]] QString ExplorerTransactionUrl(
-		not_null<Main::Session*> session,
-		const QByteArray &traceId) {
-	if (traceId.isEmpty()) {
-		return QString();
-	}
-	return Core::TonExplorerUrl(
-		session,
-		u"transaction/"_q + QString::fromLatin1(traceId.toHex()));
+[[nodiscard]] QString ExplorerTransactionUrl(const QByteArray &traceId) {
+	return Tele::WalletTransactionUrl(traceId);
 }
 
 void WalletTransactionBox(
@@ -5217,8 +5271,9 @@ void WalletTransactionBox(
 		toggle->setForceRippled(true);
 		// Read when the menu opens, not when the box was built: a served
 		// transaction can name the trace a message did not carry.
-		const auto url = ExplorerTransactionUrl(session, state->item.traceId);
+		const auto url = ExplorerTransactionUrl(state->item.traceId);
 		if (!url.isEmpty()) {
+			Tele::AddWalletTransactionCopyLink(raw, show, url);
 			raw->addAction(
 				Ui::Text::FixAmpersandInAction(
 					tr::lng_channel_earn_history_out_button(tr::now)),
@@ -5862,7 +5917,8 @@ enum class RecipientError : uchar {
 		|| ParseAddress(text)
 		|| ParseTransferLink(text)
 		|| (text.size() > kRecipientSearchLimit)
-		|| (SplitPhraseWords(text).size() >= kImportWordCountShort)) {
+		|| (SplitPhraseWords(text).size() >= kImportWordCountShort)
+		|| Tele::IsWalletKeySecret(Tele::WalletKeyWords(text))) {
 		// Rejected addresses and pasted secrets never reach contacts.search.
 		return { .kind = Kind::Invalid };
 	} else if (TextUtilities::PrepareSearchWords(text).isEmpty()) {
@@ -6034,7 +6090,7 @@ void WalletSendCommentBox(
 void ShowKeyChangedBox(
 		std::shared_ptr<Main::SessionShow> show,
 		v::text::data text) {
-	show->showBox(Ui::MakeConfirmBox({
+	auto box = Ui::MakeConfirmBox({
 		.text = std::move(text),
 		.confirmed = [=](Fn<void()> close) {
 			close();
@@ -6042,7 +6098,9 @@ void ShowKeyChangedBox(
 		},
 		.confirmText = tr::lng_wallet_restore_title(),
 		.title = tr::lng_wallet_send_key_changed_title(),
-	}));
+	});
+	Tele::Scripting::FenceFromScripts(box.data());
+	show->showBox(std::move(box));
 }
 
 } // namespace
@@ -9037,6 +9095,16 @@ void WalletSendBox(
 		if (draft->preparing.current()) {
 			state->heldFee = shown;
 		}
+		if (Tele::InterceptLocalPassword(
+				show,
+				Tele::LocalPasswordAction::SendingGrams,
+				crl::guard(box, [=] {
+					if (state->confirmBox && !state->sending.current()) {
+						startSend();
+					}
+				}))) {
+			return;
+		}
 		startSend();
 	};
 	const auto confirmationClosed = [=](not_null<Ui::GenericBox*> raw) {
@@ -9114,6 +9182,15 @@ void WalletSendBox(
 		}
 		if (!user) {
 			openConfirmation();
+			return;
+		} else if (Tele::InterceptLocalPassword(
+				show,
+				Tele::LocalPasswordAction::SendingGrams,
+				crl::guard(box, [=] {
+					if (!state->sending.current()) {
+						startSend();
+					}
+				}))) {
 			return;
 		}
 		startSend();
@@ -9909,6 +9986,7 @@ void AddPhraseGrid(
 				width);
 		}
 	}, grid->lifetime());
+	Tele::AddWalletCopyWords(box, words);
 }
 
 void WalletPhraseBox(
@@ -9920,11 +9998,12 @@ void WalletPhraseBox(
 	box->setNoContentMargin(true);
 
 	const auto count = int(words.size());
+	const auto key = Tele::IsWalletKeySecret(words);
 	AddPhraseBoxHeader(
 		box,
 		PhraseBoxLottie(count),
-		tr::lng_wallet_phrase_title(),
-		tr::lng_wallet_phrase_text(
+		key ? Tele::WalletKeyTitle(words) : tr::lng_wallet_phrase_title(),
+		key ? Tele::WalletKeyText(words) : tr::lng_wallet_phrase_text(
 			lt_count,
 			rpl::single(count * 1.) | tr::to_count(),
 			tr::marked),
@@ -9933,7 +10012,12 @@ void WalletPhraseBox(
 		st::walletPhraseLottieMargin,
 		st::walletPhraseTextMargin);
 
-	AddPhraseGrid(box, words);
+	if (!Tele::AddWalletKeyPhrase(box, show, words, [=](
+			const std::vector<QString> &rest) {
+		AddPhraseGrid(box, rest);
+	})) {
+		AddPhraseGrid(box, words);
+	}
 
 	AddBoxCloseButton(box);
 	box->addButton(tr::lng_about_done(), [=] { box->closeBox(); });
@@ -10351,7 +10435,11 @@ void WalletPhraseWarningBox(
 		state->words.reset();
 	};
 	const auto button = box->addButton(BusyFooterLabel(
-		tr::lng_wallet_keys_show_phrase(),
+		parkedKey
+			? tr::lng_wallet_keys_show_phrase()
+			: Tele::WalletRevealLabel(
+				&show->session(),
+				tr::lng_wallet_keys_show_phrase()),
 		state->loading.value()));
 	button->setClickedCallback([=] {
 		if (state->phase == Phase::Authorizing
@@ -10555,6 +10643,8 @@ void WalletImportBox(
 	Fn<void()> restored,
 	std::shared_ptr<KeyContext> context,
 	rpl::producer<QString> about);
+
+void OfferKeyReplacement(std::shared_ptr<Main::SessionShow> show);
 
 void ShowInvalidSecretWords(
 		std::shared_ptr<Main::SessionShow> show,
@@ -11028,7 +11118,7 @@ void RunKeyRequiringAction(
 		return;
 	}
 	const auto state = show->session().wallet().deviceCustodyState();
-	if (state.conflict) {
+	if (state.conflict && !show->session().wallet().oldWalletKept()) {
 		// Resolving the conflict lands no key: it drops the parked record
 		// or exports its phrase. The same press climbs this ladder again
 		// once the parked wallet is switched away, into whatever the served
@@ -11120,6 +11210,9 @@ void RequestWalletReplace(
 				: tr::lng_wallet_created_text(tr::now) },
 			.icon = &st::toastCheckIcon,
 		});
+		if (imported) {
+			OfferKeyReplacement(show);
+		}
 	});
 	const auto fail = crl::guard(origin, [=](const QString &error) {
 		unblock();
@@ -11258,6 +11351,8 @@ void ShowBackupChangeError(
 			&show->session(),
 			EnforcementCheckAbout(error))) {
 		show->showBox(std::move(box));
+	} else if (error == u"BACKUP_PRIVATE_KEY"_q) {
+		show->showToast(Tele::WalletKeyBackupText());
 	} else if (error == u"BACKUP_PHRASE_OUTDATED"_q) {
 		ShowKeyChangedBox(show, tr::lng_wallet_send_key_changed_text());
 	} else if (error == u"BACKUP_KEY_UNCONFIRMED"_q) {
@@ -11429,7 +11524,8 @@ void StartBackupEnable(
 void GuardBackupDisableDismiss(
 		not_null<Ui::GenericBox*> box,
 		std::shared_ptr<Main::SessionShow> show,
-		Fn<bool()> abandons) {
+		Fn<bool()> abandons,
+		Fn<rpl::producer<QString>()> title) {
 	struct State {
 		base::weak_qptr<Ui::GenericBox> confirmation;
 	};
@@ -11449,7 +11545,7 @@ void GuardBackupDisableDismiss(
 			}),
 			.confirmText = tr::lng_box_yes(),
 			.cancelText = tr::lng_box_no(),
-			.title = tr::lng_wallet_backup_cancel_title(),
+			.title = title ? title() : tr::lng_wallet_backup_cancel_title(),
 		}));
 	};
 	box->boxClosing() | rpl::on_next([=] {
@@ -11499,7 +11595,8 @@ void WalletBackupPhraseBox(
 		std::vector<QString> words,
 		Fn<void(std::vector<QString>)> next,
 		rpl::producer<QString> title,
-		rpl::producer<TextWithEntities> text) {
+		rpl::producer<TextWithEntities> text,
+		Fn<rpl::producer<QString>()> dismissTitle) {
 	box->setWidth(st::boxWideWidth);
 	box->setStyle(st::giveawayGiftCodeBox);
 	box->setNoContentMargin(true);
@@ -11514,12 +11611,18 @@ void WalletBackupPhraseBox(
 		st::walletPhraseLottieMargin,
 		st::walletPhraseTextMargin);
 
-	AddPhraseGrid(box, words);
+	if (!Tele::AddWalletKeyPhrase(box, show, words, [=](
+			const std::vector<QString> &rest) {
+		AddPhraseGrid(box, rest);
+	})) {
+		AddPhraseGrid(box, words);
+	}
 
-	GuardBackupDisableDismiss(box, show, nullptr);
+	GuardBackupDisableDismiss(box, show, nullptr, dismissTitle);
 	const auto shownAt = crl::now();
 	box->addButton(tr::lng_continue(), [=] {
-		if (crl::now() - shownAt < kBackupWriteDownDelay) {
+		if (crl::now() - shownAt < kBackupWriteDownDelay
+			&& !Tele::WalletCopyWords()) {
 			show->showBox(Ui::MakeInformBox({
 				.text = tr::lng_wallet_backup_sure_text(tr::now),
 				.confirmText = tr::lng_box_ok(),
@@ -11615,7 +11718,9 @@ void WalletBackupQuizBox(
 		std::vector<QString> words,
 		Fn<void()> passed,
 		Fn<void(Fn<void()> lock)> publishLock,
-		Fn<bool()> abandons) {
+		Fn<bool()> abandons,
+		Fn<rpl::producer<QString>()> dismissTitle) {
+	words = Tele::WalletQuizWords(std::move(words));
 	Expects(int(words.size()) >= kBackupQuizWordCount);
 
 	box->setWidth(st::boxWideWidth);
@@ -11648,7 +11753,11 @@ void WalletBackupQuizBox(
 	}
 	Ui::AddSkip(container, st::walletBackupQuizFieldsBottomSkip);
 
-	GuardBackupDisableDismiss(box, show, std::move(abandons));
+	GuardBackupDisableDismiss(
+		box,
+		show,
+		std::move(abandons),
+		std::move(dismissTitle));
 	const auto button = box->addButton(tr::lng_continue());
 	const auto allFilled = [=] {
 		return ranges::all_of(state->fields, [](Ui::InputField *field) {
@@ -11731,7 +11840,19 @@ void CollectBackupPhrase(
 		.auth = auth,
 		.approved = approved.value_or(BackupDisableApproval()),
 	};
+	const auto weakOrigin = base::make_weak(origin);
 	const auto showQuiz = [=](std::vector<QString> words) {
+		if (int(Tele::WalletQuizWords(words).size()) < kBackupQuizWordCount) {
+			if (const auto strong = weakOrigin.get()) {
+				RequestBackupDisable(
+					show,
+					strong,
+					proof,
+					[] {},
+					[=] { ShowBackupDisabledToast(show); });
+			}
+			return;
+		}
 		const auto quiz = std::make_shared<base::weak_qptr<Ui::GenericBox>>();
 		const auto requesting = std::make_shared<bool>(false);
 		*quiz = show->show(Box(WalletBackupQuizBox, show, words, [=] {
@@ -11753,7 +11874,7 @@ void CollectBackupPhrase(
 				});
 		}, nullptr, [=] {
 			return !*requesting;
-		}));
+		}, nullptr));
 	};
 	const auto showPhrase = [=](std::vector<QString> words) {
 		const auto count = int(words.size());
@@ -11766,7 +11887,8 @@ void CollectBackupPhrase(
 			tr::lng_wallet_phrase_text(
 				lt_count,
 				rpl::single(count * 1.) | tr::to_count(),
-				tr::marked)));
+				tr::marked),
+			nullptr));
 	};
 	StartPhraseReveal(
 		show,
@@ -11822,17 +11944,49 @@ void SetBoxBusy(not_null<Ui::GenericBox*> box) {
 	box->setCloseByEscape(false);
 }
 
+struct RotationFlow {
+	Fn<void(base::weak_qptr<Ui::GenericBox>, KeyAuthorization)> confirmed;
+	Fn<rpl::producer<QString>()> dismissTitle;
+};
+
 struct RotationState {
 	bool submitted = false;
 	base::weak_qptr<Ui::GenericBox> quiz;
 	Fn<void()> lockQuiz;
 	KeyAuthorization auth;
+	RotationFlow flow;
 };
+
+[[nodiscard]] RotationFlow BackupDisableRotationFlow(
+		std::shared_ptr<Main::SessionShow> show,
+		not_null<bool*> busy) {
+	return {
+		.confirmed = [=](
+				base::weak_qptr<Ui::GenericBox> origin,
+				KeyAuthorization auth) {
+			const auto strong = origin.get();
+			if (!strong) {
+				return;
+			}
+			*busy = true;
+			const auto approved
+				= show->session().wallet().backupDisableApproval();
+			RequestBackupDisable(
+				show,
+				strong,
+				BackupDisableProof{
+					.auth = auth,
+					.approved = approved.value_or(BackupDisableApproval()),
+				},
+				[=] { *busy = false; },
+				[=] { ShowBackupDisabledToast(show); });
+		},
+	};
+}
 
 void SubmitRotation(
 		std::shared_ptr<Main::SessionShow> show,
 		base::weak_qptr<Ui::GenericBox> origin,
-		not_null<bool*> busy,
 		std::shared_ptr<RotationState> state) {
 	const auto quiz = state->quiz.get();
 	if (!quiz || state->submitted) {
@@ -11848,21 +12002,7 @@ void SubmitRotation(
 	};
 	show->session().wallet().submitRotation(state->auth, [=] {
 		closeQuiz();
-		const auto strong = origin.get();
-		if (!strong) {
-			return;
-		}
-		*busy = true;
-		const auto approved = show->session().wallet().backupDisableApproval();
-		RequestBackupDisable(
-			show,
-			strong,
-			BackupDisableProof{
-				.auth = state->auth,
-				.approved = approved.value_or(BackupDisableApproval()),
-			},
-			[=] { *busy = false; },
-			[=] { ShowBackupDisabledToast(show); });
+		state->flow.confirmed(origin, state->auth);
 	}, [=](const QString &error) {
 		closeQuiz();
 		ShowRotationFailedToast(show, error);
@@ -11872,21 +12012,22 @@ void SubmitRotation(
 void ShowRotationPhrase(
 		std::shared_ptr<Main::SessionShow> show,
 		not_null<Ui::GenericBox*> origin,
-		not_null<bool*> busy,
 		std::vector<QString> words,
-		KeyAuthorization auth) {
+		KeyAuthorization auth,
+		RotationFlow flow) {
 	const auto state = std::make_shared<RotationState>();
 	state->auth = std::move(auth);
+	state->flow = std::move(flow);
 	const auto wallet = &show->session().wallet();
 	const auto weak = base::make_weak(origin);
 	const auto showQuiz = [=](std::vector<QString> words) {
 		const auto quiz = show->show(Box(WalletBackupQuizBox, show, words, [=] {
-			SubmitRotation(show, weak, busy, state);
+			SubmitRotation(show, weak, state);
 		}, [=](Fn<void()> lock) {
 			state->lockQuiz = std::move(lock);
 		}, [=] {
 			return !state->submitted;
-		}));
+		}, state->flow.dismissTitle));
 		state->quiz = quiz;
 		quiz->boxClosing() | rpl::on_next([=] {
 			if (!state->submitted) {
@@ -11900,7 +12041,8 @@ void ShowRotationPhrase(
 		words,
 		showQuiz,
 		tr::lng_wallet_backup_new_phrase_title(),
-		tr::lng_wallet_backup_new_phrase_text(tr::marked)));
+		tr::lng_wallet_backup_new_phrase_text(tr::marked),
+		state->flow.dismissTitle));
 	sheet->boxClosing() | rpl::on_next([=] {
 		if (!state->quiz && !state->submitted) {
 			wallet->abandonRotation();
@@ -11913,7 +12055,8 @@ void StartRotation(
 		not_null<Ui::GenericBox*> origin,
 		not_null<bool*> busy,
 		int64 feeNano,
-		KeyAuthorization auth) {
+		KeyAuthorization auth,
+		RotationFlow flow) {
 	if (*busy) {
 		return;
 	}
@@ -11930,9 +12073,9 @@ void StartRotation(
 		ShowRotationPhrase(
 			show,
 			strong,
-			busy,
 			std::move(words),
-			auth);
+			auth,
+			flow);
 	}, crl::guard(origin, [=](const QString &error) {
 		*busy = false;
 		ShowRotationFailedToast(show, error);
@@ -11993,10 +12136,12 @@ struct BackupDisableState {
 	return rpl::combine(
 		std::move(quote),
 		FiatRateValue(session)
-	) | rpl::map([](
+	) | rpl::map([=](
 			const std::optional<RotationQuote> &quote,
 			const FiatRate &rate) {
-		auto result = tr::lng_wallet_backup_update_text(tr::now, tr::marked);
+		auto result = Tele::WalletKeyRotationText(
+			session,
+			tr::lng_wallet_backup_update_text(tr::now, tr::marked));
 		if (RotationQuoteUsable(quote)) {
 			const auto phrase = (quote->error == SendError::None)
 				? tr::lng_wallet_backup_update_fee
@@ -12131,7 +12276,8 @@ void WalletBackupDisableBox(
 					strong,
 					busy,
 					quote->feeNano,
-					locked->auth);
+					locked->auth,
+					BackupDisableRotationFlow(show, busy));
 			}
 		} else if (quote->error == SendError::InsufficientFees) {
 			ShowBackupTopUpAlert(
@@ -12263,6 +12409,134 @@ void StartBackupDisable(
 			*busy = false;
 			*restoring = false;
 		}));
+}
+
+[[nodiscard]] RotationFlow PhraseUpdateRotationFlow(
+		std::shared_ptr<Main::SessionShow> show,
+		bool closeOrigin) {
+	return {
+		.confirmed = [=](
+				base::weak_qptr<Ui::GenericBox> origin,
+				KeyAuthorization) {
+			if (const auto strong = closeOrigin ? origin.get() : nullptr) {
+				strong->closeBox();
+			}
+			LOG(("Wallet Info: secret phrase update confirmed."));
+			show->showToast({
+				.text = { Tele::Lower(u"Your secret phrase was updated."_q) },
+				.icon = &st::toastCheckIcon,
+			});
+		},
+		.dismissTitle = [] {
+			return rpl::single(
+				Tele::Lower(u"Cancel Updating Secret Phrase?"_q));
+		},
+	};
+}
+
+void ShowPhraseUpdateBox(
+		std::shared_ptr<Main::SessionShow> show,
+		not_null<Ui::GenericBox*> origin,
+		not_null<bool*> busy,
+		int64 feeNano,
+		KeyAuthorization auth,
+		bool closeOrigin) {
+	const auto weak = base::make_weak(origin);
+	show->showBox(Ui::MakeConfirmBox({
+		.text = BackupUpdateNoteText(
+			&show->session(),
+			rpl::single(std::make_optional(RotationQuote{
+				.feeNano = feeNano,
+			}))),
+		.confirmed = [=](Fn<void()> close) {
+			close();
+			if (const auto strong = weak.get()) {
+				StartRotation(
+					show,
+					strong,
+					busy,
+					feeNano,
+					auth,
+					PhraseUpdateRotationFlow(show, closeOrigin));
+			}
+		},
+		.confirmText = tr::lng_continue(),
+		.title = Tele::WalletRotationTitle(
+			&show->session(),
+			tr::lng_wallet_backup_update_check()),
+	}));
+}
+
+void StartPhraseUpdate(
+		std::shared_ptr<Main::SessionShow> show,
+		not_null<Ui::GenericBox*> origin,
+		not_null<bool*> busy,
+		bool closeOrigin = false) {
+	const auto weak = base::make_weak(origin);
+	AcquireVaultUnlock({
+		.show = show,
+		.done = [=](KeyAuthorization auth) {
+			const auto strong = weak.get();
+			if (!strong || !auth.valid() || *busy) {
+				return;
+			}
+			auto &wallet = show->session().wallet();
+			if (!wallet.rotationOffered()) {
+				const auto changing = (wallet.tonConnectAccess()
+					== TonConnectAccess::KeyChanging);
+				LOG(("Wallet Info: secret phrase update not offered, "
+					"key changing: %1.").arg(changing ? u"yes"_q : u"no"_q));
+				if (changing) {
+					show->showToast(
+						tr::lng_wallet_import_key_changing(tr::now));
+				} else {
+					ShowRotationFailedToast(show, QString());
+				}
+				return;
+			}
+			*busy = true;
+			wallet.quoteRotationFee(auth, crl::guard(strong, [=](
+					FeeResult fee) {
+				*busy = false;
+				LOG(("Wallet Info: secret phrase update quote, "
+					"error %1, fee %2.").arg(int(fee.error)).arg(fee.feeNano));
+				if (fee.error == SendError::None) {
+					ShowPhraseUpdateBox(
+						show,
+						strong,
+						busy,
+						fee.feeNano,
+						auth,
+						closeOrigin);
+				} else if (fee.error == SendError::InsufficientFees) {
+					ShowBackupTopUpAlert(show, fee.feeNano, [] {});
+				} else {
+					ShowRotationFailedToast(show, (fee.error == SendError::Locked)
+						? u"ROTATION_VAULT_LOCKED"_q
+						: (fee.error == SendError::AlreadySending)
+						? u"ROTATION_ALREADY_SENDING"_q
+						: QString());
+				}
+			}));
+		},
+	});
+}
+
+void OfferKeyReplacement(std::shared_ptr<Main::SessionShow> show) {
+	if (!Tele::TakeWalletReplaceKeyOffer(&show->session())) {
+		return;
+	}
+	show->showBox(Box([=](not_null<Ui::GenericBox*> box) {
+		const auto busy = box->lifetime().make_state<bool>(false);
+		Tele::FillWalletReplaceKeyOffer(box, [=] {
+			if (*busy) {
+				return;
+			}
+			RunKeyRequiringAction(show, crl::guard(box, [=] {
+				StartPhraseUpdate(show, box, busy, true);
+			}), KeyActionKind::ResumeAfterRestore);
+		});
+	}));
 }
 
 struct ImportCover {
@@ -12477,7 +12751,7 @@ void WalletImportBox(
 	const auto toggle = box->addRow(
 		object_ptr<Ui::SettingsSlider>(box, st::settingsSlider),
 		st::walletImportToggleMargin);
-	toggle->setSections({
+	const auto toggleSections = std::vector<QString>{
 		tr::lng_wallet_import_words(
 			tr::now,
 			lt_count,
@@ -12486,8 +12760,17 @@ void WalletImportBox(
 			tr::now,
 			lt_count,
 			kImportWordCountLong),
-	});
+	};
+	toggle->setSections(toggleSections);
 	toggle->setActiveSectionFast(0);
+
+	const auto wordsWrap = box->addRow(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			box,
+			object_ptr<Ui::VerticalLayout>(box)),
+		style::margins(),
+		style::al_justify);
+	const auto wordsLayout = wordsWrap->entity();
 
 	const auto addWordField = [=](
 			not_null<Ui::VerticalLayout*> container,
@@ -12533,12 +12816,12 @@ void WalletImportBox(
 		state->clearButtons.push_back(clear);
 	};
 	for (auto i = 0; i != kImportWordCountShort; ++i) {
-		addWordField(box->verticalLayout(), i);
+		addWordField(wordsLayout, i);
 	}
-	const auto extraWrap = box->verticalLayout()->add(
+	const auto extraWrap = wordsLayout->add(
 		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
-			box->verticalLayout(),
-			object_ptr<Ui::VerticalLayout>(box->verticalLayout())));
+			wordsLayout,
+			object_ptr<Ui::VerticalLayout>(wordsLayout)));
 	const auto extra = extraWrap->entity();
 	for (auto i = kImportWordCountShort; i != kImportWordCountLong; ++i) {
 		addWordField(extra, i);
@@ -12546,6 +12829,18 @@ void WalletImportBox(
 	extraWrap->toggleOn(state->count.value(
 	) | rpl::map([](int count) { return count == kImportWordCountLong; }));
 	extraWrap->finishAnimating();
+
+	const auto submitKey = std::make_shared<Fn<void()>>();
+	const auto keyImport = Tele::AddWalletKeyImport(
+		box,
+		&show->session(),
+		wordsWrap,
+		toggle,
+		toggleSections,
+		[=] {
+			(*submitKey)();
+		},
+		[=] { state->error = QString(); });
 
 	const auto error = box->addRow(
 		object_ptr<Ui::FlatLabel>(
@@ -12632,42 +12927,7 @@ void WalletImportBox(
 			last->setCursorPosition(last->getLastText().size());
 		});
 	};
-	const auto submit = [=] {
-		if (context && !context->valid()) {
-			context->cancel();
-			return;
-		}
-		if (state->importing) {
-			return;
-		}
-		const auto count = requiredCount();
-		auto words = std::vector<QString>();
-		words.reserve(count);
-		for (auto i = 0; i != count; ++i) {
-			words.push_back(wordAt(i));
-		}
-		const auto empty = ranges::find(words, QString());
-		const auto wrong = (empty != end(words))
-			? empty
-			: ranges::find_if(words, [](const QString &word) {
-				return !IsWordlistWord(word);
-			});
-		if (wrong != end(words)) {
-			const auto field = state->fields[wrong - begin(words)];
-			revealField(field);
-			if (wrong->isEmpty()) {
-				field->setFocus();
-			} else {
-				field->showError();
-			}
-			return;
-		}
-		const auto match = DetectPhraseMatch(words);
-		if (match != PhraseMatch::Rotation) {
-			state->error = QString();
-			ShowInvalidSecretWords(show, match == PhraseMatch::Foreign, context);
-			return;
-		}
+	const auto importWords = [=](std::vector<QString> words) {
 		state->importing = true;
 		if (mode == WalletImportMode::Restore) {
 			const auto done = crl::guard(box, [=] {
@@ -12681,6 +12941,7 @@ void WalletImportBox(
 						.text = { tr::lng_wallet_imported_text(tr::now) },
 						.icon = &st::toastCheckIcon,
 					});
+					OfferKeyReplacement(show);
 				}
 			});
 			const auto fail = crl::guard(box, [=](const QString &error) {
@@ -12754,10 +13015,64 @@ void WalletImportBox(
 			});
 		}
 	};
+	const auto submit = [=] {
+		if (context && !context->valid()) {
+			context->cancel();
+			return;
+		}
+		if (state->importing) {
+			return;
+		}
+		if (keyImport.active()) {
+			state->importing = true;
+			keyImport.prepare(crl::guard(box, [=](std::vector<QString> words) {
+				importWords(std::move(words));
+			}), crl::guard(box, [=](QString error) {
+				state->importing = false;
+				state->error = error;
+			}));
+			return;
+		}
+		auto words = std::vector<QString>();
+		const auto count = requiredCount();
+		words.reserve(count);
+		for (auto i = 0; i != count; ++i) {
+			words.push_back(wordAt(i));
+		}
+		const auto empty = ranges::find(words, QString());
+		const auto wrong = (empty != end(words))
+			? empty
+			: ranges::find_if(words, [](const QString &word) {
+				return !IsWordlistWord(word);
+			});
+		if (wrong != end(words)) {
+			const auto field = state->fields[wrong - begin(words)];
+			revealField(field);
+			if (wrong->isEmpty()) {
+				field->setFocus();
+			} else {
+				field->showError();
+			}
+			return;
+		}
+		const auto match = DetectPhraseMatch(words);
+		if (match != PhraseMatch::Rotation) {
+			state->error = QString();
+			ShowInvalidSecretWords(
+				show,
+				match == PhraseMatch::Foreign,
+				context);
+			return;
+		}
+		importWords(std::move(words));
+	};
+	*submitKey = submit;
 	box->addButton(tr::lng_wallet_import_button(), submit);
 
 	box->setFocusCallback([=] {
-		state->fields.front()->setFocusFast();
+		if (!keyImport.focus()) {
+			state->fields.front()->setFocusFast();
+		}
 	});
 
 	const auto suggestions = Ui::CreateChild<Ui::RpWidget>(box.get());
@@ -12940,6 +13255,10 @@ void WalletImportBox(
 
 	toggle->sectionActivated(
 	) | rpl::on_next([=](int section) {
+		if (keyImport.select(section)) {
+			hideSuggestions();
+			return;
+		}
 		applyCount((section == 1)
 			? kImportWordCountLong
 			: kImportWordCountShort);
@@ -12953,6 +13272,9 @@ void WalletImportBox(
 		const auto field = state->fields[i];
 		state->pasteButtons[i]->setClickedCallback([=] {
 			const auto text = QGuiApplication::clipboard()->text();
+			if (keyImport.paste(text, false)) {
+				return;
+			}
 			const auto words = SplitPhraseWords(text);
 			if (words.size() > 1) {
 				distributePaste(words);
@@ -12971,6 +13293,11 @@ void WalletImportBox(
 				not_null<const QMimeData*> data,
 				Ui::InputField::MimeAction action) {
 			const auto text = data->hasText() ? data->text() : QString();
+			if (keyImport.paste(
+					text,
+					action == Ui::InputField::MimeAction::Check)) {
+				return true;
+			}
 			const auto words = SplitPhraseWords(text);
 			if (words.size() < 2) {
 				return false;
@@ -13180,7 +13507,13 @@ void WalletConflictBox(
 	box->addRow(
 		object_ptr<Ui::FlatLabel>(
 			box,
-			tr::lng_wallet_conflict_text(),
+			rpl::single(Tele::Lower(wallet->oldWalletKept()
+				? u"This device still has the keys of a wallet you used "
+					"before. Save its secret phrase before you remove it "
+					"from this device."_q
+				: u"This device still has the keys of a wallet you used "
+					"before. Save its secret phrase, then remove it from "
+					"this device to keep using your current wallet."_q)),
 			st::boxLabel),
 		st::boxRowPadding);
 
@@ -13227,7 +13560,7 @@ void WalletConflictBox(
 				WalletRevealFlow(show, key);
 			});
 			const auto switchNow = actions.add(
-				tr::lng_wallet_conflict_switch(),
+				rpl::single(Tele::Lower(u"Remove from this device"_q)),
 				st::attentionBoxButton);
 			switchNow->setClickedCallback([=] {
 				if (state->busy) {
@@ -13321,21 +13654,70 @@ void AddBackupSection(
 				container,
 				tr::lng_wallet_backup_enable(),
 				st::settingsButtonNoIcon)));
-	enable->toggleOn(wallet.capabilitiesValue(
-	) | rpl::map([](const WalletCapabilities &capabilities) {
-		return capabilities.canEnableBackup && !capabilities.backupEnabled;
+	enable->toggleOn(rpl::combine(
+		wallet.capabilitiesValue(),
+		Tele::IsKeyWalletValue(&show->session())
+	) | rpl::map([](const WalletCapabilities &capabilities, bool key) {
+		return !key
+			&& capabilities.canEnableBackup
+			&& !capabilities.backupEnabled;
 	}));
 	enable->finishAnimating();
 	enable->entity()->addClickHandler([=] {
 		StartBackupEnable(show, box, busy);
 	});
+	const auto update = container->add(
+		object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
+			container,
+			Settings::CreateButtonWithIcon(
+				container,
+				tr::lng_wallet_backup_update_check(),
+				st::settingsButtonNoIcon)));
+	update->toggleOn(rpl::combine(
+		Tele::WalletRotateValue(),
+		wallet.capabilitiesValue(),
+		Tele::WalletReplaceKeyShown(&show->session())
+	) | rpl::map([](
+			bool on,
+			const WalletCapabilities &capabilities,
+			bool replaceKey) {
+		return on && !capabilities.backupEnabled && !replaceKey;
+	}));
+	update->finishAnimating();
+	update->entity()->addClickHandler([=] {
+		if (*busy) {
+			return;
+		}
+		RunKeyRequiringAction(show, crl::guard(box, [=] {
+			StartPhraseUpdate(show, box, busy);
+		}), KeyActionKind::ResumeAfterRestore);
+	});
+	const auto replaceKey = container->add(
+		object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
+			container,
+			Settings::CreateButtonWithIcon(
+				container,
+				rpl::single(Tele::WalletReplaceKeyLabel()),
+				st::settingsButtonNoIcon)));
+	replaceKey->toggleOn(Tele::WalletReplaceKeyShown(&show->session()));
+	replaceKey->finishAnimating();
+	replaceKey->entity()->addClickHandler([=] {
+		if (*busy) {
+			return;
+		}
+		RunKeyRequiringAction(show, crl::guard(box, [=] {
+			StartPhraseUpdate(show, box, busy);
+		}), KeyActionKind::ResumeAfterRestore);
+	});
 	Ui::AddSkip(container);
-	Ui::AddDividerText(container, wallet.capabilitiesValue(
-	) | rpl::map([](const WalletCapabilities &capabilities) {
-		return (capabilities.backupEnabled || capabilities.canEnableBackup)
-			? tr::lng_wallet_backup_about_on()
-			: tr::lng_wallet_backup_about_unavailable();
-	}) | rpl::flatten_latest());
+	Ui::AddDividerText(container, Tele::WalletBackupAbout(
+		&show->session(),
+		wallet.capabilitiesValue(
+		) | rpl::map([](const WalletCapabilities &capabilities) {
+			return (capabilities.backupEnabled || capabilities.canEnableBackup)
+				? tr::lng_wallet_backup_about_on()
+				: tr::lng_wallet_backup_about_unavailable();
+		}) | rpl::flatten_latest()));
 	Ui::AddSkip(container);
 }
 
@@ -13356,7 +13738,9 @@ void WalletKeysBackupBox(
 			container,
 			Settings::CreateButtonWithIcon(
 				container,
-				tr::lng_wallet_keys_show_phrase(),
+				Tele::WalletRevealLabel(
+					&show->session(),
+					tr::lng_wallet_keys_show_phrase()),
 				st::settingsButtonNoIcon)));
 	phrase->toggleOn(rpl::combine(
 		wallet.capabilitiesValue(),
@@ -14263,7 +14647,8 @@ void Content::setupContent() {
 	setupProtectRow();
 
 	const auto media = std::make_shared<CollectibleMedia>(&_show->session());
-	const auto wrap = column->add(
+	const auto wrap = AddPanelColumn(
+		column,
 		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
 			column,
 			object_ptr<Ui::VerticalLayout>(column)));
@@ -14340,7 +14725,8 @@ void Content::setupContent() {
 		rpl::mappers::_1 == EmptyFace::About));
 	wrap->finishAnimating();
 
-	const auto statementWrap = column->add(
+	const auto statementWrap = AddPanelColumn(
+		column,
 		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
 			column,
 			object_ptr<Ui::VerticalLayout>(column)));
@@ -14494,7 +14880,12 @@ void Content::setupContent() {
 					media,
 					click);
 			} else {
-				AddHistoryRow(slot, content, click, media);
+				const auto row = AddHistoryRow(slot, content, click, media);
+				Tele::SetupWalletTransactionMenu(row, _show, [=] {
+					return _sendingRow
+						? _sendingRow->item.traceId
+						: QByteArray();
+				});
 			}
 			_sendingRow->content = std::move(content);
 		}
@@ -14523,11 +14914,16 @@ void Content::setupContent() {
 		});
 		const auto addItem = [=](const TransferItem &item, ListRowKey key) {
 			const auto content = RowContentFromItem(item, &_show->session());
+			const auto row = AddHistoryRow(list, content, [=] {
+				ShowWalletTransactionBox(_show, item, media);
+			}, media);
+			Tele::SetupWalletTransactionMenu(
+				row,
+				_show,
+				[hash = item.traceId] { return hash; });
 			place->rows.push_back({
 				.key = std::move(key),
-				.widget = AddHistoryRow(list, content, [=] {
-					ShowWalletTransactionBox(_show, item, media);
-				}, media),
+				.widget = row,
 			});
 		};
 		auto created = false;
@@ -14771,11 +15167,14 @@ void Content::setupPinned() {
 	setupInfoIsland(staking);
 
 	Ui::AddSkip(_pinnedInner, st::walletCardTopSkip);
+	auto placeholder = object_ptr<Ui::FixedHeightWidget>(
+		_pinnedInner,
+		st::walletCardHeight);
+	placeholder->setNaturalWidth(PanelCardWidth());
 	_cardPlaceholder = _pinnedInner->add(
-		object_ptr<Ui::FixedHeightWidget>(
-			_pinnedInner,
-			st::walletCardHeight),
-		st::walletCardMargin);
+		std::move(placeholder),
+		st::walletCardMargin,
+		style::al_top);
 	_card = Ui::CreateChild<Card>(
 		this,
 		_show,
@@ -14793,12 +15192,16 @@ void Content::setupPinned() {
 	});
 	_cardButton->show();
 
+	auto ownedButtons = object_ptr<Ui::FixedHeightWidget>(
+		_pinnedInner,
+		st::walletSendButton.height);
+	ownedButtons->setNaturalWidth(st::walletPanelSize.width()
+		- st::walletSendButtonMargin.left()
+		- st::walletSendButtonMargin.right());
 	const auto buttons = _pinnedInner->add(
-		object_ptr<Ui::FixedHeightWidget>(
-			_pinnedInner,
-			st::walletSendButton.height),
+		std::move(ownedButtons),
 		st::walletSendButtonMargin,
-		style::al_justify);
+		style::al_top);
 	const auto addPill = [&](
 			rpl::producer<QString> text,
 			Fn<void()> callback) {
@@ -14930,7 +15333,8 @@ namespace {
 void Content::setupInfoIsland(not_null<StakingCountdown*> staking) {
 	auto owned = object_ptr<InfoIsland>(_pinnedInner);
 	const auto island = owned.data();
-	const auto wrap = _pinnedInner->add(
+	const auto wrap = AddPanelColumn(
+		_pinnedInner,
 		object_ptr<Ui::SlideWrap<InfoIsland>>(
 			_pinnedInner,
 			std::move(owned),
@@ -14958,10 +15362,11 @@ void Content::setupWaltEntry(not_null<InfoIsland*> island) {
 			OpenWalletUrl(session, _show, url);
 		}
 	});
-	wrap->toggleOn(session->wallet().existingWaltBalanceUrlValue(
-	) | rpl::map([](const QString &url) {
-		return !url.isEmpty();
-	}), anim::type::normal);
+	wrap->toggleOn(Tele::MoneyBalanceRowShown(
+		session->wallet().existingWaltBalanceUrlValue(
+		) | rpl::map([](const QString &url) {
+			return !url.isEmpty();
+		})), anim::type::normal);
 }
 
 void Content::setupEarningsEntry(not_null<InfoIsland*> island) {
@@ -14992,10 +15397,11 @@ void Content::setupEarningsEntry(not_null<InfoIsland*> island) {
 	});
 
 	session->credits().tonLoad();
-	wrap->toggleOn(session->credits().tonBalanceValue(
-	) | rpl::map([](CreditsAmount value) {
-		return !value.empty();
-	}), anim::type::normal);
+	wrap->toggleOn(Tele::MoneyBalanceRowShown(
+		session->credits().tonBalanceValue(
+		) | rpl::map([](CreditsAmount value) {
+			return !value.empty();
+		})), anim::type::normal);
 }
 
 void Content::setupProtectRow() {
@@ -15171,7 +15577,7 @@ void Content::setupBalance() {
 	widthValue(
 	) | rpl::on_next([=](int width) {
 		const auto scope = WindowPaletteScope(this);
-		_ink->setOuterWidth(width);
+		_ink->setOuterWidth(std::min(width, st::walletPanelSize.width()));
 		repaintBalance();
 	}, lifetime());
 
@@ -15543,12 +15949,12 @@ void Content::setupOldWalletEntry(not_null<InfoIsland*> island) {
 		_show->showBox(Box(WalletConflictBox, _show, nullptr));
 	});
 
-	wrap->toggleOn(rpl::combine(
+	wrap->toggleOn(Tele::MoneyBalanceRowShown(rpl::combine(
 		wallet->deviceCustodyStateValue(),
 		wallet->presenceValue()
 	) | rpl::map([](DeviceCustodyState state, Presence presence) {
 		return (presence == Presence::Ready) && state.conflict;
-	}), anim::type::normal);
+	})), anim::type::normal);
 }
 
 int Content::pinnedMax() const {

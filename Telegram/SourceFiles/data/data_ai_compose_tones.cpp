@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 
 namespace Data {
 namespace {
@@ -31,7 +32,9 @@ void AiComposeTones::refresh() {
 }
 
 void AiComposeTones::refreshWithHash(uint64 hash) {
-	if (_refreshRequestId) {
+	if (Tele::NoAi()) {
+		return;
+	} else if (_refreshRequestId) {
 		if (hash == 0) {
 			_pendingRefresh = PendingRefresh::Full;
 		} else if (_pendingRefresh == PendingRefresh::None) {

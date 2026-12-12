@@ -44,6 +44,7 @@ struct HeaderData {
 	bool videoStream = false;
 	bool silent = false;
 	bool preview = false;
+	int dc = 0;
 
 	friend inline auto operator<=>(HeaderData, HeaderData) = default;
 	friend inline bool operator==(HeaderData, HeaderData) = default;

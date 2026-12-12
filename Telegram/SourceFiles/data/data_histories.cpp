@@ -35,6 +35,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_delete_fail.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_remove_mine.h"
+#include "tele/tele_select_many.h"
+#include "tele/tele_send_order.h"
 
 namespace Data {
 namespace {
@@ -418,6 +427,11 @@ void Histories::requestDialogEntry(
 			return;
 		}
 	}
+	if (Tele::SkipChangelogDialogEntry(history, callback)) {
+		return;
+	} else if (Tele::Secret::SkipDialogEntry(history, callback)) {
+		return;
+	}
 	const auto i = _dialogRequests.find(history);
 	if (i != end(_dialogRequests)) {
 		if (callback) {
@@ -753,6 +767,10 @@ void Histories::sendReadRequests() {
 void Histories::sendReadRequest(not_null<History*> history, State &state) {
 	Expects(state.willReadTill > state.sentReadTill);
 
+	if (Tele::SkipReadInbox(history, state.willReadTill)) {
+		state.willReadTill = 0;
+		return;
+	}
 	const auto tillId = state.sentReadTill = base::take(state.willReadTill);
 	state.willReadWhen = 0;
 	state.sentReadDone = false;
@@ -830,23 +848,40 @@ void Histories::deleteMessages(
 		not_null<History*> history,
 		const QVector<MTPint> &ids,
 		bool revoke) {
+	if (ids.size() > Tele::kMaxIdsPerRequest) {
+		for (const auto &part : Tele::SplitIds(ids)) {
+			deleteMessages(history, part, revoke);
+		}
+		return;
+	}
+	const auto tracker = Tele::TakeDeleteTracker();
 	sendRequest(history, RequestType::Delete, [=](Fn<void()> finish) {
 		const auto done = [=](const MTPmessages_AffectedMessages &result) {
 			session().api().applyAffectedMessages(history->peer, result);
 			finish();
 			history->requestChatListMessage();
+			if (tracker) {
+				tracker(nullptr);
+			}
+		};
+		const auto fail = [=](const MTP::Error &error) {
+			finish();
+			Tele::DeleteFailed(history, ids, error.type(), !tracker);
+			if (tracker) {
+				tracker(&error);
+			}
 		};
 		if (const auto channel = history->peer->asChannel()) {
 			return session().api().request(MTPchannels_DeleteMessages(
 				channel->inputChannel(),
 				MTP_vector<MTPint>(ids)
-			)).done(done).fail(finish).send();
+			)).done(done).fail(fail).send();
 		} else {
 			using Flag = MTPmessages_DeleteMessages::Flag;
 			return session().api().request(MTPmessages_DeleteMessages(
 				MTP_flags(revoke ? Flag::f_revoke : Flag(0)),
 				MTP_vector<MTPint>(ids)
-			)).done(done).fail(finish).send();
+			)).done(done).fail(fail).send();
 		}
 	});
 }
@@ -1024,7 +1059,8 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 				continue;
 			}
 			remove.push_back(item);
-			if (item->isRegular()) {
+			if (item->isRegular()
+				&& (!Tele::IsKeptDeleted(item) || Tele::KeptInferred(item))) {
 				history->rememberDeletedMessage(itemId.msg);
 				idsByPeer[history].push_back(MTP_int(itemId.msg));
 			}
@@ -1032,6 +1068,10 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 	}
 
 	for (const auto &[history, ids] : idsByPeer) {
+		Tele::Scripting::FeedDeleted(
+			&_owner->session(),
+			history->peer->isChannel() ? history->peer->id : PeerId(),
+			ids);
 		history->owner().histories().deleteMessages(history, ids, revoke);
 	}
 	for (const auto &[peer, ids] : scheduledIdsByPeer) {
@@ -1055,6 +1095,7 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 		document->owner().savedMusic().remove(document);
 	}
 
+	Tele::KeepOwnDeleted(remove);
 	if (!remove.empty()) {
 		_owner->notifyItemsAboutToBeDestroyed(remove);
 	}
@@ -1179,6 +1220,17 @@ int Histories::sendPreparedMessage(
 		});
 		_creatingTopicRequests.emplace(id);
 		return id;
+	}
+	const auto send = [=] {
+		sendPreparedMessage(history, replyTo, randomId, message, done, fail);
+	};
+	if (Tele::HoldBehindMedia(
+			history,
+			replyTo,
+			randomId,
+			message(history, replyTo),
+			send)) {
+		return 0;
 	}
 	auto realReplyTo = replyTo;
 	const auto topicReplyToId = [&](const auto &id) {

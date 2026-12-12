@@ -73,6 +73,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_credits.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_gift_fake_upgrade.h"
+#include "tele/tele_gift_quantity.h"
+#include "tele/tele_gift_roll_number.h"
+#include "tele/tele_local_password.h"
 #include "ui/boxes/about_cocoon_box.h" // Ui::AddUniqueCloseButton
 #include "ui/boxes/boost_box.h"
 #include "ui/boxes/confirm_box.h"
@@ -1144,6 +1148,13 @@ void SendGift(
 		std::shared_ptr<Api::PremiumGiftCodeOptions> api,
 		const GiftSendDetails &details,
 		Fn<void(Payments::CheckoutResult)> done) {
+	if (::Tele::InterceptLocalPassword(
+			window->uiShow(),
+			::Tele::LocalPasswordAction::SendGifts,
+			[=] { SendGift(window, peer, api, details, done); },
+			[=] { done(Payments::CheckoutResult::Cancelled); })) {
+		return;
+	}
 	const auto processNonPanelPaymentFormFactory
 		= Payments::ProcessNonPanelPaymentFormFactory(window, done);
 	v::match(details.descriptor, [&](const GiftTypePremium &gift) {
@@ -1262,6 +1273,16 @@ void UpgradeGift(
 		int stars,
 		Fn<void(bool, std::shared_ptr<Data::GiftUpgradeResult>)> done) {
 	//AssertIsDebug(); return;
+	if (::Tele::InterceptFakeUpgrade(window, savedId, done)) {
+		return;
+	}
+	if (::Tele::InterceptLocalPassword(
+			window->uiShow(),
+			::Tele::LocalPasswordAction::UpgradeGifts,
+			[=] { UpgradeGift(window, savedId, keepDetails, stars, done); },
+			[=] { done(false, nullptr); })) {
+		return;
+	}
 	const auto session = &window->session();
 	const auto weak = base::make_weak(window);
 	auto formDone = [=](
@@ -1315,6 +1336,15 @@ void GiftUpgrade(
 		QString giftPrepayUpgradeHash,
 		int stars,
 		Fn<void(bool)> done) {
+	if (::Tele::InterceptLocalPassword(
+			window->uiShow(),
+			::Tele::LocalPasswordAction::UpgradeGifts,
+			[=] {
+				GiftUpgrade(window, peer, giftPrepayUpgradeHash, stars, done);
+			},
+			[=] { done(false); })) {
+		return;
+	}
 	const auto weak = base::make_weak(window);
 	auto formDone = [=](
 			Payments::CheckoutResult result,
@@ -2979,11 +3009,24 @@ void UpdateGiftSellPrice(
 		std::shared_ptr<ChatHelpers::Show> show,
 		std::shared_ptr<Data::UniqueGift> unique,
 		Data::SavedStarGiftId savedId,
-		CreditsAmount price) {
+		CreditsAmount price,
+		Fn<void(bool)> done) {
 	if (unique->onchainSale) {
 		LOG(("Wallet Error: %1 is sold on-chain, not with %2."
 			).arg(unique->slug, u"payments.updateStarGiftPrice"_q));
-		show->showToast(tr::lng_gift_buy_onchain_error(tr::now));
+		if (done) {
+			done(false);
+		} else {
+			show->showToast(tr::lng_gift_buy_onchain_error(tr::now));
+		}
+		return;
+	}
+	if (price
+			&& ::Tele::InterceptLocalPassword(
+				show,
+				::Tele::LocalPasswordAction::SellGifts,
+				[=] { UpdateGiftSellPrice(show, unique, savedId, price, done); },
+				[=] { if (done) { done(false); } })) {
 		return;
 	}
 	const auto wasOnResale = Data::UniqueGiftOnSale(*unique);
@@ -2995,14 +3038,16 @@ void UpdateGiftSellPrice(
 			: MTP_starsAmount(MTP_long(0), MTP_int(0)))
 	)).done([=](const MTPUpdates &result) {
 		session->api().applyUpdates(result);
-		show->showToast((!price
-			? tr::lng_gift_sell_removed
-			: wasOnResale
-			? tr::lng_gift_sell_updated
-			: tr::lng_gift_sell_toast)(
-				tr::now,
-				lt_name,
-				Data::UniqueGiftName(*unique)));
+		if (!done) {
+			show->showToast((!price
+				? tr::lng_gift_sell_removed
+				: wasOnResale
+				? tr::lng_gift_sell_updated
+				: tr::lng_gift_sell_toast)(
+					tr::now,
+					lt_name,
+					Data::UniqueGiftName(*unique)));
+		}
 		const auto setStars = [&](CreditsAmount amount) {
 			unique->starsForResale = amount.whole();
 		};
@@ -3029,7 +3074,13 @@ void UpdateGiftSellPrice(
 			.action = Data::GiftUpdate::Action::ResaleChange,
 			.listingChanged = (wasOnResale != bool(price)),
 		});
+		if (done) {
+			done(true);
+		}
 	}).fail([=](const MTP::Error &error) {
+		if (done) {
+			done(false);
+		}
 		const auto earlyPrefix = u"STARGIFT_RESELL_TOO_EARLY_"_q;
 		const auto type = error.type();
 		if (type.startsWith(earlyPrefix)) {
@@ -3282,6 +3333,15 @@ void SendOfferBuyGift(
 		SuggestOptions options,
 		int starsPerMessage,
 		Fn<void(bool)> done) {
+	if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::BuyGifts,
+			[=] {
+				SendOfferBuyGift(show, unique, options, starsPerMessage, done);
+			},
+			[=] { done(false); })) {
+		return;
+	}
 	const auto randomId = base::RandomValue<uint64>();
 	const auto owner = show->session().data().peer(unique->ownerId);
 
@@ -3585,7 +3645,10 @@ void AddUpgradeGiftCover(
 			: QString();
 	});
 	AddUniqueGiftCover(container, std::move(gifts), {
-		.numberText = std::move(numberText),
+		.numberText = ::Tele::RollGiftNumber(
+			std::move(numberText),
+			upgradeSpinner,
+			container->lifetime()),
 		.subtitle = std::move(subtitle),
 		.subtitleClick = hasAll ? showAll : Fn<void()>(),
 		.subtitleLinkColored = hasAll,
@@ -5122,6 +5185,11 @@ void SendGiftBox(
 	box->setFocusCallback([=] {
 		text->setFocusFast();
 	});
+	const auto quantity = Tele::AddGiftQuantity(
+		box,
+		container,
+		descriptor,
+		auction);
 	if (stars) {
 		if (costToUpgrade > 0 && !peer->isSelf() && !disallowLimited && !disallowUnique) {
 			const auto stargiftInfo = stars->info;
@@ -5253,6 +5321,11 @@ void SendGiftBox(
 			}, box->lifetime());
 			return;
 		}
+		if (Tele::SendGiftQuantity(quantity, window, peer, details, [=] {
+			state->submitting = false;
+		})) {
+			return;
+		}
 		const auto copy = state->media; // Let media outlive the box.
 		const auto weak = base::make_weak(box);
 		const auto weakWindow = base::make_weak(window);
@@ -5325,12 +5398,11 @@ void SendGiftBox(
 	} else {
 		SetButtonMarkedLabel(
 			button,
-			(peer->isSelf()
-				? tr::lng_gift_send_button_self
-				: tr::lng_gift_send_button)(
-					lt_cost,
-					std::move(cost),
-					tr::marked),
+			Tele::GiftQuantitySendLabel(
+				quantity,
+				peer->isSelf(),
+				state->details.value(),
+				std::move(cost)),
 			session,
 			st::creditsBoxButtonLabel,
 			&st::giftBox.button.textFg);

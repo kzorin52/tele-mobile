@@ -56,6 +56,10 @@ public:
 		QWidget*,
 		std::shared_ptr<ChatHelpers::Show> show,
 		const std::vector<StickerSetIdentifier> &emojiSets);
+	StickersBox(
+		QWidget*,
+		std::shared_ptr<ChatHelpers::Show> show,
+		Data::StickersType installed);
 	~StickersBox();
 
 	[[nodiscard]] Main::Session &session() const;

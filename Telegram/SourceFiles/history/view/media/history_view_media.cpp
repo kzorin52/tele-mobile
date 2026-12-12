@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/item_text_options.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
+#include "tele/tele_shot_sharp.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -393,7 +394,8 @@ void Media::drawSpoilerTag(
 	if (revealed == 1.) {
 		return;
 	}
-	p.setOpacity(1. - revealed);
+	const auto o = p.opacity();
+	p.setOpacity(o * (1. - revealed));
 	const auto st = context.st;
 	const auto darken = st->msgDateImgBg()->c;
 	const auto fg = st->msgDateImgFg()->c;
@@ -487,7 +489,7 @@ void Media::drawSpoilerTag(
 			radius,
 			radius);
 	}
-	p.setOpacity(1.);
+	p.setOpacity(o);
 }
 
 void Media::setupSpoilerTag(std::unique_ptr<MediaSpoilerTag> &tag) const {
@@ -674,12 +676,13 @@ Images::CornersMaskRef MediaRoundingMask(
 		std::optional<Ui::BubbleRounding> rounding) {
 	using Radius = Ui::CachedCornerRadius;
 	if (!rounding) {
-		return Images::CornersMaskRef(Ui::CachedCornersMasks(Radius::Small));
+		return Images::CornersMaskRef(
+			Tele::ShotCachedCornersMasks(Radius::Small));
 	}
 	using Corner = Ui::BubbleCornerRounding;
 	auto result = Images::CornersMaskRef();
-	const auto &small = Ui::CachedCornersMasks(Radius::BubbleSmall);
-	const auto &large = Ui::CachedCornersMasks(Radius::BubbleLarge);
+	const auto &small = Tele::ShotCachedCornersMasks(Radius::BubbleSmall);
+	const auto &large = Tele::ShotCachedCornersMasks(Radius::BubbleLarge);
 	for (auto i = 0; i != 4; ++i) {
 		switch ((*rounding)[i]) {
 		case Corner::Small: result.p[i] = &small[i]; break;

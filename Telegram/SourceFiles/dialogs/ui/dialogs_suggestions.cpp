@@ -47,6 +47,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_search_translit.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/swipe_handler.h"
 #include "ui/effects/ripple_animation.h"
@@ -98,12 +100,9 @@ constexpr auto kQueryPreviewLimit = 32;
 [[nodiscard]] bool MatchesSearchWords(
 		not_null<PeerData*> peer,
 		const QStringList &words) {
-	const auto &names = peer->nameWords();
-	return ranges::all_of(words, [&](const QString &word) {
-		return ranges::any_of(names, [&](const QString &name) {
-			return name.startsWith(word);
-		});
-	});
+	return Tele::MatchesSearchQuery(
+		peer->nameWords(),
+		Tele::PrepareSearchQuery(words));
 }
 
 [[nodiscard]] std::vector<not_null<PeerData*>> FilterPeers(
@@ -3870,7 +3869,9 @@ rpl::producer<TopPeersList> TopPeersContent(
 }
 
 RecentPeersList RecentPeersContent(not_null<Main::Session*> session) {
-	return RecentPeersList{ session->recentPeers().list() };
+	return RecentPeersList{
+		Tele::WithoutCommunities(session->recentPeers().list()),
+	};
 }
 
 object_ptr<Ui::BoxContent> StarsExamplesBox(

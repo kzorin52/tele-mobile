@@ -438,6 +438,10 @@ rpl::producer<> ScheduledMessages::updates(not_null<History*> history) {
 	}) | rpl::to_empty;
 }
 
+rpl::producer<not_null<History*>> ScheduledMessages::allUpdates() const {
+	return _updates.events();
+}
+
 Data::MessagesSlice ScheduledMessages::list(
 		not_null<History*> history) const {
 	auto result = Data::MessagesSlice();

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "intro/intro_qr.h"
 #include "lang/lang_keys.h"
+#include "tele/tele_lowercase.h"
 #include "main/main_account.h"
 #include "main/main_app_config.h"
 
@@ -21,8 +22,9 @@ StartWidget::StartWidget(
 	not_null<Data*> data)
 : Step(parent, account, data, true) {
 	setMouseTracking(true);
-	setTitleText(rpl::single(u"Telegram Desktop"_q));
-	setDescriptionText(tr::lng_intro_about());
+	setTitleText(rpl::single(u"tele"_q));
+	setDescriptionText(rpl::single(
+		Tele::Lower(u"Welcome to tele, a Telegram Desktop fork.\nIt's fast and secure."_q)));
 	show();
 }
 

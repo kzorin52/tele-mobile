@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
+#include "tele/tele_shot_sharp.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
@@ -68,13 +69,18 @@ QString ScaledBotVerifiedEmoji::entityData() {
 }
 
 void ScaledBotVerifiedEmoji::paint(QPainter &p, const Context &context) {
-	if (_frame.isNull() || _frameColor != context.textColor) {
+	const auto ratio = std::max(
+		style::DevicePixelRatio(),
+		Tele::ShotSharpRatio());
+	if (_frame.isNull()
+		|| _frame.devicePixelRatio() != ratio
+		|| _frameColor != context.textColor) {
 		if (!_wrapped->ready()) {
 			return;
 		}
-		const auto ratio = style::DevicePixelRatio();
 		const auto sourcePx = Data::FrameSizeFromTag(
-			Data::CustomEmojiSizeTag::Isolated);
+			Data::CustomEmojiSizeTag::Isolated)
+			/ style::DevicePixelRatio() * ratio;
 		_frame = QImage(
 			QSize(sourcePx, sourcePx),
 			QImage::Format_ARGB32_Premultiplied);
@@ -88,15 +94,13 @@ void ScaledBotVerifiedEmoji::paint(QPainter &p, const Context &context) {
 		_wrapped->paint(painter, context);
 		context.internal.forceFirstFrame = was;
 		painter.end();
-
-		_frame = _frame.scaled(
-			QSize(_innerSize, _innerSize) * ratio,
-			Qt::IgnoreAspectRatio,
-			Qt::SmoothTransformation);
 		_frameColor = context.textColor;
 	}
 	const auto skip = (_outerSize - _innerSize) / 2;
-	p.drawImage(context.position + QPoint(skip, skip), _frame);
+	auto hq = PainterHighQualityEnabler(p);
+	p.drawImage(
+		QRect(context.position + QPoint(skip, skip), Size(_innerSize)),
+		_frame);
 }
 
 void ScaledBotVerifiedEmoji::unload() {
@@ -297,22 +301,20 @@ int PeerBadge::drawGetWidth(QPainter &p, Descriptor &&descriptor) {
 		&& !emojiStatus
 		&& peer->isPremium();
 
-	const auto paintVerify = verifyCheck
-		&& (descriptor.prioritizeVerification
-			|| descriptor.bothVerifyAndStatus
-			|| !emojiStatus);
-	const auto paintEmoji = emojiStatus
-		&& (!paintVerify || descriptor.bothVerifyAndStatus);
-	const auto paintStar = premiumStar && !paintVerify;
+	const auto paintVerify = verifyCheck;
+	const auto paintEmoji = emojiStatus;
+	const auto paintStar = premiumStar;
 
 	auto result = 0;
-	if (paintEmoji) {
+	if (paintEmoji || paintStar) {
 		auto &rectForName = descriptor.rectForName;
-		const auto verifyWidth = descriptor.verified->width();
-		if (paintVerify) {
-			rectForName.setWidth(rectForName.width() - verifyWidth);
-		}
-		result += drawPremiumEmojiStatus(p, descriptor);
+		const auto verifyWidth = paintVerify
+			? descriptor.verified->width()
+			: 0;
+		rectForName.setWidth(rectForName.width() - verifyWidth);
+		result += paintEmoji
+			? drawPremiumEmojiStatus(p, descriptor)
+			: drawPremiumStar(p, descriptor);
 		if (!paintVerify) {
 			return result;
 		}
@@ -323,11 +325,8 @@ int PeerBadge::drawGetWidth(QPainter &p, Descriptor &&descriptor) {
 	}
 	if (paintVerify) {
 		result += drawVerifyCheck(p, descriptor);
-		return result;
-	} else if (paintStar) {
-		return drawPremiumStar(p, descriptor);
 	}
-	return 0;
+	return result;
 }
 
 int PeerBadge::drawTextBadge(

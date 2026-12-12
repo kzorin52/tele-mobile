@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/attach/attach_single_media_preview.h"
 
+#include "tele/tele_gif_video.h"
+#include "tele/tele_photo_padding.h"
 #include "core/mime_type.h"
 #include "editor/photo_editor_common.h"
 #include "lottie/lottie_single_player.h"
@@ -45,6 +47,13 @@ SingleMediaPreview *SingleMediaPreview::Create(
 		// about the crop or the rotation, so show the edited frame instead.
 		animationPreview = video->isGifv && !video->modifications.geometry;
 	}
+	if (!animated && file.type == PreparedFile::Type::Photo) {
+		(void)Tele::PadPhoto(
+			preview,
+			std::max(
+				file.shownDimensions.width(),
+				file.shownDimensions.height()));
+	}
 	if (preview.isNull()) {
 		return nullptr;
 	} else if (!animated
@@ -65,8 +74,9 @@ SingleMediaPreview *SingleMediaPreview::Create(
 	result->setModifyAllowed(
 		file.canEditVideo() || file.hasAudioEditScene());
 	result->setCanShowHighQualityBadge(file.canUseHighQualityPhoto());
-	result->setCanShowAnimatedBadge(file.hasAnimatedEditScene()
-		&& !file.hasAudioEditScene());
+	result->setCanShowAnimatedBadge((file.hasAnimatedEditScene()
+			&& !file.hasAudioEditScene())
+		|| Tele::SendsAsGif(file, false));
 	result->setVideoQuality(file.videoQuality());
 	return result;
 }

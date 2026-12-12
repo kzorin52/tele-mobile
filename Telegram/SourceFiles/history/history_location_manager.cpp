@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/file_utilities.h"
 #include "lang/lang_keys.h"
 #include "platform/platform_specific.h"
+#include "tele/tele_maps.h"
 
 QString LocationClickHandler::copyToClipboardText() const {
 	return _text;
@@ -20,7 +21,7 @@ QString LocationClickHandler::copyToClipboardContextItemText() const {
 }
 
 void LocationClickHandler::onClick(ClickContext context) const {
-	Platform::LaunchMaps(_point, [text = _text] {
+	Tele::LaunchMaps(_point, [text = _text] {
 		File::OpenUrl(text);
 	});
 }

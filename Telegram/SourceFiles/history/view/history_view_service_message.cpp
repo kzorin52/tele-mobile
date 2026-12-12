@@ -27,6 +27,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_options.h"
+#include "tele/tele_select_service.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_info.h"
@@ -75,14 +79,16 @@ int PaintBubbleSide(
 	if (style == SideStyle::Rounded) {
 		const auto &corners = st->serviceBgCornersNormal();
 		const auto left = corners.p[(side == CornerTop) ? 0 : 2];
-		const auto leftWidth = left.width() / style::DevicePixelRatio();
+		const auto leftWidth = left.width() / int(left.devicePixelRatio());
 		p.drawPixmap(x, y, left);
 
 		const auto right = corners.p[(side == CornerTop) ? 1 : 3];
-		const auto rightWidth = right.width() / style::DevicePixelRatio();
+		const auto rightWidth = right.width()
+			/ int(right.devicePixelRatio());
 		p.drawPixmap(x + width - rightWidth, y, right);
 
-		const auto cornerHeight = left.height() / style::DevicePixelRatio();
+		const auto cornerHeight = left.height()
+			/ int(left.devicePixelRatio());
 		p.fillRect(
 			x + leftWidth,
 			y,
@@ -94,7 +100,7 @@ int PaintBubbleSide(
 		// CornerLeft and CornerRight are inverted in the top part.
 		const auto &corners = st->serviceBgCornersInverted();
 		const auto left = corners.p[(side == CornerTop) ? 1 : 2];
-		const auto leftWidth = left.width() / style::DevicePixelRatio();
+		const auto leftWidth = left.width() / int(left.devicePixelRatio());
 		p.drawPixmap(x - leftWidth, y, left);
 
 		const auto right = corners.p[(side == CornerTop) ? 0 : 3];
@@ -643,8 +649,12 @@ void Service::draw(QPainter &p, PaintContext context) const {
 	if (isHidden()) {
 		return;
 	}
+	const auto deleted = Tele::DeletedFade(p, this);
+	Tele::PaintDeletedServiceIcon(p, context, this, g);
+	Tele::PaintBookmarkServiceIcon(p, context, this, g);
 
 	paintHighlight(p, context, g.height());
+	Tele::PaintServiceSelection(p, context, this, g.height());
 
 	const auto gestureShift = context.gestureHorizontal.visualTranslationFor(
 		data()->id.bare);
@@ -925,7 +935,9 @@ void Service::updatePressed(QPoint point) {
 }
 
 TextForMimeData Service::selectedText(TextSelection selection) const {
-	const auto transfer = data()->Get<HistoryServiceGramTransfer>();
+	const auto transfer = Tele::NoMoney()
+		? nullptr
+		: data()->Get<HistoryServiceGramTransfer>();
 	const auto sentenceSelection = !transfer
 		? selection
 		: (selection == FullSelection)

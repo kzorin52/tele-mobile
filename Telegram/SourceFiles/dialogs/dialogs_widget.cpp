@@ -70,6 +70,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "storage/storage_domain.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_options.h"
 #include "ui/chat/group_call_bar.h"
 #include "ui/chat/more_chats_bar.h"
 #include "ui/chat/requests_bar.h"
@@ -98,6 +99,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_main_menu.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
+#include "tele/tele_calls.h"
+#include "tele/tele_sticker_zip.h"
+#include "tele/tele_save_selected.h"
+#include "tele/tele_chats_selection.h"
+#include "tele/tele_communities.h"
+#include "tele/tele_folders.h"
+#include "tele/tele_regex_search.h"
+#include "tele/tele_search_types.h"
+#include "tele/scripting/tele_script_dialogs.h"
+#include "tele/tele_updater.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -280,6 +291,14 @@ Widget::Widget(
 			_childListPeerId.value(),
 			_childListShown.value(),
 			makeChildListShown)));
+	Tele::SetupChatsSelection(controller, _inner, _searchControls.data());
+	Tele::Scripting::SetupDialogs({
+		.widget = this,
+		.controller = controller,
+		.list = _innerList,
+		.inner = _inner,
+		.banners = (_layout == Layout::Main),
+	});
 	controller->activeChatsFilter(
 	) | rpl::on_next([=](FilterId id) {
 		switchToChatsFilter(id);
@@ -295,7 +314,7 @@ Widget::Widget(
 	_scroll->widthValue() | rpl::on_next([=](int width) {
 		_innerList->resizeToWidth(width);
 	}, _innerList->lifetime());
-	if (_layout == Layout::Main) {
+	if (_layout == Layout::Main && Tele::ChatListPlaceholder()) {
 		SetupLoadingSkeleton(
 			_scroll,
 			_inner,
@@ -507,6 +526,11 @@ Widget::Widget(
 		) | rpl::on_next([=] {
 			checkUpdateStatus();
 		}, lifetime());
+	} else {
+		Tele::UpdateReadyValue(
+		) | rpl::on_next([=](bool) {
+			checkUpdateStatus();
+		}, lifetime());
 	}
 
 	_cancelSearch->setClickedCallback([=] {
@@ -519,6 +543,51 @@ Widget::Widget(
 	_chooseFromUser->entity()->setClickedCallback([=] { showSearchFrom(); });
 	_chooseFromUser->entity()->setAccessibleName(
 		tr::lng_search_messages_from(tr::now));
+	const auto searchType = Tele::SetupDialogsSearchType({
+		.widget = this,
+		.parent = _search->parentWidget(),
+		.changed = [=](bool rerun) {
+			clearSearchCache(false);
+			if (rerun) {
+				searchRequested(SearchRequestDelay::Instant);
+			}
+		},
+		.scroll = _scroll.data(),
+		.more = [=] { searchMore(); },
+		.probed = [=](const MTPmessages_Messages *result) {
+			const auto type = SearchRequestType{
+				.start = true,
+				.peer = true,
+			};
+			if (result) {
+				searchReceived(type, *result, &_searchProcess);
+			} else {
+				searchApplyEmpty(type, &_searchProcess);
+			}
+		},
+	});
+	Tele::SetupDialogsRegexSearch({
+		.widget = this,
+		.field = _search.data(),
+		.from = _chooseFromUser.data(),
+		.date = _jumpToDate.data(),
+		.type = searchType,
+		.apply = [=](std::vector<not_null<HistoryItem*>> items, int count) {
+			cancelSearchRequest();
+			_inner->searchReceived(
+				std::move(items),
+				nullptr,
+				{ .start = true, .peer = true },
+				count);
+			listScrollUpdated();
+			update();
+		},
+		.rerun = [=] {
+			_searchQuery = QString();
+			searchRequested(SearchRequestDelay::Instant);
+		},
+		.relayout = [=] { updateControlsGeometry(); },
+	});
 	rpl::single(rpl::empty) | rpl::then(
 		session().domain().local().localPasscodeChanged()
 	) | rpl::on_next([=] {
@@ -878,7 +947,7 @@ void Widget::chosenRow(const ChosenRow &row) {
 			|| (row.message.fullId.msg != ShowAtUnreadMsgId)) {
 			return nullptr;
 		}
-		const auto communityId = Data::PeerLinkedCommunityId(history->peer);
+		const auto communityId = Tele::LinkedCommunityId(history->peer);
 		if (!communityId) {
 			return nullptr;
 		}
@@ -920,7 +989,10 @@ void Widget::chosenRow(const ChosenRow &row) {
 	} else if (const auto topic = row.key.topic()) {
 		auto params = Window::SectionShow(
 			Window::SectionShow::Way::ClearStack);
-		params.highlight = Window::SearchHighlightId(_searchState.query);
+		params.highlight = Window::SearchHighlightId(Tele::DialogsRegexQuote(
+			this,
+			row.message.fullId,
+			_searchState.query));
 		if (row.newWindow) {
 			controller()->showInNewWindow(
 				Window::SeparateId(topic),
@@ -1012,7 +1084,10 @@ void Widget::chosenRow(const ChosenRow &row) {
 		) ? ShowAtUnreadMsgId : row.message.fullId.msg;
 		auto params = Window::SectionShow(
 			Window::SectionShow::Way::ClearStack);
-		params.highlight = Window::SearchHighlightId(_searchState.query);
+		params.highlight = Window::SearchHighlightId(Tele::DialogsRegexQuote(
+			this,
+			row.message.fullId,
+			_searchState.query));
 		if (row.newWindow) {
 			controller()->showInNewWindow(peer, showAtMsgId);
 			closeSuggestions();
@@ -1432,13 +1507,16 @@ void Widget::setupDownloadBar() {
 		return;
 	}
 
-	Data::MakeDownloadBarContent(
+	Tele::WithSaveSelectedBarContent(Tele::WithStickerZipBarContent(
+		Data::MakeDownloadBarContent())
 	) | rpl::on_next([=](Ui::DownloadBarContent &&content) {
 		const auto create = (content.count && !_downloadBar);
 		if (create) {
 			_downloadBar = std::make_unique<Ui::DownloadBar>(
 				this,
-				Data::MakeDownloadBarProgress());
+				Tele::WithSaveSelectedBarProgress(
+					Tele::WithStickerZipBarProgress(
+						Data::MakeDownloadBarProgress())));
 		}
 		if (_downloadBar) {
 			_downloadBar->show(std::move(content));
@@ -1459,6 +1537,10 @@ void Widget::setupDownloadBar() {
 
 			_downloadBar->clicks(
 			) | rpl::on_next([=] {
+				if (Tele::StickerZipBarClicked(controller())
+					|| Tele::SaveSelectedBarClicked(controller())) {
+					return;
+				}
 				auto &&list = Core::App().downloadManager().loadingList();
 				const auto guard = gsl::finally([] {
 					Core::App().downloadManager().clearIfFinished();
@@ -2488,7 +2570,9 @@ void Widget::refreshTopBars() {
 			_forumGroupCallBar->joinClicks()
 		) | rpl::on_next([=] {
 			if (peer->groupCall()) {
-				controller()->startOrJoinGroupCall(peer);
+				Tele::ConfirmGroupCall(controller()->uiShow(), peer, [=] {
+					controller()->startOrJoinGroupCall(peer);
+				});
 			}
 		}, _forumGroupCallBar->lifetime());
 
@@ -2626,14 +2710,14 @@ QPixmap Widget::grabForFolderSlideAnimation() {
 }
 
 void Widget::checkUpdateStatus() {
-	Expects(!Core::UpdaterDisabled());
-
 	if (_layout == Layout::Child) {
 		return;
 	}
 
 	using Checker = Core::UpdateChecker;
-	if (Checker().state() == Checker::State::Ready) {
+	if (Core::UpdaterDisabled()
+		? Tele::UpdateReady()
+		: (Checker().state() == Checker::State::Ready)) {
 		if (_updateTelegram) {
 			return;
 		}
@@ -2646,6 +2730,10 @@ void Widget::checkUpdateStatus() {
 			true);
 		_updateTelegram->show();
 		_updateTelegram->setClickedCallback([] {
+			if (Core::UpdaterDisabled()) {
+				Tele::RestartToUpdate();
+				return;
+			}
 			Core::checkReadyUpdate();
 			Core::Restart();
 		});
@@ -3042,8 +3130,7 @@ void Widget::escape(CancelSearchOptions options) {
 		} else if (controller()->activeChatEntryCurrent().key) {
 			controller()->content()->dialogsCancelled();
 		} else if (controller()->isPrimary()) {
-			const auto filters = &session().data().chatsFilters();
-			const auto &list = filters->list();
+			const auto &list = Tele::FolderTabs(&session());
 			const auto first = list.empty() ? FilterId() : list.front().id();
 			if (controller()->activeChatsFilterCurrent() != first) {
 				controller()->setActiveChatsFilter(first);
@@ -3114,6 +3201,9 @@ void Widget::loadMoreBlockedByDate() {
 }
 
 bool Widget::search(bool inCache, SearchRequestDelay delay) {
+	if (Tele::DialogsRegexSearch(this, _searchState)) {
+		return true;
+	}
 	_processingSearch = true;
 	const auto guard = gsl::finally([&] {
 		_processingSearch = false;
@@ -3140,7 +3230,10 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 		.start = true,
 		.peer = (inPeer != nullptr),
 	};
-	if (trimmed.isEmpty() && !fromPeer && inTags.empty()) {
+	if (trimmed.isEmpty()
+		&& !fromPeer
+		&& inTags.empty()
+		&& !Tele::DialogsSearchTypeChosen(this)) {
 		cancelSearchRequest();
 
 		// Otherwise inside first searchApplyEmpty we call searchMode(),
@@ -3173,7 +3266,8 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 		}
 		const auto process = currentSearchProcess();
 		const auto i = process->cache.find(query);
-		if (i != process->cache.end()) {
+		if (i != process->cache.end()
+			&& !Tele::DialogsSearchTypeCombines(this, fromPeer)) {
 			_searchQuery = query;
 			_searchQueryFrom = fromPeer;
 			_searchQueryTags = inTags;
@@ -3181,6 +3275,7 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 			_searchQueryCommunity = community;
 			_searchQueryFilter = filter;
 			_searchQueryFromArchive = fromArchive;
+			(void)Tele::DialogsSearchTypeTake(this, fromPeer);
 			process->nextRate = 0;
 			process->full = false;
 			_migratedProcess.full = false;
@@ -3194,7 +3289,8 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 		|| _searchQueryTab != tab
 		|| _searchQueryCommunity != community
 		|| _searchQueryFilter != filter
-		|| _searchQueryFromArchive != fromArchive) {
+		|| _searchQueryFromArchive != fromArchive
+		|| Tele::DialogsSearchTypeDirty(this)) {
 		const auto process = currentSearchProcess();
 		_searchQuery = query;
 		_searchQueryFrom = fromPeer;
@@ -3203,6 +3299,14 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 		_searchQueryCommunity = community;
 		_searchQueryFilter = filter;
 		_searchQueryFromArchive = fromArchive;
+		const auto typeFilter = Tele::DialogsSearchTypeTake(
+			this,
+			(_openedForum || !_searchState.inChat.sublist())
+				? fromPeer
+				: nullptr);
+		const auto typeLimit = Tele::DialogsSearchTypeLimit(
+			this,
+			kSearchPerPage);
 		process->nextRate = 0;
 		process->full = false;
 		_migratedProcess.full = false;
@@ -3215,7 +3319,10 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 			const auto sublist = _openedForum
 				? nullptr
 				: _searchState.inChat.sublist();
-			const auto fromPeer = sublist ? nullptr : _searchQueryFrom;
+			const auto fromPeer = (sublist
+				|| !Tele::DialogsSearchTypeSendsFrom(this))
+				? nullptr
+				: _searchQueryFrom;
 			const auto savedPeer = sublist
 				? sublist->sublistPeer().get()
 				: nullptr;
@@ -3243,12 +3350,12 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 								Data::ReactionToMTP
 							)),
 						MTP_int(topic ? topic->rootId() : 0),
-						MTP_inputMessagesFilterEmpty(),
+						typeFilter,
 						MTP_int(0), // min_date
 						MTP_int(0), // max_date
 						MTP_int(0), // offset_id
 						MTP_int(0), // add_offset
-						MTP_int(kSearchPerPage),
+						MTP_int(typeLimit),
 						MTP_int(0), // max_id
 						MTP_int(0), // min_id
 						MTP_long(0)) // hash
@@ -3263,6 +3370,13 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 				}).send();
 				process->queries.emplace(process->requestId, _searchQuery);
 				return process->requestId;
+			});
+			Tele::DialogsSearchTypeProbe(this, {
+				.peer = inPeer,
+				.query = _searchQuery,
+				.saved = savedPeer,
+				.tags = _searchQueryTags,
+				.topMsgId = topic ? topic->rootId() : MsgId(),
 			});
 		} else if (_searchState.tab == ChatSearchTab::PublicPosts) {
 			requestPublicPosts(true);
@@ -3426,6 +3540,9 @@ void Widget::searchTopics() {
 }
 
 void Widget::searchMore() {
+	if (Tele::DialogsRegexSearchMore(this)) {
+		return;
+	}
 	const auto process = currentSearchProcess();
 	if (process->requestId
 		|| _historiesRequest
@@ -3433,6 +3550,13 @@ void Widget::searchMore() {
 		return;
 	} else if (!process->full) {
 		if (const auto peer = searchInPeer()) {
+			if (!Tele::DialogsSearchTypeMore(this)) {
+				return;
+			}
+			const auto typeFilter = Tele::DialogsSearchTypeRequested(this);
+			const auto typeLimit = Tele::DialogsSearchTypeLimit(
+				this,
+				kSearchPerPage);
 			auto &histories = session().data().histories();
 			const auto topic = searchInTopic();
 			const auto type = Data::Histories::RequestType::History;
@@ -3440,7 +3564,10 @@ void Widget::searchMore() {
 			const auto sublist = _openedForum
 				? nullptr
 				: _searchState.inChat.sublist();
-			const auto fromPeer = sublist ? nullptr : _searchQueryFrom;
+			const auto fromPeer = (sublist
+				|| !Tele::DialogsSearchTypeSendsFrom(this))
+				? nullptr
+				: _searchQueryFrom;
 			const auto savedPeer = sublist
 				? sublist->sublistPeer().get()
 				: nullptr;
@@ -3470,12 +3597,12 @@ void Widget::searchMore() {
 								Data::ReactionToMTP
 							)),
 						MTP_int(topic ? topic->rootId() : 0),
-						MTP_inputMessagesFilterEmpty(),
+						typeFilter,
 						MTP_int(0), // min_date
 						MTP_int(0), // max_date
 						MTP_int(process->lastId),
 						MTP_int(0), // add_offset
-						MTP_int(kSearchPerPage),
+						MTP_int(typeLimit),
 						MTP_int(0), // max_id
 						MTP_int(0), // min_id
 						MTP_long(0)) // hash
@@ -3505,6 +3632,16 @@ void Widget::searchMore() {
 			requestMessages(false);
 		}
 	} else if (_searchInMigrated && !_migratedProcess.full) {
+		if (!Tele::DialogsSearchTypeMore(this)) {
+			return;
+		}
+		const auto typeFilter = Tele::DialogsSearchTypeRequested(this);
+		const auto typeLimit = Tele::DialogsSearchTypeLimit(
+			this,
+			kSearchPerPage);
+		const auto from = Tele::DialogsSearchTypeSendsFrom(this)
+			? _searchQueryFrom
+			: nullptr;
 		auto &histories = session().data().histories();
 		const auto type = Data::Histories::RequestType::History;
 		const auto history = _searchInMigrated;
@@ -3514,7 +3651,7 @@ void Widget::searchMore() {
 				.migrated = true,
 				.start = !_migratedProcess.lastId,
 			};
-			const auto flags = _searchQueryFrom
+			const auto flags = from
 				? MTP_flags(MTPmessages_Search::Flag::f_from_id)
 				: MTP_flags(0);
 			_migratedProcess.requestId = session().api().request(
@@ -3522,18 +3659,16 @@ void Widget::searchMore() {
 					flags,
 					_searchInMigrated->peer->input(),
 					MTP_string(_searchQuery),
-					(_searchQueryFrom
-						? _searchQueryFrom->input()
-						: MTP_inputPeerEmpty()),
+					(from ? from->input() : MTP_inputPeerEmpty()),
 					MTPInputPeer(), // saved_peer_id
 					MTPVector<MTPReaction>(), // saved_reaction
 					MTPint(), // top_msg_id
-					MTP_inputMessagesFilterEmpty(),
+					typeFilter,
 					MTP_int(0), // min_date
 					MTP_int(0), // max_date
 					MTP_int(_migratedProcess.lastId),
 					MTP_int(0), // add_offset
-					MTP_int(kSearchPerPage),
+					MTP_int(typeLimit),
 					MTP_int(0), // max_id
 					MTP_int(0), // min_id
 					MTP_long(0)) // hash
@@ -3661,6 +3796,11 @@ void Widget::searchReceived(
 		const MTPmessages_Messages &result,
 		not_null<SearchProcessState*> process,
 		bool cacheResults) {
+	if (type.peer
+		&& type.start
+		&& Tele::DialogsSearchTypeHold(this, result)) {
+		return;
+	}
 	const auto state = _inner->state();
 	if (!cacheResults
 		&& (state == WidgetState::Filtered)
@@ -3687,7 +3827,7 @@ void Widget::searchReceived(
 			return;
 		}
 	}
-	const auto inject = (type.start && !type.posts && !type.migrated)
+	auto inject = (type.start && !type.posts && !type.migrated)
 		? *_singleMessageSearch.lookup(_searchQuery)
 		: nullptr;
 	if (type.start) {
@@ -3752,11 +3892,44 @@ void Widget::searchReceived(
 		process->full = true;
 		return std::vector<not_null<HistoryItem*>>();
 	});
-	_inner->searchReceived(messages, inject, type, fullCount);
+	const auto requestId = process->requestId;
+	const auto query = _searchQuery;
+	Tele::Scripting::InterceptDialogsSearch(
+		&session(),
+		query,
+		searchInPeer(),
+		std::move(messages),
+		inject,
+		crl::guard(this, [=](
+				std::vector<not_null<HistoryItem*>> list,
+				HistoryItem *injected) {
+			if (process->requestId != requestId || _searchQuery != query) {
+				return;
+			}
+			auto count = fullCount;
+			const auto local = (type.peer || type.migrated)
+				? Tele::DialogsSearchTypeReceived(
+					this,
+					list,
+					injected,
+					count,
+					type.migrated,
+					process->full
+						&& (type.migrated
+							|| !_searchInMigrated
+							|| _migratedProcess.full))
+				: Tele::SearchTypeReceived();
+			if (!local.defer) {
+				_inner->searchReceived(list, injected, type, count);
+			}
 
-	process->requestId = 0;
-	listScrollUpdated();
-	update();
+			process->requestId = 0;
+			listScrollUpdated();
+			update();
+			if (local.more) {
+				crl::on_main(this, [=] { searchMore(); });
+			}
+		}));
 }
 
 void Widget::peerSearchReceived(Api::PeerSearchResult result) {
@@ -3783,7 +3956,14 @@ void Widget::searchFailed(
 		SearchRequestType type,
 		const MTP::Error &error,
 		not_null<SearchProcessState*> process) {
-	if (error.type() == u"SEARCH_QUERY_EMPTY"_q) {
+	if (type.peer
+		&& type.start
+		&& Tele::DialogsSearchTypeHoldFailed(this)) {
+		return;
+	} else if (error.type() == u"SEARCH_QUERY_EMPTY"_q
+		|| error.type() == u"INPUT_FILTER_INVALID"_q
+		|| ((type.peer || type.migrated)
+			&& Tele::DialogsSearchTypeLocal(this))) {
 		searchApplyEmpty(type, process);
 	} else {
 		process->requestId = 0;
@@ -4382,7 +4562,8 @@ bool Widget::applySearchState(SearchState state) {
 
 	const auto searchCleared = state.query.isEmpty()
 		&& !state.fromPeer
-		&& state.tags.empty();
+		&& state.tags.empty()
+		&& !Tele::DialogsSearchTypeChosen(this);
 	if (searchCleared
 		|| inChatChanged
 		|| communityChanged
@@ -4406,6 +4587,10 @@ bool Widget::applySearchState(SearchState state) {
 		setSearchQuery(_searchState.query);
 	}
 	_inner->applySearchState(_searchState);
+	Tele::Scripting::DialogsSearchChanged(
+		this,
+		_searchState.query,
+		_searchState.inChat.peer());
 	updateCommunityOverlaysVisibility();
 
 	if (!_postponeProcessSearchFocusChange) {
@@ -4460,6 +4645,7 @@ void Widget::clearSearchCache(bool clearPosts) {
 	_searchQuery = QString();
 	_searchQueryFrom = nullptr;
 	_searchQueryTags.clear();
+	Tele::DialogsSearchTypeInvalidate(this);
 	if (clearPosts) {
 		_postsProcess.cache.clear();
 		const auto queries = base::take(_postsProcess.queries);
@@ -4676,6 +4862,8 @@ void Widget::updateSearchFromVisibility(bool fast) {
 		}
 		_search->setAdditionalMargins(additional);
 	}
+	Tele::DialogsSearchTypeState(this, _searchState);
+	Tele::DialogsRegexState(this, _searchState);
 }
 
 void Widget::updateControlsGeometry() {
@@ -4791,6 +4979,8 @@ void Widget::updateControlsGeometry() {
 	putBottomButton(_updateTelegram);
 	putBottomButton(_downloadBar);
 	putBottomButton(_loadMoreChats);
+	auto regexBottom = Tele::DialogsRegexBottom(this);
+	putBottomButton(regexBottom);
 	if (_connecting) {
 		_connecting->setBottomSkip(bottomSkip);
 	}
@@ -5091,6 +5281,7 @@ void Widget::cancelSearchRequest() {
 	session().api().request(base::take(_postsProcess.requestId)).cancel();
 	session().data().histories().cancelRequest(
 		base::take(_historiesRequest));
+	Tele::DialogsSearchTypeCancel(this);
 }
 
 PeerData *Widget::searchInPeer() const {
@@ -5179,6 +5370,7 @@ bool Widget::cancelSearch(CancelSearchOptions options) {
 		}
 	}
 	cancelSearchRequest();
+	Tele::DialogsSearchTypeReset(this);
 	auto updatedState = _searchState;
 	const auto clearingQuery = clearingSuggestionsQuery
 		|| !updatedState.query.isEmpty();

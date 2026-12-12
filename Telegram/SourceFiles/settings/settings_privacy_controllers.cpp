@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/sections/settings_privacy_security.h"
+#include "tele/tele_streamer_mode.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
@@ -459,7 +460,7 @@ std::unique_ptr<PeerListRow> BlockedBoxController::createRow(
 		const auto user = peer->asUser();
 		if (!user) {
 			return tr::lng_group_status(tr::now);
-		} else if (!user->phone().isEmpty()) {
+		} else if (!Tele::StreamerPhone(user->phone()).isEmpty()) {
 			return Ui::FormatPhone(user->phone());
 		} else if (!user->username().isEmpty()) {
 			return '@' + user->username();

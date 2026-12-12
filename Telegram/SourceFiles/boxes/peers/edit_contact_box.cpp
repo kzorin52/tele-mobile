@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/emoji_button.h"
 #include "ui/controls/emoji_button_factory.h"
 #include "ui/controls/userpic_button.h"
+#include "tele/tele_streamer_mode.h"
 #include "ui/text/format_values.h" // Ui::FormatPhone
 #include "ui/text/text_entity.h"
 #include "ui/widgets/fields/input_field.h"
@@ -305,7 +306,7 @@ void Controller::setupCover() {
 			_box,
 			_window,
 			_user,
-			(_phone.isEmpty()
+			Tele::StreamerPhoneValue(_phone.isEmpty()
 				? tr::lng_contact_mobile_hidden()
 				: rpl::single(Ui::FormatPhone(_phone)))),
 		style::margins());

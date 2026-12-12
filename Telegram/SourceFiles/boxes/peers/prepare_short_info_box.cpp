@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
+#include "tele/tele_streamer_mode.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/delayed_activation.h" // PreventDelayedActivation
@@ -119,7 +121,7 @@ void Preload(
 				? peer->userpicPhotoOrigin()
 				: Data::FileOriginUserPhoto(peerToUser(peer->id), photo->id);
 			state->photoPreloads.push_back(photo->createMediaView());
-			if (photo->hasVideo()) {
+			if (photo->hasVideo() && !::Tele::StaticUserpicsChats()) {
 				state->photoPreloads.back()->videoWanted(
 					Data::PhotoSize::Large,
 					origin);
@@ -151,7 +153,7 @@ void ProcessFullPhoto(
 		not_null<PhotoData*> photo) {
 	using PhotoSize = Data::PhotoSize;
 	const auto current = (peer->userpicPhotoId() == photo->id);
-	const auto video = photo->hasVideo();
+	const auto video = photo->hasVideo() && !::Tele::StaticUserpicsChats();
 	const auto originCurrent = peer->userpicPhotoOrigin();
 	const auto originOther = peer->isUser()
 		? Data::FileOriginUserPhoto(peerToUser(peer->id), photo->id)
@@ -230,7 +232,9 @@ void ProcessFullPhoto(
 			.channelLink = (hasChannel
 				? channel->session().createInternalLinkFull(channelUsername)
 				: QString()),
-			.phone = user ? Ui::FormatPhone(user->phone()) : QString(),
+			.phone = (user
+				? Ui::FormatPhone(Tele::StreamerPhone(user->phone()))
+				: QString()),
 			.link = ((user || username.isEmpty())
 				? QString()
 				: peer->session().createInternalLinkFull(username)),

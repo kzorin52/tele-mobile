@@ -15,6 +15,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "lang/lang_keys.h"
 #include "media/stories/media_stories_controller.h"
+#include "tele/tele_peer_id.h"
+#include "tele/tele_volumes.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/layers/box_content.h"
 #include "ui/text/custom_emoji_helper.h"
@@ -268,6 +270,10 @@ struct MadePrivacyBadge {
 			+ ' '
 			+ tr::lng_edited(tr::now));
 	}
+	result.text = Tele::AppendDc(
+		result.text,
+		data.dc,
+		' ' + Ui::kQBullet + ' ');
 	if (data.fromPeer || !data.repostFrom.isEmpty()) {
 		result.text = Ui::kQBullet + ' ' + result.text;
 	}
@@ -888,10 +894,9 @@ void Header::rebuildVolumeControls(
 		updateVolumeIcon();
 	});
 	slider->setValue(_controller->currentVolume());
-	_controller->volumeChanges(
-	) | rpl::on_next([=](float64 volume) {
+	Tele::PlaybackVolumeChanges() | rpl::on_next([=] {
 		if (!slider->isChanging()) {
-			slider->setValue(volume);
+			slider->setValue(_controller->currentVolume());
 		}
 		updateVolumeIcon();
 	}, slider->lifetime());

@@ -22,6 +22,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "tele/tele_composer_editing.h"
+#include "tele/tele_link_rewrites.h"
+#include "tele/tele_send_files.h"
+#include "ui/chat/attach/attach_send_files_way.h"
 #include "core/file_utilities.h"
 #include "core/mime_type.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -46,6 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h"
 #include "storage/localimageloader.h" // SendMediaType
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_live_markdown.h"
 #include "ui/chat/attach/attach_item_single_file_preview.h"
 #include "ui/chat/attach/attach_item_single_media_preview.h"
 #include "ui/chat/attach/attach_single_file_preview.h"
@@ -266,7 +271,7 @@ EditCaptionBox::EditCaptionBox(
 	Expects(item->allowsEditMedia());
 
 	_asFile = !AlbumTypeCompressed(_albumType);
-	_sendLargePhotos = Core::App().settings().sendFilesWay().sendLargePhotos();
+	_sendLargePhotos = Tele::DefaultSendFilesWay().sendLargePhotos();
 
 	_mediaEditManager.start(item, spoilered, invertCaption);
 
@@ -579,6 +584,7 @@ void EditCaptionBox::rebuildPreview() {
 }
 
 void EditCaptionBox::setupField() {
+	Tele::SetupComposerEditing(_field.get());
 	const auto peer = _historyItem->history()->peer;
 	const auto allow = [=](not_null<DocumentData*> emoji) {
 		return Data::AllowEmojiWithoutPremium(peer, emoji);
@@ -593,6 +599,7 @@ void EditCaptionBox::setupField() {
 		},
 		.allowPremiumEmoji = allow,
 	});
+	Tele::SetupLiveQuotes(_field.get());
 	setupFieldAutocomplete();
 	Ui::Emoji::SuggestionsController::Init(
 		getDelegate()->outerContainer(),
@@ -614,7 +621,7 @@ void EditCaptionBox::setupField() {
 	) | rpl::on_next([=] {
 		captionResized();
 	}, _field->lifetime());
-	_field->setMimeDataHook([=](
+	_field->setMimeDataHook(Tele::WithLinkRewrites(_field.get(), [=](
 			not_null<const QMimeData*> data,
 			Ui::InputField::MimeAction action) {
 		if (action == Ui::InputField::MimeAction::Check) {
@@ -628,7 +635,7 @@ void EditCaptionBox::setupField() {
 			return fileFromClipboard(data);
 		}
 		Unexpected("Action in MimeData hook.");
-	});
+	}));
 
 	_aiButton = Ui::SetupCaptionAiButton({
 		.parent = this,
@@ -697,7 +704,7 @@ void EditCaptionBox::setInitialText() {
 	_field->setTextCursor(cursor);
 
 	_checkChangedTimer.setCallback([=] {
-		if (_field->getTextWithAppliedMarkdown() == _initialText
+		if (Tele::LiveMarkdownText(_field.get()) == _initialText
 			&& _preparedList.files.empty()) {
 			setCloseByOutsideClick(true);
 		}
@@ -1304,7 +1311,7 @@ void EditCaptionBox::save() {
 		return;
 	}
 
-	const auto textWithTags = _field->getTextWithAppliedMarkdown();
+	const auto textWithTags = Tele::LiveMarkdownText(_field.get());
 	if (!validateLength(textWithTags.text)) {
 		return;
 	}
@@ -1343,7 +1350,7 @@ void EditCaptionBox::save() {
 		_controller->session().api().editMedia(
 			std::move(_preparedList),
 			(compressed ? SendMediaType::Photo : SendMediaType::File),
-			_field->getTextWithAppliedMarkdown(),
+			Tele::LiveMarkdownText(_field.get()),
 			action);
 		closeAfterSave();
 		return;

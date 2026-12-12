@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "tele/tele_export_forum.h"
+
 class PeerData;
 
 namespace Ui {
@@ -38,6 +40,9 @@ public:
 		not_null<PeerData*> peer,
 		MsgId topicRootId,
 		const QString &topicTitle);
+	void startForum(
+		not_null<PeerData*> peer,
+		std::vector<Tele::ExportForumTopic> topics);
 
 	[[nodiscard]] rpl::producer<View::PanelController*> currentView() const;
 	[[nodiscard]] bool inProgress() const;

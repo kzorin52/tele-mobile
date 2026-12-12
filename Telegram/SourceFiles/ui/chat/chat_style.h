@@ -30,6 +30,10 @@ namespace Iv {
 struct RichPage;
 } // namespace Iv
 
+namespace Iv::Markdown {
+struct RichBlockQuoteTarget;
+} // namespace Iv::Markdown
+
 namespace style {
 struct TwoIconButton;
 struct ScrollArea;
@@ -202,9 +206,10 @@ struct ChatPaintRichQuote {
 	std::shared_ptr<const Iv::RichPage> page;
 	int from = 0;
 	int till = 0;
+	std::shared_ptr<const Iv::Markdown::RichBlockQuoteTarget> blocks;
 
 	explicit operator bool() const {
-		return page && (from < till);
+		return blocks || (page && (from < till));
 	}
 };
 
@@ -306,6 +311,7 @@ struct ChatPaintContext {
 	bool skipSelectionCheck = false;
 	bool outbg = false;
 	bool paused = false;
+	bool passiveMedia = false;
 
 };
 

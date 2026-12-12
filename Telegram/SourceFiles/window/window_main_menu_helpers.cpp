@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
+#include "tele/tele_side_menu.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/popup_menu.h"
@@ -272,6 +273,10 @@ not_null<Ui::SettingsButton*> AddMyChannelsBox(
 				tr::now),
 			[=] { controller->uiShow()->showBox(Box(myChannelsBox)); },
 			chats ? &st::menuIconGroups : &st::menuIconChannel);
+		Tele::AddSideMenuRowActions(
+			menu->get(),
+			chats ? u"new_group"_q : u"new_channel"_q,
+			controller);
 		(*menu)->popup(QCursor::pos());
 	});
 
@@ -351,6 +356,10 @@ void SetupMenuBots(
 						tr::lng_bot_remove_from_menu(tr::now),
 						[=] { bots->removeFromMenu(show, user); },
 						&st::menuIconDelete);
+					Tele::AddSideMenuRowActions(
+						menu->get(),
+						u"bots"_q,
+						controller);
 					(*menu)->popup(QCursor::pos());
 				}
 			}, button->lifetime());

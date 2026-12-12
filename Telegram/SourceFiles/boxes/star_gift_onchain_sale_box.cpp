@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_panel.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_session_served.h"
+#include "tele/tele_local_password.h"
 
 #include "styles/style_layers.h"
 #include "styles/style_wallet.h"
@@ -883,6 +884,11 @@ void ShowOnchainGiftSellBox(
 		|| !gift
 		|| !CheckSaleEntry(show, *gift)) {
 		return;
+	} else if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::SellGifts,
+			[=] { ShowOnchainGiftSellBox(show, gift, st); })) {
+		return;
 	} else if (Data::UniqueGiftOnSale(*gift) && !gift->fixedSale) {
 		ShowUnlistFirst(show, gift, {});
 		return;
@@ -957,6 +963,11 @@ void ShowOwnGiftUnlistBox(
 		std::shared_ptr<Data::UniqueGift> gift,
 		Data::SavedStarGiftId savedId) {
 	if (!show || !show->valid() || !gift) {
+		return;
+	} else if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::SellGifts,
+			[=] { ShowOwnGiftUnlistBox(show, gift, savedId); })) {
 		return;
 	} else if (!gift->onchainSale) {
 		const auto name = Data::UniqueGiftName(*gift);

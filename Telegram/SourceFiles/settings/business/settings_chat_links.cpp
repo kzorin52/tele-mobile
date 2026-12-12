@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "settings/business/settings_recipients_helper.h"
+#include "tele/tele_streamer_mode.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/emoji_button.h"
 #include "ui/toast/toast.h"
@@ -793,9 +794,14 @@ void ChatLinks::setupContent(
 				tr::marked)
 			: tr::link(links[0], "https://" + links[0]);
 	};
-	auto links = !username.isEmpty()
-		? make({ username, '+' + self->phone() })
-		: make({ '+' + self->phone() });
+	const auto phone = Tele::StreamerPhone(self->phone());
+	auto links = (username.isEmpty() && phone.isEmpty())
+		? tr::marked(tr::lng_info_mobile_hidden(tr::now))
+		: phone.isEmpty()
+		? make({ username })
+		: !username.isEmpty()
+		? make({ username, '+' + phone })
+		: make({ '+' + phone });
 	auto label = object_ptr<Ui::FlatLabel>(
 		content,
 		tr::lng_chat_links_footer(

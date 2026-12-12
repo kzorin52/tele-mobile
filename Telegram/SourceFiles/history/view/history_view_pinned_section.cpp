@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
+#include "tele/tele_save_selected.h"
 #include "ui/chat/chat_style.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/buttons.h"
@@ -196,6 +197,14 @@ PinnedWidget::PinnedWidget(
 	_topBar->forwardSelectionRequest(
 	) | rpl::on_next([=] {
 		confirmForwardSelected();
+	}, _topBar->lifetime());
+	_topBar->teleSaveSelectionRequest(
+	) | rpl::on_next([=](not_null<QWidget*> button) {
+		Tele::ShowSaveSelectedMenu(
+			button,
+			this->controller(),
+			_inner->getSelectedIds(),
+			crl::guard(this, [=] { clearSelected(); }));
 	}, _topBar->lifetime());
 	_topBar->clearSelectionRequest(
 	) | rpl::on_next([=] {
@@ -805,6 +814,7 @@ void PinnedWidget::listSelectionChanged(SelectedItems &&items) {
 			++state.canForwardCount;
 		}
 	}
+	state.teleSaveCount = Tele::CountSaveSelected(&session(), items);
 	_topBar->showSelected(state);
 }
 

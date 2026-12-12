@@ -1536,13 +1536,12 @@ void FillComplexOverlayRect(
 		return;
 	}
 
-	const auto ratio = style::DevicePixelRatio();
 	const auto fillCorner = [&](int left, int top, int index) {
 		p.drawPixmap(left, top, pix[index]);
 	};
 	const auto cornerSize = [&](int index) {
 		const auto &p = pix[index];
-		return p.isNull() ? 0 : p.width() / ratio;
+		return p.isNull() ? 0 : p.width() / int(p.devicePixelRatio());
 	};
 	const auto verticalSkip = [&](int left, int right) {
 		return std::max(cornerSize(left), cornerSize(right));

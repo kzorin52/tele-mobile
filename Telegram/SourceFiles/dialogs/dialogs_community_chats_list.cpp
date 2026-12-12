@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "main/main_session.h"
+#include "tele/tele_list_previews.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_dialogs.h"
@@ -28,7 +29,9 @@ namespace {
 [[nodiscard]] const style::DialogRow &ComputeCommunityInfoSt(
 		not_null<const Row*> row) {
 	const auto &base = Row::ComputeSt(row->entry(), FilterId());
-	if (&base == &st::taggedForumDialogRow) {
+	if (::Tele::CompactListRow(base)) {
+		return base;
+	} else if (&base == &st::taggedForumDialogRow) {
 		return st::communityInfoTaggedForumDialogRow;
 	} else if (&base == &st::forumDialogRow) {
 		return st::communityInfoForumDialogRow;

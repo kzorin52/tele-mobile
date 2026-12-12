@@ -71,6 +71,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localimageloader.h"
 #include "storage/storage_account.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/tele_drafts_compose.h"
+#include "tele/tele_local_drafts.h"
+#include "tele/tele_options.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/controls/location_picker.h"
@@ -606,6 +609,14 @@ public:
 				monoforumPeerId);
 			if (const auto entry = LookupComposeThreadEntry(composeKey)) {
 				if (const auto existing = entry->articleSession.lock()) {
+					if (options.initialPaste
+						&& existing->_editor
+						&& ::Tele::MultiQuote()) {
+						existing->_editor->activateInitialNodeAtEnd();
+						existing->_composeOptions.initialPaste
+							= std::move(options.initialPaste);
+						existing->applyInitialPaste();
+					}
 					existing->focusWindow();
 					return;
 				}
@@ -1073,6 +1084,21 @@ private:
 		}
 		if (showDetachedScheduleBox()) {
 			return false;
+		} else if (_mode == Mode::Compose
+			&& _composeAction
+			&& _composeThreadKey
+			&& !detachedCompose()) {
+			const auto saved = Tele::SaveEditedRichDraft(
+				_composeAction->history,
+				_composeThreadKey->draftKey.topicRootId(),
+				_composeThreadKey->draftKey.monoforumPeerId(),
+				_state->richPage());
+			if (saved) {
+				if (*saved) {
+					cancelRichDraftAutosave();
+				}
+				return *saved;
+			}
 		}
 		auto simple = SerializeAsSimple(_state->richPage(), _session);
 		const auto weak = base::make_weak(this);
@@ -4477,6 +4503,9 @@ void ArticleSession::saveRichDraftNow() {
 		&*prepared);
 	if (!cloudDraft) {
 		return;
+	} else if (::Tele::KeepsDraftsLocally(thread)) {
+		_richDraftAutosaveRetryPending = false;
+		return;
 	}
 	_richDraftAutosaveRetryPending = (_session->api().saveDraftToCloud(
 		not_null{ thread },
@@ -4485,7 +4514,11 @@ void ArticleSession::saveRichDraftNow() {
 
 void ArticleSession::startCloseWithDraftSave() {
 	if (_closeDraftSaveActive) {
-		return;
+		if (_closeDraftSaveBox) {
+			return;
+		}
+		// The box was dismissed without an answer: that was a cancel.
+		cancelCloseWithDraftSave(_closeDraftSaveGeneration);
 	}
 	_closeDraftSaveActive = true;
 	_closeDraftSaveWaiting = false;
@@ -4532,6 +4565,9 @@ void ArticleSession::saveRichDraftForClose(uint64 generation) {
 		&*prepared);
 	if (!cloudDraft) {
 		closeWithDraftSaveFailed(generation);
+		return;
+	} else if (::Tele::KeepsDraftsLocally(thread)) {
+		closeWithDraftSaveDone(generation);
 		return;
 	}
 	_closeDraftSaveWaiting = false;

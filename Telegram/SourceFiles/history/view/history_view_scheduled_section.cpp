@@ -63,6 +63,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
+#include "tele/tele_silent.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 
@@ -282,6 +283,7 @@ ScheduledWidget::ScheduledWidget(
 		_inner->setEmptyInfoWidget(std::move(emptyInfo));
 	}
 	setupComposeControls();
+	_composeControls->setupTeleDocked();
 	Window::SetupSwipeBackSection(this, _scroll, _inner);
 }
 
@@ -477,6 +479,10 @@ void ScheduledWidget::setupComposeControls() {
 			messageToSend.textWithTags = data.caption;
 			sendExistingDocument(document, std::move(messageToSend));
 		});
+		if (data.options.scheduled) {
+			callback(data.options);
+			return;
+		}
 		controller()->show(
 			PrepareScheduleBox(this, _show, sendMenuDetails(), callback));
 	}, lifetime());
@@ -641,6 +647,8 @@ bool ScheduledWidget::confirmSendingFiles(
 		return true;
 	} else if (showSendingFilesError(list)) {
 		return false;
+	} else if (_composeControls->teleDockFiles(list)) {
+		return true;
 	}
 
 	auto box = Box<SendFilesBox>(
@@ -1024,7 +1032,7 @@ void ScheduledWidget::sendInlineResult(
 	action.generateLocal = true;
 	session().api().sendInlineResult(
 		bot,
-		result.get(),
+		result,
 		action,
 		std::nullopt);
 
@@ -1051,6 +1059,7 @@ SendMenu::Details ScheduledWidget::sendMenuDetails() const {
 		.barePeerId = _history->peer->id.value,
 		.bareTopicRootId = _forumTopic ? _forumTopic->rootId().bare : 0,
 		.effectAllowed = effectAllowed,
+		.silentByDefault = Tele::SilentChatChoice(_history->peer),
 	};
 }
 
@@ -1654,7 +1663,7 @@ bool ScheduledWidget::showMessage(
 	}();
 	const auto position = message->position();
 	const auto originId = originItem ? originItem->fullId() : FullMsgId();
-	if (params.highlight.richQuote) {
+	if (params.highlight.richQuote || params.highlight.richBlockQuote) {
 		_inner->showAtPosition(
 			position,
 			params,

@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/section_widget.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_profile_photo_bg.h"
 
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
@@ -374,7 +375,7 @@ void LayerWidget::paintEvent(QPaintEvent *e) {
 		if (clip.intersects(bottom)) {
 			if (const auto rounding = _contentWrap->bottomSkipRounding()) {
 				rounding->paint(p, rect(), RectPart::FullBottom);
-			} else {
+			} else if (!Tele::PaintProfilePhotoBgStrip(p, this, bottom, true)) {
 				Ui::FillRoundRect(p, bottom, st::boxBg, {
 					.p = { QPixmap(), QPixmap(), corners.p[2], corners.p[3] }
 				});
@@ -384,6 +385,13 @@ void LayerWidget::paintEvent(QPaintEvent *e) {
 		const auto rounding = _contentWrap->bottomSkipRounding();
 		const auto &color = rounding ? rounding->color() : st::boxBg;
 		p.fillRect(0, height() - radius, width(), radius, color);
+		if (!rounding) {
+			Tele::PaintProfilePhotoBgStrip(
+				p,
+				this,
+				QRect(0, height() - radius, width(), radius),
+				false);
+		}
 	}
 	if (_contentWrap->animatingShow()) {
 		const auto top = QRect{ 0, 0, width(), radius };

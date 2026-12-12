@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/dynamic_image.h"
 #include "ui/painter.h"
+#include "tele/tele_collectible_price.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -50,7 +51,9 @@ namespace {
 	return langDateTime(base::unixtime::parse(date));
 }
 
-[[nodiscard]] TextWithEntities FormatPrice(const CollectibleInfo &info) {
+[[nodiscard]] TextWithEntities FormatPrice(
+		const CollectibleInfo &info,
+		const QString &fiat) {
 	auto minor = Info::ChannelEarn::MinorPart(info.cryptoAmount);
 	if (minor.size() == 1 && minor.at(0) == '.') {
 		minor += '0';
@@ -64,7 +67,6 @@ namespace {
 		: TextWithEntities{ ('{'
 			+ info.cryptoCurrency + ':' + QString::number(info.cryptoAmount)
 			+ '}') };
-	const auto fiat = Ui::FillAmountAndCurrency(info.amount, info.currency);
 	return Ui::Text::Wrapped(
 		price,
 		EntityType::Bold
@@ -219,21 +221,25 @@ void CollectibleInfoBox(
 
 	box->addRow(MakeOwnerCell(box, info), st::collectibleOwnerPadding);
 
-	const auto text = ((type == CollectibleType::Phone)
-		? tr::lng_collectible_phone_info
-		: tr::lng_collectible_username_info)(
-			tr::now,
-			lt_date,
-			TextWithEntities{ FormatDate(info.date) },
-			lt_price,
-			FormatPrice(info),
-			tr::rich);
+	const auto text = [=](const QString &fiat) {
+		return ((type == CollectibleType::Phone)
+			? tr::lng_collectible_phone_info
+			: tr::lng_collectible_username_info)(
+				tr::now,
+				lt_date,
+				TextWithEntities{ FormatDate(info.date) },
+				lt_price,
+				FormatPrice(info, fiat),
+				tr::rich);
+	};
 	const auto label = box->addRow(
 		object_ptr<Ui::FlatLabel>(box, st::collectibleInfo),
 		st::collectibleInfoPadding,
 		style::al_top);
 	label->setAttribute(Qt::WA_TransparentForMouseEvents);
-	label->setMarkedText(text);
+	Tele::CollectibleFiatValue(info) | rpl::on_next([=](const QString &fiat) {
+		label->setMarkedText(text(fiat));
+	}, label->lifetime());
 
 	const auto more = box->addRow(
 		object_ptr<Ui::RoundButton>(

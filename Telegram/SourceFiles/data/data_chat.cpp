@@ -19,6 +19,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "history/history.h"
 #include "main/main_session.h"
+#include "tele/scripting/tele_script_peers.h"
+#include "tele/tele_invisible.h"
 
 namespace {
 
@@ -109,7 +111,13 @@ bool ChatData::anyoneCanAddMembers() const {
 }
 
 void ChatData::setName(const QString &newName) {
-	updateNameDelayed(newName.isEmpty() ? name() : newName, {}, {});
+	const auto shown = Tele::ApplyInvisibleName(
+		this,
+		Tele::Scripting::OverrideName(
+			this,
+			newName.isEmpty() ? name() : newName),
+		QString());
+	updateNameDelayed(shown, {}, {});
 }
 
 void ChatData::applyEditAdmin(not_null<UserData*> user, bool isAdmin) {

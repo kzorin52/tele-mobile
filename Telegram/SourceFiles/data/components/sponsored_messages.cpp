@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "tele/tele_options.h"
 #include "ui/chat/sponsored_message_bar.h"
 
 namespace Data {
@@ -61,6 +62,13 @@ SponsoredMessages::SponsoredMessages(not_null<Main::Session*> session)
 			clear();
 		}
 	}, _lifetime);
+	Tele::HideSponsoredValue(
+	) | rpl::filter(rpl::mappers::_1) | rpl::on_next([=] {
+		for (const auto &request : base::take(_requests)) {
+			_session->api().request(request.second.requestId).cancel();
+		}
+		base::take(_data);
+	}, _teleLifetime);
 }
 
 SponsoredMessages::~SponsoredMessages() {
@@ -300,7 +308,9 @@ HistoryItem *SponsoredMessages::injectItem(
 }
 
 bool SponsoredMessages::canHaveFor(not_null<History*> history) const {
-	if (history->peer->isChannel()) {
+	if (Tele::HideSponsored()) {
+		return false;
+	} else if (history->peer->isChannel()) {
 		return true;
 	} else if (const auto user = history->peer->asUser()) {
 		return user->isBot();
@@ -309,7 +319,8 @@ bool SponsoredMessages::canHaveFor(not_null<History*> history) const {
 }
 
 bool SponsoredMessages::canHaveFor(not_null<HistoryItem*> item) const {
-	return item->history()->peer->isBroadcast()
+	return !Tele::HideSponsored()
+		&& item->history()->peer->isBroadcast()
 		&& item->isRegular();
 }
 

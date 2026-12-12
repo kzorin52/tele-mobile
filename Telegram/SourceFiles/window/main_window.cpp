@@ -47,6 +47,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_saved_windows.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_app_icons.h"
+#include "tele/tele_demo.h"
+#include "tele/tele_options.h"
+#include "tele/tele_title.h"
+#include "tele/tele_window_size.h"
 
 #include "styles/style_dialogs.h" // ChildSkip().x() for new child windows.
 #include "styles/style_window.h"
@@ -146,11 +151,17 @@ const char kOptionNewWindowsSizeAsFirst[] = "new-windows-size-as-first";
 const char kOptionDisableTouchbar[] = "touchbar-disabled";
 
 const QImage &Logo() {
+	if (const auto custom = Tele::CustomAppLogo()) {
+		return *custom;
+	}
 	static const auto result = QImage(u":/gui/art/logo_256.png"_q);
 	return result;
 }
 
 const QImage &LogoNoMargin() {
+	if (const auto custom = Tele::CustomAppLogoNoMargin()) {
+		return *custom;
+	}
 	static const auto result = QImage(u":/gui/art/logo_256_no_margin.png"_q);
 	return result;
 }
@@ -221,6 +232,9 @@ QIcon CreateSupportIcon(Main::Session *session) {
 
 QIcon CreateIcon(Main::Session *session, bool returnNullIfDefault) {
 	const auto supportIcon = CreateSupportIcon(session);
+	if (supportIcon.isNull() && Tele::CustomAppLogo()) {
+		return QIcon(Ui::PixmapFromImage(base::duplicate(Logo())));
+	}
 	if (!supportIcon.isNull() || returnNullIfDefault) {
 		return supportIcon;
 	}
@@ -588,9 +602,16 @@ void MainWindow::init() {
 		}, lifetime());
 	}
 	refreshTitleWidget();
-	if constexpr (Core::BuildIsCanary) {
-		setupCanaryTitleLabel();
-	}
+	setupCanaryTitleLabel();
+	Tele::WindowTitleChanges(
+		&controller()
+	) | rpl::skip(1) | rpl::on_next([=] {
+		updateTitle();
+	}, lifetime());
+	Tele::SmallWindowChanges(
+	) | rpl::on_next([=] {
+		updateMinimumSize();
+	}, lifetime());
 
 	updateTitle();
 	updateWindowIcon();
@@ -674,9 +695,11 @@ void MainWindow::activate() {
 	bool wasHidden = !isVisible();
 	setWindowState(windowState() & ~Qt::WindowMinimized);
 	setVisible(true);
-	Platform::ActivateThisProcess();
-	raise();
-	activateWindow();
+	if (!Tele::Demo::Active()) {
+		Platform::ActivateThisProcess();
+		raise();
+		activateWindow();
+	}
 	controller().updateIsActiveFocus();
 	if (wasHidden) {
 		if (const auto session = sessionController()) {
@@ -694,7 +717,7 @@ void MainWindow::updatePalette() {
 }
 
 int MainWindow::computeMinWidth() const {
-	auto result = st::windowMinWidth;
+	auto result = Tele::WindowMinWidth(st::windowMinWidth);
 	if (_rightColumn) {
 		result += _rightColumn->width();
 	}
@@ -716,7 +739,9 @@ int MainWindow::computeMinHeight() const {
 		_screenReaderBar->resizeToWidth(st::windowMinWidth);
 		return _screenReaderBar->height();
 	}();
-	return outdated + screenReader + st::windowMinHeight;
+	return outdated
+		+ screenReader
+		+ Tele::WindowMinHeight(st::windowMinHeight);
 }
 
 void MainWindow::refreshTitleWidget() {
@@ -741,7 +766,13 @@ void MainWindow::setupCanaryTitleLabel() {
 	const auto label = Ui::CreateTitleSubWidget(
 		title,
 		st::titleSubWidgetStyle,
-		rpl::single(Core::CanaryTitleLabel()),
+		Tele::TitleTextValue(
+			&controller()
+		) | rpl::after_next([=](const QString &) {
+			if (title->isHidden()) {
+				updateTitle();
+			}
+		}),
 		layout->value(
 		) | rpl::map([](const Ui::Platform::TitleLayout &layout) {
 			return layout.onLeft() ? style::al_right : style::al_left;
@@ -756,11 +787,10 @@ void MainWindow::setupCanaryTitleLabel() {
 }
 
 QString MainWindow::nativeTitleSuffix() const {
-	if constexpr (Core::BuildIsCanary) {
-		const auto title = titleWidget();
-		if (!title || title->isHidden()) {
-			return u" \u2022 "_q + Core::CanaryTitleLabel();
-		}
+	const auto title = titleWidget();
+	const auto label = Tele::TitleText(&controller());
+	if (!label.isEmpty() && (!title || title->isHidden())) {
+		return u" \u2022 "_q + label;
 	}
 	return QString();
 }
@@ -970,10 +1000,14 @@ void MainWindow::updateTitle() {
 	if (Core::Quitting()) {
 		return;
 	}
+	if (const auto custom = Tele::WindowTitleText(&controller())) {
+		setTitle(*custom);
+		return;
+	}
 
 	const auto suffix = nativeTitleSuffix();
 	const auto settings = Core::App().settings().windowTitleContent();
-	const auto locked = Core::App().passcodeLocked();
+	const auto locked = Tele::WindowTitleLocked();
 	const auto counter = settings.hideTotalUnread
 		? 0
 		: Core::App().unreadBadge();
@@ -994,7 +1028,7 @@ void MainWindow::updateTitle() {
 	const auto key = session ? session->activeChatCurrent() : Dialogs::Key();
 	const auto thread = key ? key.thread() : nullptr;
 	if (!thread || settings.hideChatName) {
-		const auto title = user.isEmpty() ? u"Telegram"_q : user;
+		const auto title = user.isEmpty() ? u"tele"_q : user;
 		setDialogTitle(title + added + suffix, thread);
 		return;
 	}
@@ -1073,8 +1107,8 @@ void MainWindow::savePositionToSettings() {
 		recoverOwnGeometry();
 	}
 	if (!Core::App().isWindowInSettings(&controller())
-		|| _ownPosition.w < st::windowMinWidth
-		|| _ownPosition.h < st::windowMinHeight
+		|| _ownPosition.w < Tele::WindowMinWidth(st::windowMinWidth)
+		|| _ownPosition.h < Tele::WindowMinHeight(st::windowMinHeight)
 		|| _ownPosition == Core::App().settings().windowPosition()) {
 		return;
 	}

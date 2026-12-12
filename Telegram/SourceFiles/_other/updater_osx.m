@@ -96,6 +96,7 @@ int main(int argc, const char * argv[]) {
 	BOOL update = YES, toSettings = NO, autoStart = NO, startInTray = NO;
 	BOOL customWorkingDir = NO;
 	NSString *key = nil;
+	NSMutableArray *teleFlags = [[NSMutableArray alloc] init];
 	for (int i = 0; i < argc; ++i) {
 		if ([@"-workpath" isEqualToString:[NSString stringWithUTF8String:argv[i]]]) {
 			if (++i < argc) {
@@ -121,6 +122,10 @@ int main(int argc, const char * argv[]) {
 			customWorkingDir = YES;
 		} else if ([@"-key" isEqualToString:[NSString stringWithUTF8String:argv[i]]]) {
 			if (++i < argc) key = [NSString stringWithUTF8String:argv[i]];
+		} else if ([@"-noteleserver" isEqualToString:[NSString stringWithUTF8String:argv[i]]]
+			|| [@"-noteleupdate" isEqualToString:[NSString stringWithUTF8String:argv[i]]]
+			|| [@"-teleoffline" isEqualToString:[NSString stringWithUTF8String:argv[i]]]) {
+			[teleFlags addObject:[NSString stringWithUTF8String:argv[i]]];
 		}
 	}
 	if (!workDir) {
@@ -262,6 +267,7 @@ int main(int argc, const char * argv[]) {
 		[args addObject:@"-workdir"];
 		[args addObject:workDir];
 	}
+	[args addObjectsFromArray:teleFlags];
 	writeLog([[NSArray arrayWithObjects:@"Running application '", appPath, @"' with args '", [args componentsJoinedByString:@"' '"], @"'..", nil] componentsJoinedByString:@""]);
 
 	for (int i = 0; i < 5; ++i) {

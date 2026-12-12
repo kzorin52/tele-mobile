@@ -77,8 +77,9 @@ struct SearchEntry {
 struct SectionMeta {
 	Type id;
 	Type parentId;
-	not_null<const tr::phrase<>*> title;
+	const tr::phrase<> *title = nullptr;
 	not_null<const style::icon*> icon;
+	Fn<QString()> titleText;
 };
 
 class SearchRegistry {

@@ -45,6 +45,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_local_folders.h"
+#include "tele/tele_unsorted_folder.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -173,7 +175,7 @@ struct FilterRow {
 		? (result
 			+ (' ' + Ui::kQBullet + ' ')
 			+ tr::lng_filters_shareable_status(tr::now))
-		: result;
+		: Tele::FolderStatus(session, filter, result);
 }
 
 FilterRowButton::FilterRowButton(
@@ -441,7 +443,8 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 	const auto weak = base::make_weak(container);
 	const auto session = &controller->session();
 	const auto limit = [=] {
-		return Data::PremiumLimits(session).dialogFiltersCurrent();
+		return Tele::FolderCountLimit(
+			Data::PremiumLimits(session).dialogFiltersCurrent());
 	};
 
 	const auto find = [=](not_null<FilterRowButton*> button) {
@@ -582,7 +585,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 	};
 	const auto &list = session->data().chatsFilters().list();
 	for (const auto &filter : list) {
-		if (filter.id()) {
+		if (filter.id() && !Tele::IsUnsortedFolder(filter.id())) {
 			addFilter(filter);
 		}
 	}
@@ -632,7 +635,8 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		controller->window().show(Box(
 			EditFilterBox,
 			controller,
-			Data::ChatFilter(),
+			Data::ChatFilter().withId(
+				Tele::NewFolderId(session, int(state->rows.size()))),
 			crl::guard(container, doneCallback),
 			crl::guard(container, saveAnd)));
 	});
@@ -651,7 +655,7 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 		auto result = base::flat_map<not_null<FilterRowButton*>, FilterId>();
 		for (auto &row : state->rows) {
 			const auto id = row.filter.id();
-			if (row.removed) {
+			if (row.removed || Tele::IsLocalFolder(id)) {
 				continue;
 			} else if (!id
 				|| !ranges::contains(list, id, &Data::ChatFilter::id)) {
@@ -714,6 +718,8 @@ not_null<Ui::VerticalLayout*> SetupFoldersList(
 					MTPchatlists_LeaveChatlist(
 						MTP_inputChatlistDialogFilter(MTP_int(newId)),
 						MTP_vector<MTPInputPeer>(std::move(inputs))));
+			} else if (Tele::IsLocalFolder(newId)) {
+				order.push_back(newId);
 			} else {
 				const auto request = MTPmessages_UpdateDialogFilter(
 					MTP_flags(removed

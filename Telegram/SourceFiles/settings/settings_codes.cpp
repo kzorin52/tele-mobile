@@ -28,6 +28,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtp_instance.h"
 #include "mtproto/mtproto_dc_options.h"
 #include "settings/sections/settings_folders.h"
+#include "tele/tele_app_icons.h"
+#include "tele/tele_lowercase.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/toast/toast.h"
 #include "window/themes/window_theme.h"
@@ -73,6 +75,13 @@ using SessionController = Window::SessionController;
 
 auto GenerateCodes() {
 	auto codes = std::map<QString, Fn<void(SessionController*)>>();
+	const auto lumiere = [](SessionController *window) {
+		if (window && Tele::UnlockExpedition33()) {
+			window->showToast(Tele::Lower(u"For those who come after"_q));
+		}
+	};
+	codes.emplace(u"lumiere"_q, lumiere);
+	codes.emplace(u"lumière"_q, lumiere);
 	codes.emplace(u"debugmode"_q, [](SessionController *window) {
 		QString text = Logs::DebugEnabled()
 			? u"Do you want to disable DEBUG logs?"_q

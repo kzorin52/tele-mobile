@@ -59,6 +59,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_fiat.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_forward.h"
+#include "tele/tele_local_password.h"
+#include "tele/tele_select_many.h"
+#include "tele/tele_silent.h"
 
 #include "styles/style_layers.h"
 
@@ -346,7 +350,10 @@ void ShowSendPaidConfirm(
 		const auto done = [=](Settings::SmallBalanceResult result) {
 			if (result == Settings::SmallBalanceResult::Success
 				|| result == Settings::SmallBalanceResult::Already) {
-				confirmed();
+				::Tele::RequireLocalPassword(
+					show,
+					::Tele::LocalPasswordAction::PaidMessages,
+					confirmed);
 			}
 		};
 		using namespace Settings;
@@ -630,7 +637,7 @@ QString NewMessagePostAuthor(const Api::SendAction &action) {
 bool ShouldSendSilent(
 		not_null<PeerData*> peer,
 		const Api::SendOptions &options) {
-	return options.sendSilent()
+	return Tele::SendSilent(peer, options)
 		|| (peer->isBroadcast()
 			&& peer->owner().notifySettings().silentPosts(peer))
 		|| (peer->session().supportMode()
@@ -683,7 +690,12 @@ std::vector<ForwardRange> CollectForwardRanges(
 			continue;
 		}
 		if (result.empty()
-			|| result.back().fromEphemeral != fromEphemeral) {
+			|| result.back().fromEphemeral != fromEphemeral
+			|| Tele::ForwardSeparately(result.back().items.back(), item)
+			|| Tele::ForwardSplitBySize(
+				result.back().items,
+				ordered,
+				int(&item - ordered.data()))) {
 			result.push_back({ .fromEphemeral = fromEphemeral });
 		}
 		result.back().items.push_back(item);
@@ -1454,7 +1466,7 @@ bool CanHoldItemNotification(not_null<const HistoryItem*> item) {
 }
 
 [[nodiscard]] TextWithEntities UnsupportedMessageText() {
-	const auto siteLink = u"https://desktop.telegram.org"_q;
+	const auto siteLink = u"https://gettele.app"_q;
 	auto result = TextWithEntities{
 		tr::lng_message_unsupported(tr::now, lt_link, siteLink)
 	};

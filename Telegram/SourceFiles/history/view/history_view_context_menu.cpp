@@ -116,6 +116,32 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_peer_menu_contact.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_sticker_zip.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_ton_links.h"
+#include "tele/tele_file_names.h"
+#include "tele/tele_restrict.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_button_payload.h"
+#include "tele/tele_copy_markdown.h"
+#include "tele/tele_custom_emoji.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_drafts_section.h"
+#include "tele/tele_edit_history.h"
+#include "tele/tele_failed_sends.h"
+#include "tele/tele_gif_video.h"
+#include "tele/tele_secret_media.h"
+#include "tele/tele_shot.h"
+#include "tele/tele_message_menu.h"
+#include "tele/tele_options.h"
+#include "tele/tele_menu_apply.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_ghost_pending.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_read_log.h"
+#include "tele/tele_rich_quote.h"
+#include "tele/tele_send_order.h"
+#include "tele/tele_wallet_links.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -315,7 +341,7 @@ bool HasEditMessageAction(
 	return true;
 }
 
-void SavePhotoToFile(not_null<PhotoData*> photo) {
+void SavePhotoToFile(not_null<PhotoData*> photo, FullMsgId item) {
 	const auto media = photo->activeMediaView();
 	if (photo->isNull() || !media || !media->loaded()) {
 		return;
@@ -326,7 +352,15 @@ void SavePhotoToFile(not_null<PhotoData*> photo) {
 		Core::App().getFileDialogParent(),
 		tr::lng_save_photo(tr::now),
 		u"JPEG Image (*.jpg);;"_q + FileDialog::AllFilesFilter(),
-		filedialogDefaultName(u"photo"_q, u".jpg"_q),
+		[&] {
+			const auto templated = Tele::TemplatedPhotoDialogPath(
+				photo,
+				item,
+				u".jpg"_q);
+			return templated.isEmpty()
+				? filedialogDefaultName(u"photo"_q, u".jpg"_q)
+				: templated;
+		}(),
 		crl::guard(&photo->session(), [=](const QString &result) {
 			if (!result.isEmpty()) {
 				media->saveToFile(result);
@@ -367,7 +401,7 @@ void AddPhotoActions(
 			base::fn_delayed(
 				st::defaultDropdownMenu.menu.ripple.hideDuration,
 				&photo->session(),
-				[=] { SavePhotoToFile(photo); }),
+				[=] { SavePhotoToFile(photo, contextId); }),
 			&st::menuIconSaveImage);
 		menu->addAction(tr::lng_context_copy_image(tr::now), [=] {
 			const auto item = photo->owner().message(contextId);
@@ -513,7 +547,15 @@ void AddDocumentActions(
 				Menu::RateTranscribeCallbackFactory(item)));
 		}
 	}
-	AddSaveDocumentAction(menu, item, document, list);
+	const auto teleSave = item
+		&& !list->hasCopyMediaRestriction(item)
+		&& Tele::AddStickerSaveActions(
+			menu,
+			list->controller()->uiShow(),
+			document);
+	if (!teleSave) {
+		AddSaveDocumentAction(menu, item, document, list);
+	}
 	AddCopyFilename(
 		menu,
 		document,
@@ -585,7 +627,7 @@ bool AddForwardMessageAction(
 	if (!request.selectedItems.empty()) {
 		return false;
 	} else if (!item
-		|| !item->allowsForward()
+		|| !Tele::AllowsForward(item)
 		|| IsAnchoredEphemeral(item)) {
 		return false;
 	}
@@ -826,6 +868,7 @@ bool AddReplyToMessageAction(
 	if (!item
 		|| (!item->isRegular() && !CanReplyToEphemeral(item))
 		|| IsAnchoredEphemeral(item)
+		|| Tele::SkipReplyTo(item)
 		|| (context != Context::History
 			&& context != Context::Replies
 			&& context != Context::Monoforum)) {
@@ -842,15 +885,17 @@ bool AddReplyToMessageAction(
 	const auto todoListTaskId = request.link
 		? request.link->property(kTodoListItemIdProperty).toInt()
 		: 0;
-	const auto &quote = request.quote;
+	auto quote = request.quote;
+	const auto rich = Tele::TakeRichQuote(quote, list, request);
 	auto text = (todoListTaskId
 		? tr::lng_context_reply_to_task
-		: !quote
+		: (!quote && rich.empty())
 		? tr::lng_context_reply_msg
 		: tr::lng_context_quote_and_reply)(
 			tr::now,
 			Ui::Text::FixAmpersandInAction);
 	menu->addAction(std::move(text), [=, itemId = item->fullId()] {
+		Tele::RequestRichQuote(itemId, rich);
 		list->replyToMessageRequestNotify({
 			.messageId = itemId,
 			.quote = quote.highlight.quote,
@@ -1212,7 +1257,7 @@ void AddDownloadFilesAction(
 		not_null<ListWidget*> list) {
 	if (!request.overSelection
 		|| request.selectedItems.empty()
-		|| list->hasCopyRestrictionForSelected()) {
+		|| (!Tele::SaveSelected() && list->hasCopyRestrictionForSelected())) {
 		return;
 	}
 	Menu::AddDownloadFilesAction(
@@ -1314,7 +1359,8 @@ bool AddSelectMessageAction(
 		return false;
 	} else if (!item
 		|| (item->isLocal() && !item->isEphemeral())
-		|| item->isService()
+		|| (item->isService()
+			&& !list->delegate()->listIsItemGoodForSelection(item))
 		|| IsAnchoredEphemeral(item)
 		|| list->hasSelectRestriction()) {
 		return false;
@@ -1388,6 +1434,13 @@ void AddTopMessageActions(
 	AddGoToMessageAction(menu, request, list);
 	AddViewRepliesAction(menu, request, list);
 	AddEditMessageAction(menu, request, list);
+	Tele::AddEditHistoryAction(menu, request.navigation, request.item);
+	Tele::AddMarkViewedAction(menu, request.item);
+	Tele::AddMarkReadAction(menu, request.item);
+	Tele::AddBookmarkActions(
+		menu,
+		list->controller()->uiShow(),
+		request.item);
 	AddFactcheckAction(menu, request, list);
 	AddPinMessageAction(menu, request, list);
 	AddViewStatisticsAction(menu, request, list);
@@ -1406,6 +1459,9 @@ void AddMessageActions(
 	AddSaveRichHtmlAction(menu, request, list);
 	AddReportAction(menu, request, list);
 	AddBlockSenderAction(menu, request, list);
+	if (request.item && request.selectedItems.empty()) {
+		Tele::AddRestrictAction(menu, list->controller(), request.item);
+	}
 	if (request.item && request.selectedItems.empty()) {
 		AddEphemeralMessageActions(
 			menu,
@@ -1912,6 +1968,7 @@ void FillContextMenuItems(
 			list->copySelectedText();
 			list->clearSelected();
 		}, &st::menuIconCopy);
+		Tele::AddCopyMarkupActions(result, list->getSelectedText().rich);
 	}
 	if (request.overSelection
 		&& view
@@ -1988,11 +2045,20 @@ void FillContextMenuItems(
 					Ui::Menu::CreateAddActionCallback(result));
 			}
 		}
+		Tele::AddTransferMessageLinkActions(
+			result.get(),
+			list->controller()->uiShow(),
+			view->data());
 		if (const auto document = media ? media->getDocument() : nullptr) {
 			AddDocumentActions(result, document, view->data(), list);
 		}
+		const auto serviceCopy = !link
+			&& !list->hasCopyRestriction(view->data())
+			&& Tele::AddCopyServiceTextAction(result, view, [=] {
+				return list->showCopyRestriction(owner->message(itemId));
+			});
 		if (!link && (view->hasVisibleText() || mediaHasTextForCopy)) {
-			if (!list->hasCopyRestriction(view->data())) {
+			if (!serviceCopy && !list->hasCopyRestriction(view->data())) {
 				const auto asGroup = (request.pointState != PointState::GroupPart);
 				result->addAction(tr::lng_context_copy_text(tr::now), [=] {
 					if (const auto item = owner->message(itemId)) {
@@ -2010,6 +2076,7 @@ void FillContextMenuItems(
 						}
 					}
 				}, &st::menuIconCopy);
+				Tele::AddCopyMarkupActions(result, item, asGroup);
 			}
 
 			const auto translate = mediaHasTextForCopy
@@ -2038,6 +2105,11 @@ void FillContextMenuItems(
 	}
 
 	AddCopyLinkAction(result, link);
+	Tele::AddTonExplorerAction(result, link);
+	Tele::AddCopyButtonPayloadAction(
+		result,
+		list->controller()->uiShow(),
+		link);
 	AddMessageActions(result, request, list);
 
 	const auto wasAmount = result->items().size();
@@ -2067,6 +2139,11 @@ void FillContextMenuItems(
 base::unique_qptr<Ui::PopupMenu> FillContextMenu(
 		not_null<ListWidget*> list,
 		const ContextMenuRequest &request) {
+	if (auto menu = Tele::DraftsContextMenu(list, request)) {
+		return menu;
+	} else if (auto secret = Tele::Secret::ContextMenu(list, request)) {
+		return secret;
+	}
 	const auto link = request.link;
 	const auto item = request.item;
 	const auto itemId = item ? item->fullId() : FullMsgId();
@@ -2092,6 +2169,17 @@ base::unique_qptr<Ui::PopupMenu> FillContextMenu(
 			InsertPollVoteRestrictionsLabel(result.get(), item, poll);
 		}
 	}
+	Tele::AddShotAction(result.get(), list, request);
+	Tele::AddRetryFailedActions(result.get(), item);
+	Tele::AddResendAsGifAction(result.get(), list->controller(), item);
+	Tele::AddSendHeldNowAction(result.get(), item);
+	Tele::AddGhostPendingActions(result.get(), item);
+	Tele::InsertMessageTools(
+		result.get(),
+		list->controller()->uiShow(),
+		item,
+		request.view,
+		request.point);
 
 	if (hasPollOption) {
 		const auto raw = result.get();
@@ -2491,7 +2579,7 @@ void AddPollActions(
 						item->history()->peer,
 						MsgId(),
 						std::move(text),
-						item->forbidsForward()));
+						Tele::ForbidsForward(item)));
 				}
 			}, &st::menuIconTranslate);
 		}
@@ -2587,6 +2675,7 @@ void AddWhenEditedForwardedAuthorActionHelper(
 			menu->addAction(Ui::WhenReadContextAction(
 				menu.get(),
 				Api::WhenOriginal(item->from(), forwarded->originalDate)));
+			Tele::TagLastMenuAction(menu, u"info.forwarded"_q);
 		}
 	} else if (const auto edited = item->Get<HistoryMessageEdited>()) {
 		if (!item->hideEditedBadge()) {
@@ -2613,6 +2702,7 @@ void AddWhenEditedForwardedAuthorActionHelper(
 					menu.get(),
 					Api::WhenEdited(item->from(), edited->date)));
 			}
+			Tele::TagLastMenuAction(menu, u"info.edited"_q);
 		}
 	}
 	if (item->canLookupMessageAuthor()) {
@@ -2620,6 +2710,7 @@ void AddWhenEditedForwardedAuthorActionHelper(
 			menu->addSeparator(&st::expandedMenuSeparator);
 		}
 		menu->addAction(MakeMessageAuthorAction(menu, item, controller));
+		Tele::TagLastMenuAction(menu, u"info.author"_q);
 	}
 }
 
@@ -2693,8 +2784,13 @@ void AddWhoReactedAction(
 			false);
 		menu->addAction(Ui::WhenReadContextAction(
 			menu.get(),
-			Api::WhoReacted(item, context, st::defaultWhoRead, whoReadIds),
+			Tele::WithLoggedReadDate(item, Api::WhoReacted(
+				item,
+				context,
+				st::defaultWhoRead,
+				whoReadIds)),
 			showOrPremium));
+		Tele::TagLastMenuAction(menu, u"info.read"_q);
 	} else {
 		menu->addAction(Ui::WhoReactedContextAction(
 			menu.get(),
@@ -2703,6 +2799,7 @@ void AddWhoReactedAction(
 			participantChosen,
 			showAllChosen,
 			moderateReactionChosen));
+		Tele::TagLastMenuAction(menu, u"info.read"_q);
 		AddWhenEditedForwardedAuthorActionHelper(
 			menu,
 			item,
@@ -2715,7 +2812,17 @@ void MaybeAddWhenEditedForwardedAction(
 		not_null<Ui::PopupMenu*> menu,
 		not_null<HistoryItem*> item,
 		not_null<Window::SessionController*> controller) {
-	AddWhenEditedForwardedAuthorActionHelper(menu, item, controller, true);
+	const auto logged = Tele::LoggedReadDate(item);
+	if (logged && !menu->empty()) {
+		menu->addSeparator(&st::expandedMenuSeparator);
+	}
+	AddWhenEditedForwardedAuthorActionHelper(menu, item, controller, !logged);
+	if (logged) {
+		menu->addAction(Ui::WhenReadContextAction(
+			menu.get(),
+			Tele::LoggedReadContent(item, logged)));
+		Tele::TagLastMenuAction(menu, u"info.read"_q);
+	}
 }
 
 void AddEditTagAction(
@@ -2835,6 +2942,10 @@ void AddCopyFilename(
 			}
 		}, &st::menuIconCopy);
 	}
+	Tele::AddCopyFilePathAction(
+		menu,
+		document,
+		std::move(showCopyRestrictionForSelected));
 }
 
 void ShowWhoReactedMenu(
@@ -2964,6 +3075,7 @@ std::vector<StickerSetIdentifier> CollectEmojiPacks(
 				push(data);
 			}
 		}
+		Tele::ForEachRichPageCustomEmoji(item, push);
 		break;
 	default: Unexpected("Source in CollectEmojiPacks.");
 	}
@@ -3057,6 +3169,7 @@ void AddEmojiPacksAction(
 			Data::StickersType::Emoji));
 	});
 	menu->addAction(std::move(button));
+	Tele::TagLastMenuAction(menu, u"info.packs"_q);
 }
 
 void AddEmojiPacksAction(
@@ -3076,7 +3189,7 @@ void AddSelectRestrictionAction(
 		not_null<HistoryItem*> item,
 		bool addIcon) {
 	const auto peer = item->history()->peer;
-	if ((peer->allowsForwarding() && !item->forbidsForward())
+	if ((Tele::AllowsForwarding(peer) && !Tele::ForbidsForward(item))
 		|| item->isSponsored()) {
 		return;
 	}
@@ -3109,6 +3222,7 @@ void AddSelectRestrictionAction(
 		(addIcon && !user) ? &st::menuIconCopyright : nullptr);
 	button->setAttribute(Qt::WA_TransparentForMouseEvents);
 	menu->addAction(std::move(button));
+	Tele::TagLastMenuAction(menu, u"info.restriction"_q);
 }
 
 void AddEphemeralMessageActions(

@@ -26,7 +26,7 @@ void TTLBox(not_null<Ui::GenericBox*> box, Args args) {
 			st::boxLabel));
 	}
 
-	const auto ttls = std::vector<TimeId>{
+	auto ttls = std::vector<TimeId>{
 		(86400 * 1),
 		(86400 * 2),
 		(86400 * 3),
@@ -44,9 +44,14 @@ void TTLBox(not_null<Ui::GenericBox*> box, Args args) {
 		(86400 * 31 * 6),
 		(86400 * 365),
 	};
+	if (!args.hideDisable) {
+		ttls.insert(ttls.begin(), 0);
+	}
 	const auto phrases = ranges::views::all(
 		ttls
-	) | ranges::views::transform(Ui::FormatTTL) | ranges::to_vector;
+	) | ranges::views::transform([](TimeId ttl) {
+		return ttl ? Ui::FormatTTL(ttl) : tr::lng_settings_ttl_after_off(tr::now);
+	}) | ranges::to_vector;
 
 	const auto pickerTtl = TimePickerBox(box, ttls, phrases, args.startTtl);
 
@@ -59,12 +64,6 @@ void TTLBox(not_null<Ui::GenericBox*> box, Args args) {
 	});
 
 	box->setTitle(tr::lng_manage_messages_ttl_title());
-
-	if (args.startTtl && !args.hideDisable) {
-		box->addLeftButton(tr::lng_manage_messages_ttl_disable(), [=] {
-			args.callback(0, [=] { box->closeBox(); });
-		});
-	}
 }
 
 } // namespace TTLMenu

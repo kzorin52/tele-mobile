@@ -197,6 +197,8 @@ cd patches
 git remote add origin https://github.com/desktop-app/patches.git
 git fetch --depth=1 origin 9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b
 git reset --hard FETCH_HEAD
+git fetch --depth=1 origin 9750a8774dc61e734a665b9679d80efc82ee1294
+git checkout FETCH_HEAD -- qtbase_6.12.1/0005-fix-race-in-windows-timers.patch
 rm -rf .git
 EOF
 
@@ -1045,6 +1047,8 @@ git init wallet-engine
 cd wallet-engine
 git remote add origin https://github.com/i582/wallet-engine.git
 git fetch --depth=1 origin e59e0d89d7ee90c388bf36e3334c5b276f396697
+git reset --hard FETCH_HEAD
+git fetch --depth=1 https://github.com/gettele/money.git "tele/$(git rev-parse HEAD)/6"
 git reset --hard FETCH_HEAD
 git apply ../patches/wallet-engine.patch
 cd ..

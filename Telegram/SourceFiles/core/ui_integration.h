@@ -63,6 +63,11 @@ public:
 		const QString &url,
 		const QVariant &context) override;
 	bool copyPreOnClick(const QVariant &context) override;
+	bool skipLinkOnCopy(
+		const TextWithEntities &text,
+		int offset,
+		int length) override;
+	bool cycleCodeFormatting() override;
 	rpl::producer<> forcePopupMenuHideRequests() override;
 	const Ui::Emoji::One *defaultEmojiVariant(
 		const Ui::Emoji::One *emoji) override;

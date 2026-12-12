@@ -119,6 +119,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_lock_widgets.h"
 #include "window/window_session_controller.h"
+#include "tele/scripting/tele_script_hooks.h"
+#include "tele/secret/secret_chats.h"
+#include "tele/tele_min_peers.h"
+#include "tele/tele_secret_media.h"
+#include "tele/tele_ghost.h"
+#include "tele/tele_inline_via.h"
+#include "tele/tele_calcmula.h"
+#include "tele/tele_merge_messages.h"
+#include "tele/tele_changelog_chat.h"
+#include "tele/tele_links.h"
+#include "tele/tele_local_drafts.h"
+#include "tele/tele_deleted.h"
+#include "tele/tele_deleted_reply.h"
+#include "tele/tele_username_aliases.h"
+#include "tele/tele_options.h"
+#include "tele/tele_kept_chats.h"
+#include "tele/tele_protected.h"
+#include "tele/tele_docked_media.h"
+#include "tele/tele_bookmarks.h"
+#include "tele/tele_recent_emoji.h"
 
 namespace {
 
@@ -151,7 +171,8 @@ using UpdatedFileReferences = Data::UpdatedFileReferences;
 			history->peer->id,
 			topicRootId,
 			monoforumPeerId)
-		|| (cloudDraft && cloudDraft->hasRichMessage()));
+		|| (cloudDraft && cloudDraft->hasRichMessage())
+		|| Tele::DockedKeepsDraftLocal(thread));
 }
 
 [[nodiscard]] std::shared_ptr<ChatHelpers::Show> ShowForPeer(
@@ -554,6 +575,10 @@ void ApiWrap::toggleHistoryArchived(
 		not_null<History*> history,
 		bool archived,
 		Fn<void()> callback) {
+	if (Tele::IsChangelogPeer(history->peer)
+		|| Tele::Secret::IsSecretPeer(history->peer)) {
+		return;
+	}
 	if (const auto already = _historyArchivedRequests.take(history)) {
 		request(already->first).cancel();
 	}
@@ -1295,7 +1320,13 @@ void ApiWrap::requestWallPaper(
 }
 
 void ApiWrap::requestFullPeer(not_null<PeerData*> peer) {
-	if (_fullPeerRequests.contains(peer)) {
+	if (_fullPeerRequests.contains(peer) || Tele::IsChangelogPeer(peer)) {
+		return;
+	} else if (Tele::Secret::IsSecretPeer(peer)) {
+		return;
+	} else if (Tele::ResolveMinPeerFirst(peer, [=] {
+			requestFullPeer(peer);
+		})) {
 		return;
 	} else if (!peer->isUser() && !peer->barSettings().has_value()) {
 		requestPeerSettings(peer);
@@ -1304,6 +1335,11 @@ void ApiWrap::requestFullPeer(not_null<PeerData*> peer) {
 	const auto requestId = [&] {
 		const auto failHandler = [=](const MTP::Error &error) {
 			_fullPeerRequests.remove(peer);
+			if (Tele::ResolveMinPeerAfterFail(peer, [=] {
+					requestFullPeer(peer);
+				})) {
+				return;
+			}
 			migrateFail(peer, error.type());
 		};
 		if (const auto user = peer->asUser()) {
@@ -1311,7 +1347,7 @@ void ApiWrap::requestFullPeer(not_null<PeerData*> peer) {
 				_session->supportHelper().refreshInfo(user);
 			}
 			return request(MTPusers_GetFullUser(
-				user->inputUser()
+				Tele::FullInputUser(user)
 			)).done([=](const MTPusers_UserFull &result) {
 				result.match([&](const MTPDusers_userFull &data) {
 					_session->data().processUsers(data.vusers());
@@ -1327,7 +1363,7 @@ void ApiWrap::requestFullPeer(not_null<PeerData*> peer) {
 			}).fail(failHandler).send();
 		} else if (const auto channel = peer->asChannel()) {
 			return request(MTPchannels_GetFullChannel(
-				channel->inputChannel()
+				Tele::FullInputChannel(channel)
 			)).done([=](const MTPmessages_ChatFull &result) {
 				gotChatFull(peer, result);
 				migrateDone(channel, channel);
@@ -1533,7 +1569,10 @@ void ApiWrap::markContentsRead(
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
-		if (!item->markContentsRead(true) || !item->isRegular()) {
+		if (Tele::KeepsSecretMedia(item)
+			|| !item->markContentsRead(true)
+			|| !item->isRegular()
+			|| Tele::HideContentsRead(item)) {
 			continue;
 		}
 		if (const auto channel = item->history()->peer->asChannel()) {
@@ -1558,7 +1597,10 @@ void ApiWrap::markContentsRead(
 }
 
 void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
-	if (!item->markContentsRead(true) || !item->isRegular()) {
+	if (Tele::KeepsSecretMedia(item)
+		|| !item->markContentsRead(true)
+		|| !item->isRegular()
+		|| Tele::HideContentsRead(item)) {
 		return;
 	}
 	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
@@ -2059,7 +2101,9 @@ void ApiWrap::joinChannel(
 
 		if (!news) {
 			using Flag = ChannelDataFlag;
-			chatParticipants().loadSimilarPeers(channel);
+			if (!Tele::HideSimilarAfterJoin()) {
+				chatParticipants().loadSimilarPeers(channel);
+			}
 			channel->setFlags(channel->flags() | Flag::SimilarExpanded);
 		}
 	}
@@ -2069,6 +2113,7 @@ void ApiWrap::leaveChannel(
 		not_null<ChannelData*> channel,
 		Fn<void()> done,
 		Fn<void(const MTP::Error &)> fail) {
+	Tele::NoteLeavingChannel(channel);
 	if (!channel->amParticipant()) {
 		session().changes().peerUpdated(
 			channel,
@@ -2093,6 +2138,7 @@ void ApiWrap::leaveChannel(
 			if (fail) {
 				fail(error);
 			}
+			Tele::LeavingChannelFailed(channel);
 		}).send();
 
 		_channelAmInRequests.emplace(channel, requestId);
@@ -2352,6 +2398,9 @@ void ApiWrap::clearHistory(not_null<PeerData*> peer, bool revoke) {
 }
 
 void ApiWrap::deleteConversation(not_null<PeerData*> peer, bool revoke) {
+	if (Tele::DeleteKeptChat(peer)) {
+		return;
+	}
 	const auto chat = peer->asChat();
 	// Leaving first hands a legacy group to its successor at once.
 	if (chat && !(revoke && chat->amCreator())) {
@@ -2390,6 +2439,7 @@ void ApiWrap::deleteHistory(
 			const auto last = history->lastMessage();
 			if (!last) {
 				// History is empty.
+				Tele::ClearKeptHistory(history);
 				return;
 			} else if (!last->isRegular()) {
 				// Destroy client-side message locally.
@@ -2443,6 +2493,7 @@ void ApiWrap::deleteHistory(
 	if (!justClear) {
 		_session->data().deleteConversationLocally(peer);
 	} else if (history) {
+		Tele::ClearKeptHistory(history);
 		history->clear(History::ClearType::ClearHistory);
 	}
 }
@@ -2537,6 +2588,9 @@ mtpRequestId ApiWrap::savePreparedDraftToCloud(
 		bool clearOnFail,
 		Fn<void()> done,
 		Fn<void(const MTP::Error &)> fail) {
+	if (Tele::KeepsDraftsLocally(thread)) {
+		return 0;
+	}
 	const auto weak = base::make_weak(thread);
 	const auto history = thread->owningHistory();
 	const auto topicRootId = thread->topicRootId();
@@ -4047,7 +4101,8 @@ mtpRequestId ApiWrap::requestGlobalMedia(
 }
 
 void ApiWrap::sendAction(const SendAction &action) {
-	if (!action.options.scheduled
+	Tele::BeforeSendAction(action);
+	if ((!action.options.scheduled || Tele::IsGhostScheduled(action))
 		&& !action.options.shortcutId
 		&& !action.replaceMediaOf) {
 		const auto topicRootId = action.replyTo.topicRootId;
@@ -4065,6 +4120,7 @@ void ApiWrap::sendAction(const SendAction &action) {
 		} else {
 			_session->data().histories().readInbox(action.history);
 		}
+		Tele::ReadOnSend(action);
 		action.history->getReadyFor(ShowAtTheEndMsgId);
 	}
 	_sendActions.fire_copy(action);
@@ -4109,8 +4165,17 @@ FullMsgId ApiWrap::forwardMessages(
 		Fn<void(const MessageIdsList&)> sentCallback) {
 	Expects(!draft.items.empty());
 
+	if (Tele::Scripting::InterceptForward(
+			_session,
+			draft,
+			action,
+			successCallback,
+			sentCallback)) {
+		return {};
+	}
 	auto &histories = _session->data().histories();
 
+	Tele::SendProtectedCopies(draft, action);
 	for (auto i = begin(draft.items); i != end(draft.items);) {
 		const auto item = *i;
 		if (item->isSavedMusicItem()) {
@@ -4164,6 +4229,7 @@ FullMsgId ApiWrap::forwardMessages(
 	if (!action.options.scheduled && !action.options.shortcutId) {
 		histories.readInbox(history);
 	}
+	Tele::ApplyGhostSchedule(action);
 	const auto sendAs = action.options.sendAs;
 	const auto silentPost = ShouldSendSilent(peer, action.options);
 
@@ -4519,8 +4585,9 @@ void ApiWrap::sendVoiceMessage(
 		bool video,
 		std::shared_ptr<Media::Encode::VideoSource> videoSource,
 		const SendAction &action) {
-	const auto caption = TextWithTags();
-	const auto to = FileLoadTaskOptions(action);
+	auto caption = TextWithTags();
+	const auto to = FileLoadTaskOptions(Tele::WithGhostSchedule(
+		Tele::QuoteDeletedVoice(action, caption, video)));
 	_fileLoader->addTask(
 		std::make_unique<FileLoadTask>(FileLoadTask::VoiceArgs{
 			.session = &session(),
@@ -4582,6 +4649,18 @@ void ApiWrap::sendFiles(
 		SendMediaType type,
 		std::shared_ptr<SendingAlbum> album,
 		SendAction action) {
+	if (Tele::Scripting::InterceptSendFiles(
+			_session,
+			list,
+			type,
+			album,
+			action)) {
+		return;
+	} else if (Tele::CalcmulaFiles(list, type, album, action)) {
+		return;
+	}
+	Tele::CountSentEmoji(action.history, list);
+	Tele::QuoteDeletedFiles(list, action);
 	const auto &ephemeral = _session->ephemeralMessages();
 	if (album && !ephemeral.isEphemeralBotReply(action.replyTo.messageId)) {
 		const auto peer = action.history->peer;
@@ -4600,6 +4679,7 @@ void ApiWrap::sendFiles(
 				&Ui::PreparedFile::sendAsVoice))) {
 		album = nullptr;
 	}
+	Tele::ApplyGhostSchedule(action, list);
 	const auto to = FileLoadTaskOptions(action);
 	const auto animationAsGif = !Data::RestrictionError(
 		action.history->peer,
@@ -4754,6 +4834,7 @@ void ApiWrap::sendRichMessage(
 	if (!ephemeral) {
 		StripEphemeralReply(_session, action.replyTo);
 	}
+	Tele::StripDeletedReply(history, action.replyTo);
 	const auto newId = FullMsgId(
 		peer->id,
 		_session->data().nextLocalMessageId());
@@ -4804,6 +4885,9 @@ void ApiWrap::sendRichMessage(
 		SendAction action) {
 	Expects(item->history() == action.history);
 
+	if (Tele::Scripting::InterceptSendRich(item, richMessage, action)) {
+		return;
+	}
 	action.generateLocal = true;
 	sendAction(action);
 
@@ -4821,6 +4905,7 @@ void ApiWrap::sendRichMessage(
 	const auto submittedSummary = item->originalText();
 
 	StripEphemeralReply(_session, action.replyTo);
+	Tele::StripDeletedReply(action.history, action.replyTo);
 
 	const auto history = item->history();
 	const auto peer = history->peer;
@@ -4998,6 +5083,34 @@ void ApiWrap::sendMessage(
 		std::optional<MsgId> localMessageId,
 		Fn<void(bool)> finished,
 		bool commandOnly) {
+	if (Tele::Secret::InterceptSend(message)) {
+		if (finished) {
+			finished(true);
+		}
+		return;
+	} else if (Tele::MergeResending()) {
+		// The text already went through the hooks below.
+	} else if (Tele::Scripting::InterceptSendMessage(
+			_session,
+			message,
+			localMessageId)) {
+		if (finished) {
+			finished(true);
+		}
+		return;
+	} else if (Tele::CalcmulaMessage(message)) {
+		if (finished) {
+			finished(true);
+		}
+		return;
+	} else if (Tele::MergeIntoLastMessage(message)) {
+		if (finished) {
+			finished(true);
+		}
+		return;
+	}
+	Tele::CountSentEmoji(message.action.history, message.textWithTags);
+	Tele::QuoteDeletedReply(message);
 	const auto history = message.action.history;
 	const auto peer = history->peer;
 	const auto &textWithTags = message.textWithTags;
@@ -5010,6 +5123,7 @@ void ApiWrap::sendMessage(
 
 	auto action = message.action;
 	action.generateLocal = true;
+	Tele::ApplyGhostSchedule(action);
 	if (!commandOnly) {
 		sendAction(action);
 	}
@@ -5050,6 +5164,8 @@ void ApiWrap::sendMessage(
 		history,
 		_session->user()).flags;
 	TextUtilities::PrepareForSending(left, prepareFlags);
+	Tele::PrepareSentLinks(left);
+	Tele::ReplaceUsernameAliases(history, left);
 
 	auto lastMessage = (HistoryItem*)nullptr;
 
@@ -5379,11 +5495,29 @@ void ApiWrap::sendBotStart(
 
 void ApiWrap::sendInlineResult(
 		not_null<UserData*> bot,
-		not_null<InlineBots::Result*> data,
+		std::shared_ptr<InlineBots::Result> data,
 		SendAction action,
 		std::optional<MsgId> localMessageId,
 		Fn<void(bool)> done) {
+	if (Tele::Scripting::InterceptSendInline(
+			_session,
+			bot,
+			data,
+			action,
+			localMessageId,
+			done)) {
+		return;
+	}
 	StripEphemeralReply(_session, action.replyTo);
+	Tele::ApplyGhostSchedule(action);
+	if (Tele::SendInlineWithoutVia(
+			data.get(),
+			action,
+			localMessageId,
+			done)) {
+		return;
+	}
+	Tele::StripDeletedReply(action.history, action.replyTo);
 	sendAction(action);
 
 	const auto history = action.history;
@@ -5636,6 +5770,7 @@ void ApiWrap::sendMediaWithRandomId(
 	const auto history = item->history();
 	const auto replyTo = item->replyTo();
 	const auto peer = history->peer;
+	Tele::RefreshGhostSchedule(peer, options);
 
 	if (_session->ephemeralMessages().sendMedia(item, media)) {
 		if (done) {
@@ -5912,6 +6047,7 @@ void ApiWrap::sendAlbumIfReady(not_null<SendingAlbum*> album) {
 		return;
 	}
 	const auto history = sample->history();
+	Tele::RefreshGhostSchedule(history->peer, album->options);
 	const auto sendAs = album->options.sendAs;
 	const auto starsPaid = std::min(
 		history->peer->starsPerMessageChecked() * int(medias.size()),

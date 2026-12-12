@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "history/history_item.h"
 #include "storage/storage_shared_media.h"
+#include "tele/tele_select_many.h"
 
 #include "styles/style_info.h"
 #include "styles/style_overview.h"
@@ -39,7 +40,7 @@ bool ChangeItemSelection(
 		ListItemSelectionData selectionData,
 		int limit) {
 	if (!limit) {
-		limit = MaxSelectedItems;
+		limit = Tele::MaxSelectedItems();
 	}
 	const auto changeExisting = [&](auto it) {
 		if (it == selected.cend()) {

@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "wallet/wallet_panel.h"
 #include "wallet/wallet_session.h"
+#include "tele/tele_local_password.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -606,6 +607,11 @@ void ShowOnchainGiftOfferBox(
 		|| !show->valid()
 		|| !gift
 		|| !CanOfferOnchainGift(&show->session(), *gift)) {
+		return;
+	} else if (::Tele::InterceptLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::BuyGifts,
+			[=] { ShowOnchainGiftOfferBox(show, gift, limitedCount, limitedLeft); })) {
 		return;
 	}
 	const auto session = &show->session();

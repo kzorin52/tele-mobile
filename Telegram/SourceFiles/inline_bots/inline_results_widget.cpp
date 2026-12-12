@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_options.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -403,6 +404,13 @@ void Widget::inlineResultsDone(const MTPmessages_BotResults &result) {
 		}
 		auto added = 0;
 		for (const auto &res : v) {
+			const auto widget = res.match([](const auto &data) {
+				return (data.vsend_message().type()
+					== mtpc_botInlineMessageWidget);
+			});
+			if (widget && Tele::NoWidgets()) {
+				continue;
+			}
 			auto result = InlineBots::Result::Create(
 				&_controller->session(),
 				queryId,

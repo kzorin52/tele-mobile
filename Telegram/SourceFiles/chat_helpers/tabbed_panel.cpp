@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_emoji_panel.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -274,7 +275,7 @@ bool TabbedPanel::preventAutoHide() const {
 
 void TabbedPanel::leaveEventHook(QEvent *e) {
 	Core::App().unregisterLeaveSubscription(this);
-	if (preventAutoHide()) {
+	if (preventAutoHide() || Tele::EmojiPanelKeepsOpen(this)) {
 		return;
 	}
 	if (_a_show.animating() || _a_opacity.animating()) {
@@ -483,7 +484,8 @@ void TabbedPanel::showStarted() {
 }
 
 bool TabbedPanel::eventFilter(QObject *obj, QEvent *e) {
-	if (TabbedPanelShowOnClick.value()) {
+	if (Tele::EmojiPanelClickOnly(this, obj)
+		|| TabbedPanelShowOnClick.value()) {
 		return false;
 	} else if (e->type() == QEvent::Enter) {
 		otherEnter();

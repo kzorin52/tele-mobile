@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_checkout_process.h"
 #include "settings/settings_credits_graphics.h"
 #include "storage/storage_account.h"
+#include "tele/tele_local_password.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/emoji_stake_box.h" // AddStarsInputField
 #include "ui/controls/button_labels.h"
@@ -342,6 +343,24 @@ void PlaceAuctionBid(
 		const Data::GiftAuctionState &state,
 		std::unique_ptr<Info::PeerGifts::GiftSendDetails> details,
 		Fn<void(Payments::CheckoutResult)> done) {
+	if (::Tele::LocalPasswordNeeded(::Tele::LocalPasswordAction::BuyGifts)) {
+		using Details = Info::PeerGifts::GiftSendDetails;
+		const auto copy = std::shared_ptr<Details>(std::move(details));
+		::Tele::RequireLocalPassword(
+			show,
+			::Tele::LocalPasswordAction::BuyGifts,
+			[=] {
+				PlaceAuctionBid(
+					show,
+					to,
+					amount,
+					state,
+					copy ? std::make_unique<Details>(*copy) : nullptr,
+					done);
+			},
+			[=] { done(Payments::CheckoutResult::Cancelled); });
+		return;
+	}
 	auto paymentDone = [=](
 			Payments::CheckoutResult result,
 			const MTPUpdates *updates) {

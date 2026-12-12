@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/storage_facade.h"
 #include "storage/storage_shared_media.h"
+#include "tele/tele_protected.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_overview.h"
@@ -155,7 +156,7 @@ Type Provider::type() {
 bool Provider::hasSelectRestriction() {
 	if (_peer->session().frozen()) {
 		return true;
-	} else if (_peer->allowsForwarding()) {
+	} else if (Tele::AllowsForwarding(_peer)) {
 		return false;
 	} else if (const auto chat = _peer->asChat()) {
 		return !chat->canDeleteMessages();
@@ -675,14 +676,14 @@ ListItemSelectionData Provider::computeSelectionData(
 		TextSelection selection) {
 	auto result = ListItemSelectionData(selection);
 	result.canDelete = item->canDelete();
-	result.canForward = item->allowsForward();
+	result.canForward = Tele::AllowsForward(item);
 	return result;
 }
 
 bool Provider::allowSaveFileAs(
 		not_null<const HistoryItem*> item,
 		not_null<DocumentData*> document) {
-	return item->allowsForward();
+	return Tele::AllowsForward(item);
 }
 
 QString Provider::showInFolderPath(

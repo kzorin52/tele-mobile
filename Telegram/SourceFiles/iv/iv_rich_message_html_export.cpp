@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/grouped_layout.h"
 #include "window/window_session_controller.h"
+#include "tele/tele_copy_links.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -1544,6 +1545,7 @@ void SetRichBlocksClipboard(
 		TextUtilities::SetClipboardText(text);
 		return;
 	}
+	Tele::CleanCopiedLinks(slice);
 	const auto html = RichBlocksClipboardHtml(slice, session);
 	auto data = Editor::ClipboardBlockData();
 	data.blocks = std::move(slice.blocks);
