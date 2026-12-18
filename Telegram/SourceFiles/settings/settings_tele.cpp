@@ -3142,6 +3142,10 @@ void FillInterface(SectionBuilder &builder) {
 	AddPlaybackVolumes(builder);
 	AddOptionToggle(
 		builder,
+		::Tele::kOptionMusicQuality,
+		{ u"audio"_q, u"quality"_q, u"clipping"_q, u"crackling"_q, u"flac"_q });
+	AddOptionToggle(
+		builder,
 		::Tele::kOptionShortMediaPosition,
 		{ u"resume"_q, u"position"_q, u"voice"_q });
 	AddGroupDivider(builder);

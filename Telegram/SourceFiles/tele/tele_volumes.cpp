@@ -1,4 +1,5 @@
 #include "tele/tele_volumes.h"
+#include "tele/tele_options.h"
 
 #include "base/options.h"
 #include "core/application.h"
@@ -42,6 +43,7 @@ base::options::option<int> RememberedRoundVolume({
 });
 
 struct VolumeState {
+	std::atomic<bool> musicQuality = false;
 	std::array<std::atomic<int>, 4> cached{};
 	rpl::event_stream<> changes;
 	rpl::lifetime lifetime;
@@ -90,6 +92,7 @@ void Migrate() {
 }
 
 void RefreshCache() {
+	State().musicQuality.store(MusicQuality(), std::memory_order_relaxed);
 	auto &settings = Core::App().settings();
 	const auto values = std::array{
 		Encode(settings.songVolume()),
@@ -154,6 +157,7 @@ void InitializePlaybackVolumes() {
 	Migrate();
 	RefreshCache();
 	rpl::merge(
+		base::options::lookup<bool>(kOptionMusicQuality).changes(),
 		Core::App().settings().songVolumeChanges() | rpl::to_empty,
 		Core::App().settings().videoVolumeChanges() | rpl::to_empty,
 		VoiceVolume.changes(),
@@ -166,6 +170,10 @@ void InitializePlaybackVolumes() {
 		RefreshCache();
 		State().changes.fire({});
 	}, state.lifetime);
+}
+
+bool HighQualityMusicEnabled() {
+	return State().musicQuality.load(std::memory_order_relaxed);
 }
 
 double AudioPlaybackVolume(PlaybackCategory category) {

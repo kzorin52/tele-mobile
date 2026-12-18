@@ -283,6 +283,7 @@ bool AbstractAudioFFMpegLoader::initUsingContext(
 		}
 	}
 
+	Tele::MusicAudio::Configure(*this);
 	createSpeedFilter(speed);
 
 	return true;
@@ -336,6 +337,9 @@ auto AbstractAudioFFMpegLoader::readFromReadyContext(
 	}
 
 	if (error.code() == AVERROR_EOF) {
+		if (const auto tail = Tele::MusicAudio::Drain(*this)) {
+			return *tail;
+		}
 		enqueueFramesFinished();
 		if (!_filterGraph) {
 			return ReadError::EndOfFile;
@@ -428,7 +432,7 @@ bool AbstractAudioFFMpegLoader::initResampleUsingFormat() {
 	if (error || !_swrContext) {
 		LogError(u"swr_alloc_set_opts2"_q, error);
 		return false;
-	} else if (AvErrorWrap error = swr_init(_swrContext)) {
+	} else if (AvErrorWrap error = Tele::MusicAudio::Init(_swrContext, _floatMusic)) {
 		LogError(u"swr_init"_q, error);
 		return false;
 	}

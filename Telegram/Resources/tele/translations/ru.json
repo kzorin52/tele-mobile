@@ -778,6 +778,7 @@
 		"Classic Open Sans": "Классический Open Sans",
 		"Classic text padding": "Классические отступы текста",
 		"Classic update button": "Классическая кнопка обновления",
+		"Cleaner music sound": "Более чистый звук музыки",
 		"Clear": "Очистить",
 		"Clear %1 deleted messages from this chat? They were kept only on this device.": {
 			"one": "Очистить %1 удалённое сообщение в этом чате? Оно хранилось только на этом устройстве.",
@@ -1464,6 +1465,7 @@
 		"Loop": "Повтор",
 		"Loop videos": "Зацикливать видео",
 		"Lottie JSON (.tgs)": "Lottie JSON (.tgs)",
+		"Loud tracks distort less, starting with the next one.": "Громкие треки меньше искажаются, начиная со следующего.",
 		"Lowercase everything": "Всё строчными буквами",
 		"MP4 Video (*.mp4)": "Видео MP4 (*.mp4)",
 		"MP4 can't be transparent, so it gets the profile background.": "MP4 не может быть прозрачным, поэтому получит фон профиля.",

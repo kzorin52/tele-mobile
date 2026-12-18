@@ -35,5 +35,6 @@ void TogglePlaybackVolume(PlaybackCategory category);
 
 // Audio threads: lock-free cache, initialized before playback starts.
 [[nodiscard]] double AudioPlaybackVolume(PlaybackCategory category);
+[[nodiscard]] bool HighQualityMusicEnabled();
 
 } // namespace Tele

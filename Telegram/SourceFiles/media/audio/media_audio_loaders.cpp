@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio_ffmpeg_loader.h"
 #include "media/audio/media_child_ffmpeg_loader.h"
 #include "media/media_common.h"
+#include "tele/tele_music_audio.h"
 
 namespace Media {
 namespace Player {
@@ -445,6 +446,7 @@ Loaders::SetupLoaderResult Loaders::setupLoader(
 				Audio::DeviceFrequency());
 		}
 		l = loader->get();
+		Tele::MusicAudio::Prepare(l, audio);
 
 		track->speed = track->nextSpeed;
 		if (!l->open(positionMs, track->speed)) {

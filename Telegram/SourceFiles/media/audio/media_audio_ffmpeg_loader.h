@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "media/audio/media_audio.h"
 #include "media/audio/media_audio_loader.h"
+#include "tele/tele_music_audio.h"
 #include "media/streaming/media_streaming_utility.h"
 
 extern "C" {
@@ -116,6 +117,9 @@ protected:
 	[[nodiscard]] ReadResult replaceFrameAndRead(FFmpeg::FramePointer frame);
 
 private:
+	friend struct Tele::MusicAudio;
+	bool _floatMusic = false;
+
 	struct EnqueuedFrame {
 		int64 position = 0;
 		int64 samples = 0;

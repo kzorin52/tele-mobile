@@ -134,6 +134,7 @@ const char kOptionMergeIdDc[] = "tele-merge-id-dc";
 const char kOptionMediaUploadDate[] = "tele-media-upload-date";
 const char kOptionMessageIdMenu[] = "tele-message-id-menu";
 const char kOptionShortMediaPosition[] = "tele-short-media-position";
+const char kOptionMusicQuality[] = "tele-music-quality";
 const char kOptionEditTime[] = "tele-edit-time";
 const char kOptionForwardOriginalDate[] = "tele-forward-original-date";
 const char kOptionHideIgnored[] = "tele-hide-ignored";
@@ -1124,6 +1125,12 @@ base::options::option<QString> IgnoredUsersOption({
 base::options::option<QString> HiddenWordsOption({
 	.id = kOptionHiddenWords,
 	.name = "Hidden words",
+});
+
+base::options::toggle MusicQualityOption({
+	.id = kOptionMusicQuality,
+	.name = "Cleaner music sound",
+	.description = "Loud tracks distort less, starting with the next one.",
 });
 
 base::options::toggle ShortMediaPositionOption({
@@ -3314,6 +3321,10 @@ rpl::producer<QString> HiddenWordsValue() {
 	) | rpl::map([] {
 		return HiddenWordsOption.value();
 	});
+}
+
+bool MusicQuality() {
+	return MusicQualityOption.value();
 }
 
 bool ShortMediaPosition() {

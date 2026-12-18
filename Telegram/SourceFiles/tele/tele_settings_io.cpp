@@ -259,6 +259,7 @@ struct Spec {
 		Toggle(kOptionIgnoreInMenu),
 		Toggle(kOptionMessageSeconds),
 		Toggle(kOptionShortMediaPosition),
+		Toggle(kOptionMusicQuality),
 		Toggle(kOptionEditTime),
 		Toggle(kOptionForwardOriginalDate),
 		Toggle(kOptionEditHistory),

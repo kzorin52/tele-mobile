@@ -3421,6 +3421,8 @@ PRIVATE
     tele/tele_photo_padding.h
     tele/tele_volumes.cpp
     tele/tele_volumes.h
+    tele/tele_music_audio.cpp
+    tele/tele_music_audio.h
     tele/tele_past_limit.cpp
     tele/tele_past_limit.h
     tele/tele_peek.cpp
