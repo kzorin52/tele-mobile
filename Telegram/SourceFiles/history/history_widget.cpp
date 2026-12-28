@@ -2203,6 +2203,7 @@ void HistoryWidget::animatedScrollToY(
 		Fn<std::optional<int>()> placement) {
 	Expects(_history != nullptr);
 
+	_list->stopTouchScroll();
 	if (hasPendingResizedItems()) {
 		const auto was = Tgw::ListScroll::Consumed(this);
 		updateListSize();
@@ -3702,6 +3703,9 @@ void HistoryWidget::showHistory(
 				}
 				return;
 			}
+			if (_list) {
+				_list->stopTouchScroll();
+			}
 			if (!IsServerMsgId(showAtMsgId)
 				&& !IsClientMsgId(showAtMsgId)
 				&& !IsServerMsgId(-showAtMsgId)) {
@@ -5136,6 +5140,7 @@ void HistoryWidget::newItemAdded(not_null<HistoryItem*> item) {
 	session().data().sendHistoryChangeNotifications();
 
 	if (item->isSending()) {
+		_list->stopTouchScroll();
 		synteticScrollToY(_scroll->scrollTopMax());
 	} else if (_scroll->scrollTop() < _scroll->scrollTopMax()) {
 		return;

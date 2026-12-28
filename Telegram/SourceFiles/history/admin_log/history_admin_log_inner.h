@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "ui/ui_touch_input.h"
 #include "base/timer.h"
 #include "history/admin_log/history_admin_log_filter_value.h"
 #include "history/admin_log/history_admin_log_item.h"
@@ -46,6 +45,10 @@ class ChatTheme;
 struct PeerUserpicView;
 struct ChatPaintContext;
 } // namespace Ui
+
+namespace Tele::Mobile {
+class TouchScroll;
+} // namespace Tele::Mobile
 
 namespace Tgw {
 class ListSelection;
@@ -381,6 +384,7 @@ private:
 	void touchUpdateSpeed();
 	void touchDeaccelerate(int32 elapsed);
 	void onTouchSelect();
+	void setupTouchScroll();
 	void onTouchScrollTimer();
 
 	const not_null<Window::SessionController*> _controller;
@@ -488,7 +492,8 @@ private:
 	base::Timer _trippleClickTimer;
 
 	base::Timer _touchSelectTimer;
-	Ui::TouchFlingTimer _touchScrollTimer;
+	base::Timer _touchScrollTimer;
+	std::unique_ptr<Tele::Mobile::TouchScroll> _phoneScroll;
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 

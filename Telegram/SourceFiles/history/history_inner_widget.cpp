@@ -110,6 +110,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_selection.h"
 #include "tgw/tgw_touch.h"
 #include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/accessible/ui_accessible_item.h"
 #include "ui/boxes/edit_factcheck_box.h"
 #include "ui/controls/delete_message_context_action.h"
@@ -140,6 +141,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/mobile/mobile_texts.h"
 #include "tele/mobile/touch_input.h"
 #include "tele/mobile/touch_hold.h"
+#include "tele/mobile/touch_scroll.h"
 #include "tele/mobile/touch_select.h"
 #include "tele/mobile/touch_tap.h"
 #include "tele/mobile/touch_text.h"
@@ -489,6 +491,7 @@ HistoryInner::HistoryInner(
 	Assert(_theme != nullptr);
 
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	setupTouchScroll();
 	setupTouchSelection();
 	setupTouchTap();
 	setupTouchText();
@@ -806,9 +809,9 @@ void HistoryInner::setupSwipeReplyAndBack() {
 	auto init = [=, show = _controller->uiShow()](
 			Ui::Controls::SwipeHandlerInitData data) {
 		auto result = Ui::Controls::SwipeHandlerFinishData();
-		const auto horizontalScrollDelta = (data.direction == Qt::LeftToRight)
-			? 1
-			: -1;
+		const auto toRight = (data.direction == Qt::LeftToRight)
+			!= Ui::PhoneMode();
+		const auto horizontalScrollDelta = toRight ? 1 : -1;
 		if (canConsumeHorizontalScroll(
 				data.cursorPosition,
 				horizontalScrollDelta)) {
@@ -2157,16 +2160,13 @@ void HistoryInner::onTouchScrollTimer() {
 	auto nowTime = crl::now();
 	if (_touchScrollState == Ui::TouchScrollState::Acceleration
 		&& _touchWaitingAcceleration
-		&& (nowTime - _touchAccelerationTime) > Ui::TouchCatchDelay()) {
+		&& (nowTime - _touchAccelerationTime) > 40) {
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		touchResetSpeed();
 	} else if (_touchScrollState == Ui::TouchScrollState::Auto
 		|| _touchScrollState == Ui::TouchScrollState::Acceleration) {
 		int32 elapsed = int32(nowTime - _touchTime);
 		QPoint delta = _touchSpeed * elapsed / 1000;
-		if (!Ui::TouchFlingStep(_touchSpeed, &elapsed, &delta)) {
-			return;
-		}
 		const auto consumedHorizontal = consumeScrollAction(
 			delta,
 			Qt::NoScrollPhase);
@@ -2192,11 +2192,9 @@ void HistoryInner::onTouchScrollTimer() {
 				return;
 			}
 		} else {
-			_touchTime += elapsed;
+			_touchTime = nowTime;
 		}
 		touchDeaccelerate(elapsed);
-	} else {
-		_touchScrollTimer.cancel();
 	}
 }
 
@@ -2216,10 +2214,6 @@ void HistoryInner::touchResetSpeed() {
 }
 
 void HistoryInner::touchDeaccelerate(int32 elapsed) {
-	if (Tele::Mobile::Enabled()) {
-		_touchSpeed = Ui::TouchDecelerated(_touchSpeed, elapsed);
-		return;
-	}
 	int32 x = _touchSpeed.x();
 	int32 y = _touchSpeed.y();
 	_touchSpeed.setX((x == 0)
@@ -2232,6 +2226,31 @@ void HistoryInner::touchDeaccelerate(int32 elapsed) {
 		: (y > 0)
 		? std::max(0, y - elapsed)
 		: std::min(0, y + elapsed));
+}
+
+void HistoryInner::setupTouchScroll() {
+	_phoneScroll = std::make_unique<Tele::Mobile::TouchScroll>(
+		Tele::Mobile::TouchScroll::Args{
+		.scroll = [=] { return _scroll.get(); },
+		.sideways = [=] {
+			mouseActionUpdate(_touchStart);
+			const auto view = Element::Moused();
+			return view
+				&& _acceptsHorizontalScroll
+				&& view->canConsumeHorizontalScroll(
+					mapPointToItem(mapFromGlobal(_touchStart), view),
+					(_touchPos - _touchStart).x());
+		},
+		.scrollSideways = [=](QPoint delta) {
+			return consumeScrollAction(delta, Qt::NoScrollPhase);
+		},
+		.input = [=] { Tgw::ListScroll::Input(_widget); },
+		.finished = [=] { _touchScroll = false; },
+	});
+}
+
+void HistoryInner::stopTouchScroll() {
+	_phoneScroll->stop();
 }
 
 void HistoryInner::setupTouchTap() {
@@ -2382,6 +2401,10 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		if (_touchSelection->finish()) {
 			_selectScroll.cancel();
 		}
+		if (Tele::Mobile::Enabled()) {
+			_phoneScroll->cancel();
+			return;
+		}
 		_touchElastic.finish(true);
 		return;
 	}
@@ -2406,7 +2429,10 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 
 		_touchInProgress = true;
 		_horizontalScrollLocked = false;
-		if (_touchScrollState == Ui::TouchScrollState::Auto) {
+		if (Tele::Mobile::Enabled() && _phoneScroll->press(e)) {
+			_touchMaybeSelecting = false;
+			_touchScroll = true;
+		} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 			_touchMaybeSelecting = false;
 			_touchScrollState = Ui::TouchScrollState::Acceleration;
 			_touchWaitingAcceleration = true;
@@ -2430,6 +2456,13 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		if (!_touchInProgress) {
 			return;
 		}
+		if (Tele::Mobile::Enabled()) {
+			const auto weak = base::make_weak(this);
+			_phoneScroll->track(e);
+			if (!weak || _touchScroll) {
+				return;
+			}
+		}
 		const auto widget = _widgetTouch->update(_touchPos);
 		if (widget == false) {
 			return;
@@ -2450,6 +2483,10 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 			}
 			_touchMaybeSelecting = false;
 			_touchScroll = true;
+			if (Tele::Mobile::Enabled()) {
+				_phoneScroll->drag();
+				return;
+			}
 			_touchElastic.start(_touchPos - _touchStart);
 			touchUpdateSpeed();
 		}
@@ -2491,6 +2528,11 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 				showContextMenu(&contextMenu, true);
 			}
 			_touchScroll = false;
+		} else if (_touchScroll && Tele::Mobile::Enabled()) {
+			const auto moving = _phoneScroll->release(e);
+			if (weak) {
+				_touchScroll = moving;
+			}
 		} else if (_touchScroll) {
 			_touchElastic.release();
 			if (!weak) {
@@ -2499,10 +2541,7 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 			if (_touchScrollState == Ui::TouchScrollState::Manual) {
 				_touchScrollState = Ui::TouchScrollState::Auto;
 				_touchPrevPosValid = false;
-				_touchSpeed = Ui::TouchReleaseSpeed(
-					_touchSpeed,
-					_touchSpeedTime);
-				_touchScrollTimer.start();
+				_touchScrollTimer.callEach(15);
 				_touchTime = crl::now();
 			} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 				_touchScrollState = Ui::TouchScrollState::Manual;

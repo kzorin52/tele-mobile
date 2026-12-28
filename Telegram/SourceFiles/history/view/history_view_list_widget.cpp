@@ -86,10 +86,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/mobile/mobile_motion.h"
 #include "tele/mobile/mobile_window.h"
 #include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "tele/mobile/mobile_mode.h"
 #include "tele/mobile/page_motion.h"
 #include "tele/mobile/touch_input.h"
 #include "tele/mobile/touch_hold.h"
+#include "tele/mobile/touch_scroll.h"
 #include "tele/mobile/touch_select.h"
 #include "tele/mobile/touch_tap.h"
 #include "tele/mobile/touch_text.h"
@@ -662,6 +664,7 @@ ListWidget::ListWidget(
 
 	refreshPendingOrder();
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	setupTouchScroll();
 	setupTouchSelection();
 	setupTouchTap();
 	setupTouchText();
@@ -1328,6 +1331,7 @@ void ListWidget::scrollTo(
 		AnimatedScroll type,
 		Fn<std::optional<int>()> placement,
 		crl::time duration) {
+	_phoneScroll->stop();
 	_scrollToAnimation.stop();
 	_scrollToBottomAnimation = false;
 	if (_kept) {
@@ -3175,6 +3179,7 @@ void ListWidget::armSendingLanding(not_null<HistoryItem*> item) {
 		_sendingLanding.active = true;
 		_sendingLanding.reached = false;
 	}
+	_phoneScroll->stop();
 	if (_touchScrollState == Ui::TouchScrollState::Auto) {
 		// A fling from before the send must not carry the list away.
 		_touchScrollState = Ui::TouchScrollState::Manual;
@@ -4989,15 +4994,12 @@ void ListWidget::mousePressEvent(QMouseEvent *e) {
 
 void ListWidget::onTouchScrollTimer() {
 	auto nowTime = crl::now();
-	if (_touchScrollState == Ui::TouchScrollState::Acceleration && _touchWaitingAcceleration && (nowTime - _touchAccelerationTime) > Ui::TouchCatchDelay()) {
+	if (_touchScrollState == Ui::TouchScrollState::Acceleration && _touchWaitingAcceleration && (nowTime - _touchAccelerationTime) > 40) {
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		touchResetSpeed();
 	} else if (_touchScrollState == Ui::TouchScrollState::Auto || _touchScrollState == Ui::TouchScrollState::Acceleration) {
-		auto elapsed = int(nowTime - _touchTime);
-		auto delta = _touchSpeed * elapsed / 1000;
-		if (!Ui::TouchFlingStep(_touchSpeed, &elapsed, &delta)) {
-			return;
-		}
+		const auto elapsed = int(nowTime - _touchTime);
+		const auto delta = _touchSpeed * elapsed / 1000;
 		const auto consumedHorizontal = consumeScrollAction(
 			delta,
 			Qt::NoScrollPhase,
@@ -5024,11 +5026,9 @@ void ListWidget::onTouchScrollTimer() {
 				return;
 			}
 		} else {
-			_touchTime += elapsed;
+			_touchTime = nowTime;
 		}
 		touchDeaccelerate(elapsed);
-	} else {
-		_touchScrollTimer.cancel();
 	}
 }
 
@@ -5077,12 +5077,12 @@ void UpdateTouchSpeed(
 				if (!speed.isNull()) {
 					speed.setX(std::clamp(
 						(speed.x() / 4) + (newSpeedX * 3 / 4),
-						-Ui::TouchFlickLimit(),
-						+Ui::TouchFlickLimit()));
+						-Ui::kMaxScrollFlick,
+						+Ui::kMaxScrollFlick));
 					speed.setY(std::clamp(
 						(speed.y() / 4) + (newSpeedY * 3 / 4),
-						-Ui::TouchFlickLimit(),
-						+Ui::TouchFlickLimit()));
+						-Ui::kMaxScrollFlick,
+						+Ui::kMaxScrollFlick));
 				} else {
 					speed = QPoint(newSpeedX, newSpeedY);
 				}
@@ -5111,10 +5111,6 @@ void ListWidget::touchResetSpeed() {
 }
 
 void ListWidget::touchDeaccelerate(int32 elapsed) {
-	if (Tele::Mobile::Enabled()) {
-		_touchSpeed = Ui::TouchDecelerated(_touchSpeed, elapsed);
-		return;
-	}
 	int32 x = _touchSpeed.x();
 	int32 y = _touchSpeed.y();
 	_touchSpeed.setX((x == 0)
@@ -5127,6 +5123,31 @@ void ListWidget::touchDeaccelerate(int32 elapsed) {
 		: (y > 0)
 		? std::max(0, y - elapsed)
 		: std::min(0, y + elapsed));
+}
+
+void ListWidget::setupTouchScroll() {
+	_phoneScroll = std::make_unique<Tele::Mobile::TouchScroll>(
+		Tele::Mobile::TouchScroll::Args{
+		.scroll = [=] { return _delegate->listScrollArea(); },
+		.fallback = [=](QPoint delta, bool pressed) {
+			return _delegate->listScrollTo(
+				_visibleTop - delta.y(),
+				!pressed);
+		},
+		.sideways = [=] {
+			return canConsumeHorizontalScroll(
+				mapFromGlobal(_touchStart),
+				(_touchPos - _touchStart).x());
+		},
+		.scrollSideways = [=](QPoint delta) {
+			return consumeScrollAction(
+				delta,
+				Qt::NoScrollPhase,
+				_touchStart);
+		},
+		.input = [=] { Tgw::ListScroll::Input(this); },
+		.finished = [=] { _touchScroll = false; },
+	});
 }
 
 void ListWidget::setupTouchTap() {
@@ -5261,6 +5282,10 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 		if (_touchSelection->finish()) {
 			_selectScroll.cancel();
 		}
+		if (Tele::Mobile::Enabled()) {
+			_phoneScroll->cancel();
+			return;
+		}
 		_touchElastic.finish(true);
 		return;
 	}
@@ -5284,7 +5309,11 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 
 		_touchInProgress = true;
 		_horizontalScrollLocked = false;
-		if (_touchScrollState == Ui::TouchScrollState::Auto) {
+		if (Tele::Mobile::Enabled() && _phoneScroll->press(e)) {
+			sendingLandingUserScroll();
+			_touchMaybeSelecting = false;
+			_touchScroll = true;
+		} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 			sendingLandingUserScroll();
 			_touchMaybeSelecting = false;
 			_touchScrollState = Ui::TouchScrollState::Acceleration;
@@ -5307,6 +5336,13 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 
 	case QEvent::TouchUpdate: {
 		if (!_touchInProgress) return;
+		if (Tele::Mobile::Enabled()) {
+			const auto weak = base::make_weak(this);
+			_phoneScroll->track(e);
+			if (!weak || _touchScroll) {
+				return;
+			}
+		}
 		const auto widget = _widgetTouch->update(_touchPos);
 		if (widget == false) {
 			return;
@@ -5328,6 +5364,10 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			_touchMaybeSelecting = false;
 			_touchScroll = true;
 			sendingLandingUserScroll();
+			if (Tele::Mobile::Enabled()) {
+				_phoneScroll->drag();
+				return;
+			}
 			_touchElastic.start(_touchPos - _touchStart);
 			touchUpdateSpeed();
 		}
@@ -5369,6 +5409,11 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 				showContextMenu(&contextMenu, true);
 			}
 			_touchScroll = false;
+		} else if (_touchScroll && Tele::Mobile::Enabled()) {
+			const auto moving = _phoneScroll->release(e);
+			if (weak) {
+				_touchScroll = moving;
+			}
 		} else if (_touchScroll) {
 			_touchElastic.release();
 			if (!weak) {
@@ -5377,10 +5422,7 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			if (_touchScrollState == Ui::TouchScrollState::Manual) {
 				_touchScrollState = Ui::TouchScrollState::Auto;
 				_touchPrevPosValid = false;
-				_touchSpeed = Ui::TouchReleaseSpeed(
-					_touchSpeed,
-					_touchSpeedTime);
-				_touchScrollTimer.start();
+				_touchScrollTimer.callEach(15);
 				_touchTime = crl::now();
 			} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 				_touchScrollState = Ui::TouchScrollState::Manual;

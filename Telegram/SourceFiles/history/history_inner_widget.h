@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "ui/ui_touch_input.h"
 #include "base/timer.h"
 #include "data/data_report.h"
 #include "history/view/history_view_cursor_state.h"
@@ -103,6 +102,7 @@ class ScrollLayer;
 namespace Tele::Mobile {
 class MessageTap;
 class TextSelector;
+class TouchScroll;
 class TouchSelection;
 } // namespace Tele::Mobile
 
@@ -187,6 +187,7 @@ public:
 	[[nodiscard]] Iv::RichPageBlocksSlice getSelectedRichBlocks() const;
 
 	void touchScrollUpdated(const QPoint &screenPos);
+	void stopTouchScroll();
 
 	void setItemsRevealHeight(int revealHeight);
 	void changeItemsRevealHeight(int revealHeight);
@@ -450,6 +451,7 @@ private:
 	[[nodiscard]] Element *touchedView(int y);
 	void setupTouchSelection();
 	void updateTouchSelection();
+	void setupTouchScroll();
 	void setupTouchTap();
 	void touchTapped(QPoint global);
 	void pressTouched();
@@ -743,6 +745,7 @@ private:
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
 	std::unique_ptr<Tele::Mobile::TouchSelection> _touchSelection;
 	std::unique_ptr<Tele::Mobile::MessageTap> _touchTap;
+	std::unique_ptr<Tele::Mobile::TouchScroll> _phoneScroll;
 	std::unique_ptr<Tele::Mobile::TextSelector> _touchText;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 
@@ -757,7 +760,7 @@ private:
 	crl::time _touchSpeedTime = 0;
 	crl::time _touchAccelerationTime = 0;
 	crl::time _touchTime = 0;
-	Ui::TouchFlingTimer _touchScrollTimer;
+	base::Timer _touchScrollTimer;
 	HistoryView::TouchScroll _touchElastic;
 	Ui::MiddleClickAutoscroll _middleClickAutoscroll;
 

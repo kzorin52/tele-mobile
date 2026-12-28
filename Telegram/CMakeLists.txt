@@ -3516,6 +3516,8 @@ PRIVATE
     tele/mobile/mobile_quick_action.h
     tele/mobile/touch_select.cpp
     tele/mobile/touch_select.h
+    tele/mobile/touch_scroll.cpp
+    tele/mobile/touch_scroll.h
     tele/mobile/touch_tap.cpp
     tele/mobile/touch_tap.h
     tele/mobile/touch_text.cpp

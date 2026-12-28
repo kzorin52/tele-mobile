@@ -123,6 +123,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
@@ -2039,9 +2040,9 @@ void ChatWidget::setupSwipeReplyAndBack() {
 	auto init = [=, show = controller()->uiShow()](
 			Ui::Controls::SwipeHandlerInitData data) {
 		auto result = Ui::Controls::SwipeHandlerFinishData();
-		const auto horizontalScrollDelta = (data.direction == Qt::LeftToRight)
-			? 1
-			: -1;
+		const auto toRight = (data.direction == Qt::LeftToRight)
+			!= Ui::PhoneMode();
+		const auto horizontalScrollDelta = toRight ? 1 : -1;
 		if (_inner->canConsumeHorizontalScroll(
 				data.cursorPosition,
 				horizontalScrollDelta)) {
