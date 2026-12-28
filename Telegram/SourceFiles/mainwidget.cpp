@@ -91,6 +91,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_top_bar_wrap.h"
 #include "tele/secret/secret_chats.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_window.h"
+#include "ui/ui_phone_mode.h"
 #include "tele/tele_changelog_chat.h"
 
 #include "styles/style_chat.h"
@@ -2736,6 +2738,9 @@ void MainWidget::paintEvent(QPaintEvent *e) {
 	if (_showAnimation) {
 		auto p = QPainter(this);
 		_showAnimation->paintContents(p);
+	} else if (Ui::PhoneBarSkip()) {
+		auto p = QPainter(this);
+		Tele::Mobile::PaintBottomEdge(p, this);
 	}
 }
 
@@ -2936,7 +2941,11 @@ void MainWidget::updateControlsGeometry() {
 				_contentScrollAddToY);
 		}
 		_history->setGeometryWithTopMoved(
-			mainSectionGeometry,
+			QRect(
+				mainSectionGeometry.topLeft(),
+				QSize(dialogsWidth, Tele::Mobile::SectionHeight(
+					_history.get(),
+					mainSectionGeometry.height()))),
 			_contentScrollAddToY);
 		if (_hider) _hider->setGeometry(0, 0, dialogsWidth, height());
 	} else {
@@ -3010,7 +3019,9 @@ void MainWidget::updateControlsGeometry() {
 			_history->x(),
 			mainSectionTop,
 			_history->width(),
-			height() - mainSectionTop);
+			Tele::Mobile::SectionHeight(
+				_mainSection.data(),
+				height() - mainSectionTop));
 		_mainSection->setGeometryWithTopMoved(
 			mainSectionGeometry,
 			_contentScrollAddToY);
@@ -3023,6 +3034,7 @@ void MainWidget::updateControlsGeometry() {
 	_contentScrollAddToY = 0;
 
 	floatPlayerUpdatePositions();
+	Tele::Mobile::EdgesChanged();
 }
 
 void MainWidget::destroyThirdSection() {

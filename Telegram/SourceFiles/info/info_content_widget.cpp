@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/search_field_controller.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
@@ -213,15 +214,21 @@ Ui::RpWidget *ContentWidget::doSetInnerWidget(
 		_scroll->heightValue(),
 		_innerWrap->entity()->heightValue(),
 		_controller->wrapValue(),
-		_innerTopReserve.value()
+		_innerTopReserve.value(),
+		_scrollBottomSkip.value(),
+		Ui::PhoneEdgeValue()
 	) | rpl::on_next([=](
 			int scrollHeight,
 			int innerHeight,
 			Wrap wrap,
-			int reserve) {
+			int reserve,
+			int bottomSkip,
+			int edge) {
 		const auto added = (wrap == Wrap::Layer)
 			? 0
-			: std::max(scrollHeight - innerHeight - reserve, 0);
+			: std::max(
+				scrollHeight - innerHeight - reserve,
+				bottomSkip ? 0 : edge);
 		if (_addedHeight != added) {
 			_addedHeight = added;
 			updateInnerPadding();

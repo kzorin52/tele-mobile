@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_custom_emoji.h"
 #include "ui/toast/toast.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/themes/window_theme.h"
 #include "window/section_memento.h"
@@ -343,9 +344,12 @@ void SectionWidget::PaintBackground(
 		not_null<Ui::ChatTheme*> theme,
 		not_null<QWidget*> widget,
 		QRect clip) {
+	const auto insets = Ui::PhoneInsets();
 	if (const auto id = theme->background().giftId) {
 		const auto fillHeight = controller->content()->height();
-		const auto fill = QSize(widget->width(), fillHeight);
+		const auto fill = QSize(
+			widget->width() + insets.left() + insets.right(),
+			fillHeight);
 		const auto &state = theme->backgroundState(fill);
 		const auto make = [&] {
 			return MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
@@ -361,6 +365,23 @@ void SectionWidget::PaintBackground(
 		if (!state.now.gift) {
 			state.now.gift = make();
 		}
+	}
+
+	if (insets.left() || insets.right()) {
+		const auto shift = QPoint(
+			-insets.left(),
+			controller->content()->backgroundFromY());
+		auto p = QPainter(widget);
+		p.translate(shift);
+		PaintBackground(
+			p,
+			theme,
+			QSize(
+				widget->width() + insets.left() + insets.right(),
+				controller->content()->height()),
+			clip.translated(-shift),
+			controller->isGifPausedAtLeastFor(GifPauseReason::Any));
+		return;
 	}
 
 	PaintBackground(

@@ -769,7 +769,9 @@ void MainWindow::updateControlsGeometry() {
 
 	const auto full = bodyWidget()->rect();
 	const auto body = Tele::Mobile::ContentRect(bodyWidget());
-	if (_passcodeLock) _passcodeLock->setGeometry(body);
+	if (_passcodeLock) {
+		_passcodeLock->setGeometry(Tele::Mobile::LockRect(bodyWidget()));
+	}
 	if (_setupEmailLock) _setupEmailLock->setGeometry(body);
 	auto mainLeft = 0;
 	auto mainWidth = body.width();
@@ -784,14 +786,15 @@ void MainWindow::updateControlsGeometry() {
 			body.x() + mainLeft,
 			body.y(),
 			mainWidth,
-			body.height() });
+			Tele::Mobile::SessionRect(bodyWidget()).height() });
 	}
-	if (_intro) _intro->setGeometry(body);
+	if (_intro) _intro->setGeometry(Tele::Mobile::WideRect(bodyWidget()));
 	if (_layer) _layer->setGeometry(full);
 	if (_mediaPreview) _mediaPreview->setGeometry(full);
 	if (_testingThemeWarning) _testingThemeWarning->setGeometry(full);
 
 	if (_main) _main->checkMainSectionToLayer();
+	Tele::Mobile::EdgesChanged();
 }
 
 void MainWindow::handleStartFiles(QStringList paths) {

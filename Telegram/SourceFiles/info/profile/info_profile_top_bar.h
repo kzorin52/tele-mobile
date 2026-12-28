@@ -175,6 +175,9 @@ private:
 		const QRect &clip,
 		const QBrush &brush) const;
 	void paintEdges(QPainter &p, const QRect &clip) const;
+	[[nodiscard]] int gradientTopRow() const;
+	[[nodiscard]] QColor colorAbove() const;
+	void paintAbove(QPainter &p, QRect band) const;
 	void updateLabelsPosition();
 	[[nodiscard]] float64 progressForHeight(int height) const;
 	[[nodiscard]] int titleMostLeft() const;
@@ -350,6 +353,7 @@ private:
 
 	rpl::variable<float64> _progress = 0.;
 	bool _roundEdges = true;
+	qint64 _paintedAboveKey = 0;
 
 	rpl::variable<std::optional<QColor>> _edgeColor;
 	bool _hasGradientBg = false;

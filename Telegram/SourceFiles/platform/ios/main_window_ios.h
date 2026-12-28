@@ -26,6 +26,8 @@ protected:
 private:
 	void updateInterfaceStyle();
 
+	QColor _topColor;
+
 };
 
 [[nodiscard]] int32 ScreenNameChecksum(const QString &name);

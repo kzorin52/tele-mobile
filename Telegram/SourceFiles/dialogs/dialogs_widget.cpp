@@ -92,6 +92,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/window_columns.h"
 #include "window/window_connecting_widget.h"
@@ -1615,7 +1616,7 @@ void Widget::updateScrollUpPosition() {
 		_scrollToTopShown.value(_scrollToTopIsShown ? 1. : 0.));
 	_scrollToTop->moveToRight(
 		st::historyToDownPosition.x(),
-		_scroll->height() - top);
+		_scroll->height() - Ui::PhoneEdgeOverlap(_scroll) - top);
 	const auto shouldBeHidden
 		= !_scrollToTopIsShown && !_scrollToTopShown.animating();
 	if (shouldBeHidden != _scrollToTop->isHidden()) {
@@ -4977,6 +4978,9 @@ void Widget::updateControlsGeometry() {
 	auto bottomSkip = 0;
 	const auto putBottomButton = [&](auto &button) {
 		if (button && !button->isHidden()) {
+			if (!bottomSkip) {
+				bottomSkip = Ui::PhoneBarSkip();
+			}
 			const auto buttonHeight = button->height();
 			bottomSkip += buttonHeight;
 			button->setGeometry(
@@ -4992,10 +4996,11 @@ void Widget::updateControlsGeometry() {
 	auto regexBottom = Tele::DialogsRegexBottom(this);
 	putBottomButton(regexBottom);
 	if (_connecting) {
-		_connecting->setBottomSkip(bottomSkip);
+		_connecting->setBottomSkip(std::max(bottomSkip, Ui::PhoneEdge()));
 	}
 	if (_layout != Layout::Child) {
-		controller()->setConnectingBottomSkip(bottomSkip);
+		controller()->setConnectingBottomSkip(
+			std::max(bottomSkip, Ui::PhoneEdge()));
 	}
 
 	const auto wasScrollTop = _scroll->scrollTop();

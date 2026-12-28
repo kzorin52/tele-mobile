@@ -386,8 +386,8 @@ MainMenu::MainMenu(
 
 	_footer->heightValue(
 	) | rpl::on_next([=] {
-		_telegram->moveToLeft(st::mainMenuFooterLeft, _footer->height() - st::mainMenuTelegramBottom - _telegram->height());
-		_version->moveToLeft(st::mainMenuFooterLeft, _footer->height() - st::mainMenuVersionBottom - _version->height());
+		_telegram->moveToLeft(st::mainMenuFooterLeft, _footer->height() - Ui::PhoneBarSkip() - st::mainMenuTelegramBottom - _telegram->height());
+		_version->moveToLeft(st::mainMenuFooterLeft, _footer->height() - Ui::PhoneBarSkip() - st::mainMenuVersionBottom - _version->height());
 	}, _footer->lifetime());
 
 	rpl::combine(
@@ -667,7 +667,10 @@ void MainMenu::parentResized() {
 	const auto insets = Ui::PhoneInsets();
 	resize(
 		st::mainMenuWidth,
-		parentWidget()->height() - insets.top() - insets.bottom());
+		parentWidget()->height()
+			- insets.top()
+			- insets.bottom()
+			+ Ui::PhoneEdge());
 }
 
 void MainMenu::showFinished() {
@@ -951,7 +954,7 @@ void MainMenu::updateInnerControlsGeometry() {
 	const auto available = height() - st::mainMenuCoverHeight - contentHeight;
 	const auto footerHeight = std::max(
 		available,
-		st::mainMenuFooterHeightMin);
+		st::mainMenuFooterHeightMin + Ui::PhoneBarSkip());
 	if (_footer->height() != footerHeight) {
 		_footer->resize(_footer->width(), footerHeight);
 	}

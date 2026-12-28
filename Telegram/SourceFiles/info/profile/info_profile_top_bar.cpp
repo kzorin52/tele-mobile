@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/mobile/mobile_window.h"
 #include "tele/tele_birthdays.h"
 #include "tele/tele_calls.h"
 #include "tele/tele_lowercase.h"
@@ -494,6 +495,11 @@ TopBar::TopBar(
 }())
 , _backToggles(std::move(descriptor.backToggles)) {
 	setObjectName(u"profileTopBar"_q);
+	Tele::Mobile::RegisterCover(this, [=](QPainter &p, QRect band) {
+		paintAbove(p, band);
+	}, [=] {
+		return colorAbove();
+	});
 	_peer->updateFull();
 	_communityEffect = (_source == Source::Community);
 	if (const auto broadcast = _peer->monoforumBroadcast()) {
@@ -3009,7 +3015,36 @@ void TopBar::applyTabSwapProgress(float64 progress) {
 	update();
 }
 
+int TopBar::gradientTopRow() const {
+	const auto full = _cachedGradient.height();
+	const auto shown = height() * style::DevicePixelRatio();
+	return std::clamp((full - shown) / 2, 0, full - 1);
+}
+
+QColor TopBar::colorAbove() const {
+	return (_hasGradientBg && !_cachedGradient.isNull())
+		? _cachedGradient.pixelColor(
+			_cachedGradient.width() / 2,
+			gradientTopRow())
+		: _solidBg.value_or(st::boxDividerBg->c);
+}
+
+void TopBar::paintAbove(QPainter &p, QRect band) const {
+	if (_hasGradientBg && !_cachedGradient.isNull()) {
+		p.drawImage(band, _cachedGradient, QRect(
+			0,
+			gradientTopRow(),
+			_cachedGradient.width(),
+			1));
+	} else if (_solidBg) {
+		p.fillRect(band, *_solidBg);
+	} else {
+		p.fillRect(band, st::boxDividerBg);
+	}
+}
+
 void TopBar::resizeEvent(QResizeEvent *e) {
+	Tele::Mobile::EdgesChanged();
 	_cachedClipPath = QPainterPath();
 	const auto collectible = effectiveCollectible();
 	if (collectible && !_animatedPoints.empty()) {
@@ -3185,6 +3220,10 @@ void TopBar::paintEvent(QPaintEvent *e) {
 			_cachedGradient = _photoBg->prepare(
 				QSize(width(), maximumHeight()));
 		}
+	}
+	if (_cachedGradient.cacheKey() != _paintedAboveKey) {
+		_paintedAboveKey = _cachedGradient.cacheKey();
+		Tele::Mobile::EdgesChanged();
 	}
 	if (!_hasGradientBg) {
 		paintEdges(p, clipBounds);

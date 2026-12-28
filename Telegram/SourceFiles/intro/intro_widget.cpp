@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/fade_wrap.h"
 #include "ui/ui_utility.h"
 #include "tele/mobile/mobile_intro.h"
+#include "tele/mobile/mobile_window.h"
 #include "window/section_widget.h"
 #include "window/window_connecting_widget.h"
 #include "window/window_controller.h"
@@ -839,20 +840,23 @@ void Widget::updateControlsGeometry() {
 		_controlsTopFrom,
 		getStep()->hasCover() ? st::introCoverHeight : 0,
 		shown);
-	_settings->moveToRight(skip, controlsTop + skip);
+	const auto insets = Tele::Mobile::SafeInsets();
+	Tele::Mobile::SetIntroCoverShown(
+		getStep()->hasCover() || _coverShownAnimation.animating());
+	_settings->moveToRight(insets.right() + skip, controlsTop + skip);
 	if (_testModeLabel) {
 		_testModeLabel->moveToRight(
-			skip + _settings->width() + skip,
+			insets.right() + skip + _settings->width() + skip,
 			_settings->y()
 				+ (_settings->height()
 				- _testModeLabel->height()) / 2);
 	}
 	if (_update) {
 		_update->moveToRight(
-			skip + _settings->width() + skip,
+			insets.right() + skip + _settings->width() + skip,
 			_settings->y());
 	}
-	_back->moveToLeft(0, controlsTop);
+	_back->moveToLeft(insets.left(), controlsTop);
 
 	auto nextTopTo = getStep()->y()
 		+ getStep()->contentTop()
@@ -917,6 +921,7 @@ void Widget::backRequested() {
 }
 
 Widget::~Widget() {
+	Tele::Mobile::SetIntroCoverShown(false);
 	for (auto step : base::take(_stepHistory)) {
 		delete step;
 	}

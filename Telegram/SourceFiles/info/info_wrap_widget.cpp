@@ -45,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/discrete_sliders.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/fade_wrap.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
@@ -1038,7 +1039,12 @@ rpl::producer<int> WrapWidget::desiredHeightValue() const {
 
 QRect WrapWidget::contentGeometry() const {
 	const auto top = _topBar ? _topBar->height() : 0;
-	return rect().marginsRemoved({ 0, std::min(top, height()), 0, 0});
+	const auto bottom = (_content
+		&& _content->scrollBottomSkip()
+		&& wrap() != Wrap::Layer)
+		? Ui::PhoneBarSkip()
+		: 0;
+	return rect().marginsRemoved({ 0, std::min(top, height()), 0, bottom });
 }
 
 bool WrapWidget::returnToFirstStackFrame(

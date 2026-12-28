@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/ios/main_window_ios.h"
 
 #include "base/qt_signal_producer.h"
+#include "tele/mobile/mobile_window.h"
 #include "styles/palette.h"
 
 #include <QtGui/QGuiApplication>
@@ -16,6 +17,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <UIKit/UIKit.h>
 
 namespace Platform {
+namespace {
+
+constexpr auto kDarkTopGray = 140;
+
+} // namespace
 
 MainWindow::MainWindow(not_null<Window::Controller*> controller)
 : Window::MainWindow(controller) {
@@ -27,6 +33,11 @@ void MainWindow::updateWindowIcon() {
 }
 
 void MainWindow::initHook() {
+	Tele::Mobile::TopColorValue(
+	) | rpl::on_next([=](QColor color) {
+		_topColor = color;
+		updateInterfaceStyle();
+	}, lifetime());
 	rpl::merge(
 		style::PaletteChanged(),
 		windowActiveValue() | rpl::to_empty,
@@ -49,7 +60,7 @@ void MainWindow::closeWithoutDestroy() {
 void MainWindow::updateInterfaceStyle() {
 	const auto view = reinterpret_cast<UIView*>(internalWinId());
 	UIViewController *root = view.window.rootViewController;
-	const auto style = (st::windowBg->c.lightnessF() < 0.5)
+	const auto style = (qGray(_topColor.rgb()) < kDarkTopGray)
 		? UIUserInterfaceStyleDark
 		: UIUserInterfaceStyleLight;
 	if (root && root.overrideUserInterfaceStyle != style) {

@@ -2,22 +2,28 @@
 
 #include "base/event_filter.h"
 #include "base/qt_signal_producer.h"
-#include "base/timer.h"
+#include "dialogs/dialogs_widget.h"
 #include "info/info_section_widget.h"
 #include "mainwidget.h"
 #include "mainwindow.h"
 #include "tele/mobile/mobile_mode.h"
+#include "ui/chat/chat_theme.h"
 #include "ui/effects/animations.h"
 #include "ui/ui_phone_mode.h"
-#include "ui/ui_utility.h"
+#include "ui/widgets/elastic_scroll.h"
+#include "ui/widgets/scroll_area.h"
+#include "window/section_widget.h"
 #include "window/window_session_controller.h"
 
 #ifdef Q_OS_IOS
 #include "ui/platform/ios/ui_window_insets_ios.h"
 #endif // Q_OS_IOS
 
-#include "styles/palette.h"
-#include "styles/style_basic.h"
+#include "styles/style_chat.h"
+#include "styles/style_dialogs.h"
+#include "styles/style_info.h"
+#include "styles/style_intro.h"
+#include "styles/style_profile.h"
 #include "styles/style_widgets.h"
 #include "styles/style_window.h"
 
@@ -30,8 +36,6 @@ namespace Tele::Mobile {
 namespace {
 
 constexpr auto kKeyboardDuration = crl::time(250);
-constexpr auto kColorDuration = crl::time(120);
-constexpr auto kSampleDelay = crl::time(80);
 constexpr auto kKeyboardJump = 40;
 
 #ifndef Q_OS_IOS
@@ -40,6 +44,7 @@ constexpr auto kFakeKeyboardHeightWide = 209;
 #endif // Q_OS_IOS
 
 QMargins Safe;
+bool IntroCoverShown = false;
 
 [[nodiscard]] rpl::producer<QMargins> SafeAreaValue(
 		not_null<MainWindow*> window) {
@@ -86,136 +91,273 @@ QMargins Safe;
 #endif // Q_OS_IOS
 }
 
-class Backdrop final : public Ui::RpWidget {
+struct Cover {
+	QPointer<QWidget> widget;
+	Fn<void(QPainter&, QRect)> paint;
+	Fn<QColor()> color;
+};
+
+std::vector<Cover> Covers;
+
+[[nodiscard]] rpl::event_stream<> &EdgeChanges() {
+	static auto result = rpl::event_stream<>();
+	return result;
+}
+
+[[nodiscard]] Window::AbstractSectionWidget *ShownSection(
+		not_null<MainWidget*> main) {
+	for (const auto child : main->children()) {
+		const auto section = dynamic_cast<Window::AbstractSectionWidget*>(
+			child);
+		if (section && !section->isHidden()) {
+			return section;
+		}
+	}
+	return nullptr;
+}
+
+[[nodiscard]] rpl::variable<QColor> &TopColorNow() {
+	static auto result = rpl::variable<QColor>(st::windowBg->c);
+	return result;
+}
+
+[[nodiscard]] const Cover *ShownCover(
+		not_null<MainWidget*> main,
+		Window::AbstractSectionWidget *section) {
+	const auto i = ranges::find_if(Covers, [&](const Cover &cover) {
+		const auto widget = cover.widget.data();
+		return section
+			&& widget
+			&& section->isAncestorOf(widget)
+			&& widget->mapTo(main, QPoint()).y() == 0;
+	});
+	return (i != end(Covers)) ? &*i : nullptr;
+}
+
+[[nodiscard]] bool ShowsMessages(
+		not_null<MainWidget*> main,
+		not_null<Window::AbstractSectionWidget*> section) {
+	return (section != main->firstSection())
+		&& !dynamic_cast<Dialogs::Widget*>(section.get())
+		&& !dynamic_cast<Info::SectionWidget*>(section.get());
+}
+
+[[nodiscard]] QWidget *MessagesScroll(not_null<QWidget*> section) {
+	auto result = (QWidget*)nullptr;
+	for (const auto child : section->children()) {
+		if (!dynamic_cast<Ui::ElasticScroll*>(child)
+			&& !dynamic_cast<Ui::ScrollArea*>(child)) {
+			continue;
+		}
+		const auto scroll = static_cast<QWidget*>(child);
+		if (!result || result->height() < scroll->height()) {
+			result = scroll;
+		}
+	}
+	return result;
+}
+
+void PaintWallpaper(
+		QPainter &p,
+		not_null<MainWidget*> main,
+		not_null<Window::SessionController*> controller,
+		QPoint origin,
+		QRect area) {
+	const auto insets = Ui::PhoneInsets();
+	const auto fill = QSize(
+		main->width() + insets.left() + insets.right(),
+		main->height());
+	const auto shift = origin - QPoint(insets.left(), 0);
+	p.save();
+	p.setClipRect(area, Qt::IntersectClip);
+	p.translate(shift);
+	Window::SectionWidget::PaintBackground(
+		p,
+		controller->currentChatTheme(),
+		fill,
+		area.translated(-shift));
+	p.restore();
+}
+
+class Edges final : public Ui::RpWidget {
 public:
-	Backdrop(QWidget *parent, not_null<MainWindow*> window);
+	Edges(QWidget *parent, not_null<MainWindow*> window);
 
 private:
-	struct Edge {
-		QColor from;
-		QColor to;
-		Ui::Animations::Simple animation;
-	};
-
 	void paintEvent(QPaintEvent *e) override;
 
-	void scheduleSample();
-	void sample();
-	void updateEdges();
-	void change(Edge &edge, QColor color);
-	[[nodiscard]] QColor current(const Edge &edge) const;
+	[[nodiscard]] QRect mainRect() const;
+	void refresh();
+	void updateAround();
+	void paintTop(QPainter &p, QRect band);
+	void paintSides(QPainter &p, QRect inner);
 
 	const not_null<MainWindow*> _window;
-	base::Timer _timer;
-	Edge _top;
-	Edge _bottom;
+	QPointer<QWidget> _scroll;
+	std::unique_ptr<QObject> _scrollFilter;
+	Ui::ChatTheme *_theme = nullptr;
+	rpl::lifetime _themeLifetime;
+	bool _refreshScheduled = false;
 
 };
 
-[[nodiscard]] QColor SamplePixel(not_null<QWidget*> widget, QPoint point) {
-	const auto image = Ui::GrabWidgetToImage(
-		widget,
-		QRect(point, QSize(1, 1)));
-	const auto result = image.pixelColor(0, 0);
-	return (result.alpha() == 255) ? result : QColor();
-}
-
-[[nodiscard]] bool InfoShown(not_null<QWidget*> main) {
-	return ranges::any_of(main->children(), [](QObject *child) {
-		const auto info = dynamic_cast<Info::SectionWidget*>(child);
-		return info && !info->isHidden();
-	});
-}
-
-Backdrop::Backdrop(QWidget *parent, not_null<MainWindow*> window)
+Edges::Edges(QWidget *parent, not_null<MainWindow*> window)
 : RpWidget(parent)
-, _window(window)
-, _timer([=] { sample(); }) {
-	_top.from = _top.to = st::windowBg->c;
-	_bottom.from = _bottom.to = st::windowBg->c;
-
+, _window(window) {
 	setAttribute(Qt::WA_TransparentForMouseEvents);
 
 	window->bodyWidget()->sizeValue(
 	) | rpl::on_next([=](QSize size) {
 		resize(size);
 		lower();
-		scheduleSample();
 	}, lifetime());
 
-	rpl::merge(
-		style::PaletteChanged(),
-		Ui::PhoneInsetsValue() | rpl::to_empty
+	EdgeChanges().events(
 	) | rpl::on_next([=] {
-		update();
-		scheduleSample();
+		updateAround();
+		if (!std::exchange(_refreshScheduled, true)) {
+			crl::on_main(this, [=] {
+				_refreshScheduled = false;
+				refresh();
+				updateAround();
+			});
+		}
 	}, lifetime());
 
-	base::install_event_filter(
-		this,
-		QCoreApplication::instance(),
-		[=](not_null<QEvent*> e) {
-			const auto type = e->type();
-			if (type == QEvent::MouseButtonRelease
-				|| type == QEvent::TouchEnd) {
-				scheduleSample();
-			}
-			return base::EventFilterResult::Continue;
-		});
+	style::PaletteChanged(
+	) | rpl::on_next([=] {
+		refresh();
+		updateAround();
+	}, lifetime());
 }
 
-void Backdrop::scheduleSample() {
-	_timer.callOnce(st::slideDuration + kSampleDelay);
-}
-
-void Backdrop::updateEdges() {
+QRect Edges::mainRect() const {
 	const auto main = _window->sessionContent();
-	if (!main || main->isHidden()) {
-		update();
-		return;
-	}
-	const auto inner = rect().marginsRemoved(Ui::PhoneInsets());
-	update(QRegion(rect()) - inner);
+	return (main && !main->isHidden()) ? main->geometry() : QRect();
 }
 
-void Backdrop::sample() {
-	updateEdges();
+void Edges::refresh() {
 	const auto main = _window->sessionContent();
-	if (!main || main->isHidden() || main->size().isEmpty()) {
-		change(_top, st::windowBg->c);
-		change(_bottom, st::windowBg->c);
-		return;
-	} else if (main->animatingShow()) {
-		scheduleSample();
+	const auto section = main ? ShownSection(main) : nullptr;
+	const auto cover = main ? ShownCover(main, section) : nullptr;
+	TopColorNow() = cover
+		? cover->color()
+		: (!main && IntroCoverShown)
+		? st::introCoverTopBg->c
+		: st::windowBg->c;
+	const auto wide = section
+		&& (Ui::PhoneInsets().left() + Ui::PhoneInsets().right() > 0)
+		&& ShowsMessages(main, section);
+	const auto scroll = wide ? MessagesScroll(section) : nullptr;
+	if (_scroll != scroll) {
+		_scroll = scroll;
+		_scrollFilter = nullptr;
+		if (scroll) {
+			_scrollFilter = std::make_unique<QObject>();
+			base::install_event_filter(
+				_scrollFilter.get(),
+				scroll,
+				[=](not_null<QEvent*> e) {
+					if (e->type() == QEvent::Resize
+						|| e->type() == QEvent::Move) {
+						updateAround();
+					}
+					return base::EventFilterResult::Continue;
+				});
+		}
+	}
+	const auto theme = scroll
+		? _window->sessionController()->currentChatTheme().get()
+		: nullptr;
+	if (_theme != theme) {
+		_theme = theme;
+		_themeLifetime.destroy();
+		if (theme) {
+			theme->repaintBackgroundRequests(
+			) | rpl::on_next([=] {
+				updateAround();
+			}, _themeLifetime);
+		}
+	}
+}
+
+void Edges::updateAround() {
+	update(QRegion(rect()) - mainRect());
+}
+
+void Edges::paintTop(QPainter &p, QRect band) {
+	const auto main = _window->sessionContent();
+	const auto section = ShownSection(main);
+	if (const auto cover = ShownCover(main, section)) {
+		cover->paint(p, band);
 		return;
 	}
-	const auto x = main->width() / 2;
-	change(_top, SamplePixel(main, { x, 0 }));
-	const auto plain = !main->isMainSectionShown() || InfoShown(main);
-	change(_bottom, plain
-		? st::windowBg->c
-		: SamplePixel(main, { x, main->height() - 1 }));
+	p.fillRect(band, (section && ShowsMessages(main, section))
+		? st::topBarBg
+		: dynamic_cast<Info::SectionWidget*>(section)
+		? st::infoTopBar.bg
+		: st::dialogsBg);
 }
 
-void Backdrop::change(Edge &edge, QColor color) {
-	if (!color.isValid() || edge.to == color) {
+void Edges::paintSides(QPainter &p, QRect inner) {
+	const auto main = _window->sessionContent();
+	const auto section = ShownSection(main);
+	const auto fill = [&](int top, int bottom, const style::color &color) {
+		p.fillRect(0, top, inner.x(), bottom - top, color);
+		const auto right = inner.x() + inner.width();
+		p.fillRect(right, top, width() - right, bottom - top, color);
+	};
+	if (!section || !_scroll) {
+		fill(inner.y(), height(), dynamic_cast<Info::SectionWidget*>(section)
+			? st::profileBg
+			: st::dialogsBg);
 		return;
 	}
-	edge.from = current(edge);
-	edge.to = color;
-	edge.animation.stop();
-	edge.animation.start([=] { updateEdges(); }, 0., 1., kColorDuration);
+	const auto top = _scroll->mapTo(parentWidget(), QPoint()).y();
+	const auto bottom = top + _scroll->height();
+	fill(inner.y(), top, st::topBarBg);
+	fill(bottom, height(), st::historyComposeAreaBg);
+	const auto right = inner.x() + inner.width();
+	const auto paint = [&](int left, int till) {
+		if (left < till) {
+			PaintWallpaper(
+				p,
+				main,
+				_window->sessionController(),
+				inner.topLeft(),
+				QRect(left, top, till - left, bottom - top));
+		}
+	};
+	paint(0, inner.x());
+	paint(right, width());
 }
 
-QColor Backdrop::current(const Edge &edge) const {
-	return anim::color(edge.from, edge.to, edge.animation.value(1.));
-}
-
-void Backdrop::paintEvent(QPaintEvent *e) {
+void Edges::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
-	const auto half = height() / 2;
-	p.fillRect(0, 0, width(), half, current(_top));
-	p.fillRect(0, half, width(), height() - half, current(_bottom));
+	const auto inner = mainRect();
+	if (inner.isEmpty()) {
+		p.fillRect(e->rect(), st::windowBg);
+		if (IntroCoverShown) {
+			p.fillRect(
+				0,
+				0,
+				width(),
+				Ui::PhoneInsets().top(),
+				st::introCoverTopBg);
+		}
+		return;
+	}
+	const auto below = inner.y() + inner.height();
+	p.fillRect(
+		0,
+		below,
+		width(),
+		height() - below,
+		st::historyComposeAreaBg);
+	paintTop(p, QRect(0, 0, width(), inner.y()));
+	if (inner.width() < width()) {
+		paintSides(p, inner);
+	}
 	const auto session = _window->sessionController();
 	if (const auto filters = session ? session->filtersWidth() : 0) {
 		const auto left = Ui::PhoneInsets().left() + filters;
@@ -237,15 +379,12 @@ void SetupWindow(not_null<MainWindow*> window) {
 	const auto apply = [=] {
 		const auto keyboard = qRound(state->animation.value(state->keyboard));
 		auto insets = Safe;
-		insets.setBottom(std::max(insets.bottom(), keyboard));
-		Ui::SetPhoneInsets(insets);
+		insets.setBottom(std::max(Safe.bottom(), keyboard));
+		Ui::SetPhoneInsets(insets, std::max(Safe.bottom() - keyboard, 0));
 		static_cast<Window::MainWindow*>(window.get())
 			->updateControlsGeometry();
 	};
-	const auto backdrop = Ui::CreateChild<Backdrop>(
-		window->bodyWidget(),
-		window);
-	backdrop->show();
+	Ui::CreateChild<Edges>(window->bodyWidget(), window)->show();
 
 	base::qt_signal_producer(
 		static_cast<QApplication*>(QCoreApplication::instance()),
@@ -257,6 +396,8 @@ void SetupWindow(not_null<MainWindow*> window) {
 	}, window->lifetime());
 
 	SafeAreaValue(window) | rpl::on_next([=](QMargins safe) {
+		const auto sideways = (safe.left() + safe.right() > 0);
+		safe.setTop(sideways ? 0 : (safe.top() * 4 / 5));
 		Safe = safe;
 		apply();
 	}, window->lifetime());
@@ -286,6 +427,71 @@ QRect ContentRect(not_null<QWidget*> body) {
 	}
 	Ui::SetPhoneViewport(body->size());
 	return body->rect().marginsRemoved(Ui::PhoneInsets());
+}
+
+QRect SessionRect(not_null<QWidget*> body) {
+	return ContentRect(body).marginsAdded({ 0, 0, 0, Ui::PhoneEdge() });
+}
+
+QRect WideRect(not_null<QWidget*> body) {
+	const auto inner = ContentRect(body);
+	return QRect(0, inner.y(), body->width(), inner.height());
+}
+
+QRect LockRect(not_null<QWidget*> body) {
+	const auto covered = Ui::PhoneInsets().bottom() - Ui::PhoneEdge();
+	return body->rect().marginsRemoved({ 0, 0, 0, covered });
+}
+
+int SectionHeight(not_null<QWidget*> section, int height) {
+	return dynamic_cast<Info::SectionWidget*>(section.get())
+		? height
+		: (height - Ui::PhoneBarSkip());
+}
+
+void PaintBottomEdge(QPainter &p, not_null<MainWidget*> main) {
+	const auto skip = Ui::PhoneBarSkip();
+	const auto section = skip ? ShownSection(main) : nullptr;
+	if (!section || !ShowsMessages(main, section)) {
+		return;
+	}
+	const auto band = QRect(0, main->height() - skip, main->width(), skip);
+	const auto scroll = MessagesScroll(section);
+	const auto bottom = scroll
+		? (scroll->mapTo(main, QPoint()).y() + scroll->height())
+		: 0;
+	if (bottom == band.y()) {
+		PaintWallpaper(p, main, section->controller(), {}, band);
+	} else {
+		p.fillRect(band, st::historyComposeAreaBg);
+	}
+}
+
+void RegisterCover(
+		not_null<QWidget*> widget,
+		Fn<void(QPainter&, QRect)> paint,
+		Fn<QColor()> color) {
+	if (!Enabled()) {
+		return;
+	}
+	Covers.erase(ranges::remove_if(Covers, [](const Cover &cover) {
+		return !cover.widget;
+	}), end(Covers));
+	Covers.push_back({ widget.get(), std::move(paint), std::move(color) });
+}
+
+void SetIntroCoverShown(bool shown) {
+	if (std::exchange(IntroCoverShown, shown) != shown) {
+		EdgesChanged();
+	}
+}
+
+rpl::producer<QColor> TopColorValue() {
+	return TopColorNow().value();
+}
+
+void EdgesChanged() {
+	EdgeChanges().fire({});
 }
 
 QMargins SafeInsets() {
