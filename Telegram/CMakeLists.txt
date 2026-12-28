@@ -3416,6 +3416,8 @@ PRIVATE
     tele/tele_help_links.h
     tele/tele_hidden_words.cpp
     tele/tele_hidden_words.h
+    tele/tele_icon_preload.cpp
+    tele/tele_icon_preload.h
     tele/tele_ignored.cpp
     tele/tele_ignored.h
     tele/tele_inline_text.cpp
@@ -3484,6 +3486,8 @@ PRIVATE
     tele/tele_no_money.h
     tele/mobile/calls_mobile.cpp
     tele/mobile/calls_mobile.h
+    tele/mobile/list_layers.cpp
+    tele/mobile/list_layers.h
     tele/mobile/mobile_banner.cpp
     tele/mobile/mobile_banner.h
     tele/mobile/mobile_camera.cpp

@@ -101,6 +101,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_main_menu.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
+#include "tele/mobile/list_layers.h"
 #include "tele/mobile/mobile_mode.h"
 #include "tele/mobile/page_motion.h"
 #include "tele/tele_calls.h"
@@ -295,6 +296,8 @@ Widget::Widget(
 			_childListPeerId.value(),
 			_childListShown.value(),
 			makeChildListShown)));
+	_inner->setScrollLayer(
+		Tele::Mobile::SetupRowsLayer(_scroll.data(), _innerList));
 	Tele::SetupChatsSelection(controller, _inner, _searchControls.data());
 	Tele::Scripting::SetupDialogs({
 		.widget = this,
@@ -2798,6 +2801,9 @@ QPixmap Widget::grabForChatsFilterSlide() {
 	if (!hidden) {
 		_scrollToTop->show();
 	}
+	if (Tele::Mobile::Enabled()) {
+		result.setDevicePixelRatio(1.);
+	}
 	return result;
 }
 
@@ -3014,9 +3020,9 @@ QPixmap Widget::grabNonNarrowScrollFrame() {
 		skip + wideGeometry.height());
 	auto image = QImage(
 		grabSize * style::DevicePixelRatio(),
-		QImage::Format_ARGB32_Premultiplied);
+		QImage::Format_RGB32);
 	image.setDevicePixelRatio(style::DevicePixelRatio());
-	image.fill(Qt::transparent);
+	image.fill(st::dialogsBg->c);
 	{
 		QPainter p(&image);
 		Ui::RenderWidget(

@@ -420,4 +420,8 @@ void PaintSnow(not_null<QWidget*> widget, QRect clip) {
 	}
 }
 
+bool SnowShown(not_null<QWidget*> widget) {
+	return Active.contains(widget);
+}
+
 } // namespace Tele

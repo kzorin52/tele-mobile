@@ -250,6 +250,7 @@ public:
 private:
 	int resizeGetHeight(int newWidth) override;
 
+	void create();
 	void refreshAddText(int newWidth);
 	void showAddTooltip();
 	void hideAddTooltip();
@@ -257,21 +258,21 @@ private:
 
 	const not_null<QWidget*> _tooltipParent;
 	QString _name;
-	object_ptr<Ui::FlatButton> _add;
-	object_ptr<Ui::FlatButton> _unarchive;
-	object_ptr<Ui::AbstractButton> _unarchiveIcon;
-	object_ptr<Ui::FlatButton> _block;
-	object_ptr<Ui::FlatButton> _notSpam;
-	object_ptr<Ui::FlatButton> _share;
-	object_ptr<Ui::FlatButton> _report;
-	object_ptr<Ui::AbstractButton> _reportIcon;
-	object_ptr<Ui::IconButton> _close;
-	object_ptr<BgButton> _requestChatBg;
-	object_ptr<Ui::FlatLabel> _requestChatInfo;
-	object_ptr<Ui::PaddingWrap<Ui::FlatLabel>> _emojiStatusInfo;
-	object_ptr<Ui::PaddingWrap<Ui::FlatLabel>> _explanationInfo;
-	object_ptr<Ui::PlainShadow> _infoShadow;
-	object_ptr<Ui::RippleButton> _setBotPhoto;
+	object_ptr<Ui::FlatButton> _add = { nullptr };
+	object_ptr<Ui::FlatButton> _unarchive = { nullptr };
+	object_ptr<Ui::AbstractButton> _unarchiveIcon = { nullptr };
+	object_ptr<Ui::FlatButton> _block = { nullptr };
+	object_ptr<Ui::FlatButton> _notSpam = { nullptr };
+	object_ptr<Ui::FlatButton> _share = { nullptr };
+	object_ptr<Ui::FlatButton> _report = { nullptr };
+	object_ptr<Ui::AbstractButton> _reportIcon = { nullptr };
+	object_ptr<Ui::IconButton> _close = { nullptr };
+	object_ptr<BgButton> _requestChatBg = { nullptr };
+	object_ptr<Ui::FlatLabel> _requestChatInfo = { nullptr };
+	object_ptr<Ui::PaddingWrap<Ui::FlatLabel>> _emojiStatusInfo = { nullptr };
+	object_ptr<Ui::PaddingWrap<Ui::FlatLabel>> _explanationInfo = { nullptr };
+	object_ptr<Ui::PlainShadow> _infoShadow = { nullptr };
+	object_ptr<Ui::RippleButton> _setBotPhoto = { nullptr };
 	base::unique_qptr<Ui::ImportantTooltip> _addTooltip;
 	base::Timer _addTooltipTimer;
 	bool _emojiStatusRepaintScheduled = false;
@@ -279,6 +280,15 @@ private:
 	bool _addElided = false;
 	bool _narrow = false;
 	rpl::event_stream<> _emojiStatusClicks;
+	rpl::event_stream<> _unarchiveClicks;
+	rpl::event_stream<> _addClicks;
+	rpl::event_stream<> _blockClicks;
+	rpl::event_stream<> _notSpamClicks;
+	rpl::event_stream<> _shareClicks;
+	rpl::event_stream<> _reportClicks;
+	rpl::event_stream<> _closeClicks;
+	rpl::event_stream<> _requestInfoClicks;
+	rpl::event_stream<> _setBotPhotoClicks;
 
 };
 
@@ -309,66 +319,69 @@ ContactStatus::Bar::Bar(
 	const QString &name)
 : RpWidget(parent)
 , _tooltipParent(tooltipParent)
-, _name(name)
-, _add(
-	this,
-	QString(),
-	st::historyContactStatusButton)
-, _unarchive(
-	this,
-	tr::lng_new_contact_unarchive(tr::now, tr::upper),
-	st::historyContactStatusButton)
-, _unarchiveIcon(MakeIconButton(this, st::menuIconUnarchive))
-, _block(
-	this,
-	tr::lng_new_contact_block(tr::now, tr::upper),
-	st::historyContactStatusBlock)
-, _notSpam(
-	this,
-	tr::lng_new_contact_not_spam(tr::now, tr::upper),
-	st::historyContactStatusButton)
-, _share(
-	this,
-	tr::lng_new_contact_share(tr::now, tr::upper),
-	st::historyContactStatusButton)
-, _report(
-	this,
-	QString(),
-	st::historyContactStatusBlock)
-, _reportIcon(MakeIconButton(this, st::menuIconReportAttention))
-, _close(this, st::historyReplyCancel)
-, _requestChatBg(this, st::historyContactStatusButton)
-, _requestChatInfo(
-	this,
-	QString(),
-	st::historyContactStatusLabel)
-, _emojiStatusInfo(
-	this,
-	object_ptr<Ui::FlatLabel>(this, u""_q, st::historyEmojiStatusInfoLabel),
-	QMargins(
-		st::historyContactStatusMinSkip,
-		st::topBarArrowPadding.top(),
-		st::historyContactStatusMinSkip,
-		st::topBarArrowPadding.top()))
-, _explanationInfo(
-	this,
-	object_ptr<Ui::FlatLabel>(this, u""_q, st::historyEmojiStatusInfoLabel),
-	QMargins(
-		st::historyContactStatusMinSkip,
-		st::topBarArrowPadding.top(),
-		st::historyContactStatusMinSkip,
-		st::topBarArrowPadding.top()))
-, _infoShadow(this)
-, _setBotPhoto(
-	SetupSetBotPhotoButton(
-		object_ptr<BgButton>(this, st::historyContactStatusButton))) {
+, _name(name) {
+	_addTooltipTimer.setCallback([=] {
+		showAddTooltip();
+	});
+}
+
+void ContactStatus::Bar::create() {
+	_add.create(
+		this,
+		QString(),
+		st::historyContactStatusButton);
+	_unarchive.create(
+		this,
+		tr::lng_new_contact_unarchive(tr::now, tr::upper),
+		st::historyContactStatusButton);
+	_unarchiveIcon = MakeIconButton(this, st::menuIconUnarchive);
+	_block.create(
+		this,
+		tr::lng_new_contact_block(tr::now, tr::upper),
+		st::historyContactStatusBlock);
+	_notSpam.create(
+		this,
+		tr::lng_new_contact_not_spam(tr::now, tr::upper),
+		st::historyContactStatusButton);
+	_share.create(
+		this,
+		tr::lng_new_contact_share(tr::now, tr::upper),
+		st::historyContactStatusButton);
+	_report.create(
+		this,
+		QString(),
+		st::historyContactStatusBlock);
+	_reportIcon = MakeIconButton(this, st::menuIconReportAttention);
+	_close.create(this, st::historyReplyCancel);
+	_requestChatBg.create(this, st::historyContactStatusButton);
+	_requestChatInfo.create(
+		this,
+		QString(),
+		st::historyContactStatusLabel);
+	_emojiStatusInfo.create(
+		this,
+		object_ptr<Ui::FlatLabel>(this, u""_q, st::historyEmojiStatusInfoLabel),
+		QMargins(
+			st::historyContactStatusMinSkip,
+			st::topBarArrowPadding.top(),
+			st::historyContactStatusMinSkip,
+			st::topBarArrowPadding.top()));
+	_explanationInfo.create(
+		this,
+		object_ptr<Ui::FlatLabel>(this, u""_q, st::historyEmojiStatusInfoLabel),
+		QMargins(
+			st::historyContactStatusMinSkip,
+			st::topBarArrowPadding.top(),
+			st::historyContactStatusMinSkip,
+			st::topBarArrowPadding.top()));
+	_infoShadow.create(this);
+	_setBotPhoto = SetupSetBotPhotoButton(
+		object_ptr<BgButton>(this, st::historyContactStatusButton));
+
 	_close->setAccessibleName(tr::lng_cancel(tr::now));
 	_unarchiveIcon->setAccessibleName(tr::lng_new_contact_unarchive(tr::now));
 	_reportIcon->setAccessibleName(tr::lng_report_spam(tr::now));
 	_requestChatInfo->setAttribute(Qt::WA_TransparentForMouseEvents);
-	_addTooltipTimer.setCallback([=] {
-		showAddTooltip();
-	});
 	_add->events(
 	) | rpl::on_next([=](not_null<QEvent*> e) {
 		const auto type = e->type();
@@ -390,6 +403,28 @@ ContactStatus::Bar::Bar(
 	) | rpl::on_next([raw = _explanationInfo.data()](QRect clip) {
 		QPainter(raw).fillRect(clip, st::historyComposeButtonBg);
 	}, lifetime());
+	rpl::merge(
+		_unarchive->clicks(),
+		_unarchiveIcon->clicks()
+	) | rpl::to_empty | rpl::start_to_stream(_unarchiveClicks, lifetime());
+	rpl::merge(
+		_report->clicks(),
+		_reportIcon->clicks()
+	) | rpl::to_empty | rpl::start_to_stream(_reportClicks, lifetime());
+	_add->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_addClicks, lifetime());
+	_block->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_blockClicks, lifetime());
+	_notSpam->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_notSpamClicks, lifetime());
+	_share->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_shareClicks, lifetime());
+	_close->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_closeClicks, lifetime());
+	_requestChatBg->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_requestInfoClicks, lifetime());
+	_setBotPhoto->clicks(
+	) | rpl::to_empty | rpl::start_to_stream(_setBotPhotoClicks, lifetime());
 }
 
 void ContactStatus::Bar::showState(
@@ -398,6 +433,12 @@ void ContactStatus::Bar::showState(
 		Ui::Text::MarkedContext context) {
 	using Type = State::Type;
 	const auto type = state.type;
+	if (!_add) {
+		if (type == Type::None) {
+			return;
+		}
+		create();
+	}
 	_add->setVisible(type == Type::AddOrBlock || type == Type::Add);
 	const auto unarchive = (type == Type::UnarchiveOrBlock)
 		|| (type == Type::UnarchiveOrReport);
@@ -489,41 +530,35 @@ void ContactStatus::Bar::showState(
 }
 
 rpl::producer<> ContactStatus::Bar::unarchiveClicks() const {
-	return rpl::merge(
-		_unarchive->clicks(),
-		_unarchiveIcon->clicks()
-	) | rpl::to_empty;
+	return _unarchiveClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::addClicks() const {
-	return _add->clicks() | rpl::to_empty;
+	return _addClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::blockClicks() const {
-	return _block->clicks() | rpl::to_empty;
+	return _blockClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::notSpamClicks() const {
-	return _notSpam->clicks() | rpl::to_empty;
+	return _notSpamClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::shareClicks() const {
-	return _share->clicks() | rpl::to_empty;
+	return _shareClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::reportClicks() const {
-	return rpl::merge(
-		_report->clicks(),
-		_reportIcon->clicks()
-	) | rpl::to_empty;
+	return _reportClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::closeClicks() const {
-	return _close->clicks() | rpl::to_empty;
+	return _closeClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::requestInfoClicks() const {
-	return _requestChatBg->clicks() | rpl::to_empty;
+	return _requestInfoClicks.events();
 }
 
 rpl::producer<> ContactStatus::Bar::emojiStatusClicks() const {
@@ -531,7 +566,7 @@ rpl::producer<> ContactStatus::Bar::emojiStatusClicks() const {
 }
 
 rpl::producer<> ContactStatus::Bar::setBotPhotoClicks() const {
-	return _setBotPhoto->clicks() | rpl::to_empty;
+	return _setBotPhotoClicks.events();
 }
 
 void ContactStatus::Bar::refreshAddText(int newWidth) {
@@ -605,6 +640,9 @@ void ContactStatus::Bar::hideAddTooltip() {
 }
 
 int ContactStatus::Bar::resizeGetHeight(int newWidth) {
+	if (!_add) {
+		return st::historyReplyCancel.height;
+	}
 	refreshAddText(newWidth);
 	const auto spam = !_notSpam->isHidden();
 	auto top = 0;

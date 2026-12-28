@@ -402,6 +402,12 @@ public:
 		return false;
 	}
 
+	[[nodiscard]] virtual bool drawnComplete() const {
+		return false;
+	}
+	[[nodiscard]] virtual bool preparesAhead() const {
+		return false;
+	}
 	virtual bool hasHeavyPart() const {
 		return false;
 	}

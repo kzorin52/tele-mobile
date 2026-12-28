@@ -47,6 +47,8 @@ class Show;
 class PopupMenu;
 class ChatTheme;
 class ElasticScroll;
+class ScrollLayer;
+struct ScrollLayerFloating;
 struct ChatPaintContext;
 struct ChatPaintContextArgs;
 enum class TouchScrollState;
@@ -369,6 +371,18 @@ public:
 	[[nodiscard]] Element *shownView(const HistoryItem *item) const {
 		return viewForItem(item);
 	}
+	void setScrollLayer(std::unique_ptr<Ui::ScrollLayer> layer);
+	[[nodiscard]] Ui::ScrollLayer *scrollLayer() const {
+		return _scrollLayer.get();
+	}
+	[[nodiscard]] std::vector<Ui::ScrollLayerFloating> floatingParts();
+	void paintFloating(QPainter &p, QRect clip);
+	[[nodiscard]] std::optional<int> prepareAhead(int y, bool down);
+	void repaintIncomplete();
+	void repaintItemLater(not_null<const Element*> view);
+	[[nodiscard]] std::optional<QRect> effectArea(
+		not_null<const Element*> view) const;
+
 	[[nodiscard]] bool contentKnown() const {
 		return loadedAtTop()
 			|| (_itemsHeight > 0
@@ -673,6 +687,10 @@ protected:
 	bool eventHook(QEvent *e) override; // calls touchEvent when necessary
 	void touchEvent(QTouchEvent *e);
 	void paintEvent(QPaintEvent *e) override;
+	[[nodiscard]] bool userpicInPlace(
+		not_null<const Element*> view,
+		int userpicTop) const;
+	[[nodiscard]] bool skipFloating(bool inPlace) const;
 	void focusInEvent(QFocusEvent *e) override;
 	void keyPressEvent(QKeyEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
@@ -764,6 +782,10 @@ private:
 		Select,
 		Deselect,
 		Invert,
+	};
+	enum class FloatingPaint {
+		Everything,
+		Sprites,
 	};
 	enum class EnumItemsDirection {
 		TopToBottom,
@@ -1264,6 +1286,11 @@ private:
 
 	[[nodiscard]] ElementOverlayHost &ensureOverlayHost();
 	std::unique_ptr<ElementOverlayHost> _overlayHost;
+	std::unique_ptr<Ui::ScrollLayer> _scrollLayer;
+	FloatingPaint _floatingPaint = FloatingPaint::Everything;
+	bool _floatingSprites = false;
+	base::flat_map<not_null<PeerData*>, std::pair<uint64, uint64>> _paintedUserpics;
+	base::flat_set<not_null<const Element*>> _paintedIncomplete;
 
 	void setupThanosEffect();
 	std::unique_ptr<Ui::ThanosEffectController> _thanosController;

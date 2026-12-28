@@ -39,6 +39,8 @@ public:
 			const PaintContext &context,
 			const QRect &r) = 0;
 
+		virtual void paintedAt(QRect rect) {
+		}
 		[[nodiscard]] virtual ClickHandlerPtr link() {
 			return nullptr;
 		}
@@ -55,6 +57,9 @@ public:
 			not_null<DocumentData*> data,
 			const Lottie::ColorReplacements *replacements);
 
+		[[nodiscard]] virtual bool drawnComplete() const {
+			return false;
+		}
 		virtual bool hasHeavyPart() const {
 			return false;
 		}
@@ -134,6 +139,9 @@ public:
 		not_null<DocumentData*> data,
 		const Lottie::ColorReplacements *replacements) override;
 
+	bool drawnComplete() const override {
+		return _content->drawnComplete();
+	}
 	bool hasHeavyPart() const override {
 		return _content->hasHeavyPart();
 	}

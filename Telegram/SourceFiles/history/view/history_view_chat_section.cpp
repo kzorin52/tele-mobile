@@ -117,6 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/elastic_scroll.h"
+#include "ui/widgets/scroll_layer.h"
 #include "ui/widgets/inner_dropdown.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
@@ -143,6 +144,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_sticker_captions.h"
 #include "tele/tele_options.h"
 #include "tele/tele_save_selected.h"
+#include "tele/mobile/list_layers.h"
 #include "tele/mobile/mobile_shell.h"
 #include "tele/tele_snow.h"
 #include "styles/style_chat.h"
@@ -620,6 +622,13 @@ ChatWidget::ChatWidget(
 			return _scroll->isHidden() ? QRect() : _scroll->geometry();
 		},
 		.theme = [=] { return _theme.get(); },
+	});
+	Tele::Mobile::SetupChatLayer({
+		.controller = controller,
+		.section = this,
+		.scroll = _scroll.get(),
+		.list = _inner.data(),
+		.theme = [=] { return not_null(_theme.get()); },
 	});
 	_scroll->setOverscrollEdges([=] {
 		return _inner->loadedAtTopKnown() && _inner->loadedAtTop();
@@ -4985,7 +4994,17 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 	const auto aboveHeight = _topBar->height();
 	const auto bg = e->rect().intersected(
 		QRect(0, aboveHeight, width(), height() - aboveHeight));
-	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);
+	const auto layer = _inner->scrollLayer();
+	const auto under = (layer && layer->covers(redirected(nullptr)))
+		? (QRegion(bg) - _scroll->geometry())
+		: QRegion(bg);
+	for (const auto &rect : under) {
+		SectionWidget::PaintBackground(
+			controller(),
+			_theme.get(),
+			this,
+			rect);
+	}
 	Tele::PaintSnow(this, bg);
 
 	if (_suggestOptions && !_bottom->isButtonActive()) {
@@ -6492,7 +6511,7 @@ void ChatWidget::setupEmptyPainter() {
 			Window::GifPauseReason::Any);
 	}, [=] {
 		if (emptyShown()) {
-			update();
+			_inner->update();
 		} else {
 			_emptyPainter = nullptr;
 		}

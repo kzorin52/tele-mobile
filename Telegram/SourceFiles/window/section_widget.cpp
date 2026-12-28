@@ -349,6 +349,16 @@ void SectionWidget::PaintBackground(
 		not_null<Ui::ChatTheme*> theme,
 		not_null<QWidget*> widget,
 		QRect clip) {
+	auto p = QPainter(widget);
+	PaintBackground(p, controller, theme, widget, clip);
+}
+
+void SectionWidget::PaintBackground(
+		QPainter &p,
+		not_null<Window::SessionController*> controller,
+		not_null<Ui::ChatTheme*> theme,
+		not_null<QWidget*> widget,
+		QRect clip) {
 	const auto insets = Ui::PhoneInsets();
 	if (const auto id = theme->background().giftId) {
 		const auto fillHeight = controller->content()->height();
@@ -376,7 +386,6 @@ void SectionWidget::PaintBackground(
 		const auto shift = QPoint(
 			-insets.left(),
 			controller->content()->backgroundFromY());
-		auto p = QPainter(widget);
 		p.translate(shift);
 		PaintBackground(
 			p,
@@ -389,12 +398,13 @@ void SectionWidget::PaintBackground(
 		return;
 	}
 
+	const auto fromy = controller->content()->backgroundFromY();
+	p.translate(0, fromy);
 	PaintBackground(
+		p,
 		theme,
-		widget,
-		controller->content()->height(),
-		controller->content()->backgroundFromY(),
-		clip,
+		QSize(widget->width(), controller->content()->height()),
+		clip.translated(0, -fromy),
 		controller->isGifPausedAtLeastFor(GifPauseReason::Any));
 }
 

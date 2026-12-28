@@ -6839,6 +6839,10 @@ QRect Message::innerGeometry() const {
 	return result;
 }
 
+bool Message::reactionsLoading() const {
+	return _reactions && _reactions->imagesLoading();
+}
+
 QPoint Message::mediaTopLeft() const {
 	return _lastMediaPosition;
 }

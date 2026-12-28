@@ -95,6 +95,7 @@ public:
 		StateRequest request) const override;
 
 	bool voiceProgressAnimationCallback(crl::time now);
+	[[nodiscard]] bool repaintVoicePlayback() const;
 
 	void clickHandlerActiveChanged(const ClickHandlerPtr &p, bool active) override;
 	void clickHandlerPressedChanged(const ClickHandlerPtr &p, bool pressed) override;
@@ -102,6 +103,10 @@ public:
 	void refreshParentId(not_null<HistoryItem*> realParent) override;
 	void parentTextUpdated() override;
 
+	bool drawnComplete() const override;
+	bool preparesAhead() const override {
+		return drawnComplete();
+	}
 	bool hasHeavyPart() const override;
 	void unloadHeavyPart() override;
 

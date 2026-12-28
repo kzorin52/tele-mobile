@@ -30,7 +30,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/image/image.h"
 #include "ui/text/custom_emoji_instance.h"
+#include "ui/widgets/scroll_layer.h"
 #include "ui/power_saving.h"
+#include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 #include "tele/tele_shot_sharp.h"
 
@@ -259,7 +261,9 @@ void Sticker::draw(
 			mirrorHorizontal())) {
 		return;
 	}
-	if (readyToDrawAnimationFrame()) {
+	const auto animated = readyToDrawAnimationFrame();
+	_drawnComplete = animated || (_dataMedia->getStickerLarge() != nullptr);
+	if (animated) {
 		paintAnimationFrame(p, context, r);
 	} else if (!_data->sticker()
 		|| (_data->sticker()->isLottie() && _replacements)
@@ -382,9 +386,21 @@ void Sticker::paintAnimationFrame(
 	if (!_lastFrameCached.isNull()) {
 		return;
 	}
+	if (Ui::ScrollLayer::Painting()) {
+		Ui::PostponeCall(this, [=, index = frame.index] {
+			if (_player) {
+				frameShown(index, paused);
+			}
+		});
+	} else {
+		frameShown(frame.index, paused);
+	}
+	checkPremiumEffectStart();
+}
 
+void Sticker::frameShown(int index, bool paused) {
 	const auto count = _player->framesCount();
-	_frameIndex = frame.index;
+	_frameIndex = index;
 	_framesCount = count;
 	_nextLastFrame = !paused
 		&& _stopOnLastFrame
@@ -406,7 +422,6 @@ void Sticker::paintAnimationFrame(
 		_oncePlayed = true;
 		_parent->delegate()->elementStartStickerLoop(_parent);
 	}
-	checkPremiumEffectStart();
 }
 
 bool Sticker::paintPixmap(
@@ -678,7 +693,21 @@ void Sticker::playerCreated() {
 	Expects(_player != nullptr);
 
 	_parent->history()->owner().registerHeavyViewPart(_parent);
-	_player->setRepaintCallback([=] { _parent->customEmojiRepaint(); });
+	_player->setRepaintCallback([=] { repaintFrame(); });
+}
+
+void Sticker::paintedAt(QRect rect) {
+	_paintedAt = rect;
+}
+
+void Sticker::repaintFrame() {
+	if (_paintedAt.isEmpty()
+		|| (_parent->delegate()->elementInSelectionMode(
+			_parent).progress > 0.)) {
+		_parent->customEmojiRepaint();
+	} else {
+		_parent->repaint(_paintedAt.translated(_parent->mediaTopLeft()));
+	}
 }
 
 bool Sticker::hasHeavyPart() const {

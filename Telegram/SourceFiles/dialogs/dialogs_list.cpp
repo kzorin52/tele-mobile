@@ -123,14 +123,14 @@ void List::freeze() {
 	_frozen = true;
 }
 
-void List::unfreeze() {
+bool List::unfreeze() {
 	_frozen = false;
 	auto pending = base::take(_pendingAdjust);
 	if (pending.empty()) {
-		return;
+		return false;
 	} else if (pending.size() == 1) {
 		adjustByDate(*pending.begin());
-		return;
+		return true;
 	}
 	for (const auto &row : pending) {
 		adjustByDate(row);
@@ -138,6 +138,7 @@ void List::unfreeze() {
 	if (!sortedByDate()) {
 		sortByDate();
 	}
+	return true;
 }
 
 bool List::sortedByDate() const {

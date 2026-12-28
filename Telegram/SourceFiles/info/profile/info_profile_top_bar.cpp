@@ -1181,16 +1181,24 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 			if (isSide) {
 				return false;
 			}
-			const auto guard = gsl::finally([&] { _peerMenu = nullptr; });
-			showTopBarMenu(controller, true);
-			return _peerMenu;
+			_peerMenu = nullptr;
+			return Ui::Menu::FillsAnyActions(
+				QWidget::window(),
+				st::popupMenuExpandedSeparator,
+				[=](const Ui::Menu::MenuCallback &addAction) {
+					if (!tabSwapActive()) {
+						fillTopBarMenu(controller, addAction);
+					} else if (_tabFillMenu) {
+						_tabFillMenu(addAction);
+					}
+				});
 		}()) {
 			const auto moreButton = Ui::CreateChild<TopBarActionButton>(
 				this,
 				tr::lng_profile_action_short_more(tr::now),
 				st::infoProfileTopBarActionMore);
 			moreButton->setClickedCallback([=] {
-				showTopBarMenu(controller, false);
+				showTopBarMenu(controller);
 			});
 			moreButton->setAccessibleName(tr::lng_profile_action_short_more(tr::now));
 			_actionMore = moreButton;
@@ -3337,7 +3345,7 @@ void TopBar::setupButtons(
 		_tabMenuToggle->entity()->setAccessibleName(
 			tr::lng_profile_action_short_more(tr::now));
 		_tabMenuToggle->entity()->addClickHandler([=] {
-			showTopBarMenu(controller, false);
+			showTopBarMenu(controller);
 		});
 
 		_tabSearchToggle = base::make_unique_q<Ui::FadeWrap<Ui::IconButton>>(
@@ -3413,8 +3421,7 @@ void TopBar::updateButtonsColorOverride() {
 }
 
 void TopBar::showTopBarMenu(
-		not_null<Window::SessionController*> controller,
-		bool check) {
+		not_null<Window::SessionController*> controller) {
 	if (_peerMenu) {
 		_peerMenu->hideMenu(true);
 		return;
@@ -3441,8 +3448,6 @@ void TopBar::showTopBarMenu(
 	}
 	if (_peerMenu->empty()) {
 		_peerMenu = nullptr;
-		return;
-	} else if (check) {
 		return;
 	}
 	_peerMenu->setForcedOrigin(Ui::PanelAnimation::Origin::TopRight);

@@ -870,6 +870,14 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 				| (data.is_stories_hidden() ? Flag::StoriesHidden : Flag())
 				| (data.is_close_friend() ? Flag::CloseFriend : Flag())
 				: Flag());
+		const auto badgeMask = Flag::Premium
+			| Flag::Verified
+			| Flag::Scam
+			| Flag::Fake;
+		if (result->isMinimalLoaded()
+			&& ((result->flags() ^ flagsSet) & badgeMask)) {
+			flags |= UpdateFlag::EmojiStatus;
+		}
 		result->setFlags((result->flags() & ~flagsMask) | flagsSet);
 		result->setBotVerifyDetailsIcon(
 			data.vbot_verification_icon().value_or_empty());
@@ -1306,6 +1314,11 @@ not_null<PeerData*> Session::processChat(const MTPChat &data) {
 						? Flag::StarsPerMessageKnown
 						: Flag()))
 				: Flag::StarsPerMessageKnown);
+		const auto badgeMask = Flag::Verified | Flag::Scam | Flag::Fake;
+		if (channel->isMinimalLoaded()
+			&& ((channel->flags() ^ flagsSet) & badgeMask)) {
+			flags |= UpdateFlag::EmojiStatus;
+		}
 		channel->setFlags((channel->flags() & ~flagsMask) | flagsSet);
 		channel->setBotVerifyDetailsIcon(
 			data.vbot_verification_icon().value_or_empty());

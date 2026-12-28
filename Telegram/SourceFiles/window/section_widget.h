@@ -264,6 +264,12 @@ public:
 		not_null<QWidget*> widget,
 		QRect clip);
 	static void PaintBackground(
+		QPainter &p,
+		not_null<SessionController*> controller,
+		not_null<Ui::ChatTheme*> theme,
+		not_null<QWidget*> widget,
+		QRect clip);
+	static void PaintBackground(
 		not_null<Ui::ChatTheme*> theme,
 		not_null<QWidget*> widget,
 		int fillHeight,

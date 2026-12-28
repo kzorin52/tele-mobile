@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/grouped_layout.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "ui/widgets/scroll_layer.h"
 #include "ui/ui_utility.h"
 #include "tele/tele_avatar_shape.h"
 #include "tele/tele_shot_sharp.h"
@@ -305,6 +306,7 @@ void Photo::unloadHeavyPart() {
 		_spoiler->animation = nullptr;
 	}
 	_imageCache = QImage();
+	_imagePreparing = nullptr;
 	togglePollingStory(false);
 }
 
@@ -523,6 +525,11 @@ void Photo::draw(QPainter &p, const PaintContext &context) const {
 			1.;
 		const auto innerSize = st::msgFileLayout.thumbSize;
 		QRect inner(rthumb.x() + (rthumb.width() - innerSize) / 2, rthumb.y() + (rthumb.height() - innerSize) / 2, innerSize, innerSize);
+		if (radial) {
+			_animation->radialArea = context.gestureHorizontal.translation
+				? QRect()
+				: inner;
+		}
 
 		const auto o = p.opacity();
 		p.setOpacity(o * radialOpacity);
@@ -665,6 +672,83 @@ void Photo::validateUserpicImageCache(QSize size, bool forum) const {
 	_imageCacheBlurred = blurredValue;
 }
 
+bool Photo::drawnComplete() const {
+	return !_imageCache.isNull()
+		&& !_imageCacheBlurred
+		&& !_spoiler
+		&& !_serviceWidth;
+}
+
+bool Photo::prepareImageAsync(
+		QSize scaled,
+		std::optional<Ui::BubbleRounding> rounding,
+		not_null<Image*> large) const {
+	if (!Ui::ScrollLayer::Painting() && !Ui::ScrollLayer::Preparing()) {
+		return false;
+	}
+	const auto ratio = style::DevicePixelRatio();
+	const auto shown = (_imageCache.size() == (scaled * ratio))
+		&& (_imageCacheRounding == rounding);
+	if (!shown && !Ui::ScrollLayer::Preparing()) {
+		return false;
+	} else if (_imagePreparing == large.get()) {
+		return true;
+	}
+	_imagePreparing = large.get();
+	auto masks = std::array<QImage, 4>();
+	const auto refs = MediaRoundingMask(rounding);
+	for (auto i = 0; i != 4; ++i) {
+		if (const auto mask = refs.p[i]) {
+			masks[i] = *mask;
+		}
+	}
+	const auto blurred = _dataMedia->thumbnailInline()
+		? _dataMedia->thumbnailInline()
+		: _dataMedia->image(PhotoSize::Thumbnail)
+		? _dataMedia->image(PhotoSize::Thumbnail)
+		: _dataMedia->image(PhotoSize::Small);
+	crl::async([
+		=,
+		weak = base::make_weak(this),
+		key = _imagePreparing,
+		original = large->original(),
+		background = (blurred ? blurred : large.get())->original(),
+		masks = std::move(masks)
+	]() mutable {
+		const auto resize = ::Media::Streaming::DecideFrameResize(
+			scaled,
+			original.size());
+		auto refs = Images::CornersMaskRef();
+		for (auto i = 0; i != 4; ++i) {
+			if (!masks[i].isNull()) {
+				refs.p[i] = &masks[i];
+			}
+		}
+		auto result = Images::Round(
+			PrepareWithBlurredBackground(
+				scaled,
+				resize,
+				std::move(original),
+				std::move(background)),
+			refs);
+		crl::on_main(weak, [=, result = std::move(result)]() mutable {
+			const auto that = weak.get();
+			if (!that || that->_imagePreparing != key) {
+				return;
+			}
+			that->_imagePreparing = nullptr;
+			if (result.size() != scaled * ratio) {
+				return;
+			}
+			that->_imageCache = std::move(result);
+			that->_imageCacheRounding = rounding;
+			that->_imageCacheBlurred = 0;
+			that->repaint();
+		});
+	});
+	return true;
+}
+
 void Photo::validateImageCache(
 		QSize outer,
 		std::optional<Ui::BubbleRounding> rounding) const {
@@ -679,6 +763,10 @@ void Photo::validateImageCache(
 		&& _imageCacheBlurred == blurredValue) {
 		return;
 	}
+	if (large && prepareImageAsync(scaled, rounding, large)) {
+		return;
+	}
+	_imagePreparing = nullptr;
 	_imageCache = Images::Round(
 		prepareImageCache(scaled),
 		MediaRoundingMask(rounding));

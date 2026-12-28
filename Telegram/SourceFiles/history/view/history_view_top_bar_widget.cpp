@@ -224,8 +224,12 @@ TopBarWidget::TopBarWidget(
 		session().data().sendActionManager().animationUpdated(
 		) | rpl::filter([=](const AnimationUpdate &update) {
 			return (update.thread == _activeChat.key.thread());
-		}) | rpl::on_next([=] {
-			update();
+		}) | rpl::on_next([=](const AnimationUpdate &update) {
+			if (update.textUpdated || !_sendActionPosition) {
+				this->update();
+			} else {
+				this->update(update.rect.translated(*_sendActionPosition));
+			}
 		}, lifetime());
 	}
 
@@ -325,6 +329,7 @@ void TopBarWidget::updateConnectingState() {
 			[=] { connectingAnimationCallback(); },
 			st::topBarConnectingAnimation);
 		_connecting->start();
+		_connectingRect = QRect();
 		update();
 	}
 }
@@ -332,7 +337,11 @@ void TopBarWidget::updateConnectingState() {
 void TopBarWidget::connectingAnimationCallback() {
 	if (!anim::Disabled()) {
 		updateConnectingState();
-		update();
+		if (_connectingRect.isEmpty()) {
+			update();
+		} else {
+			update(_connectingRect);
+		}
 	}
 }
 
@@ -565,6 +574,7 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 	updateConnectingState();
+	_sendActionPosition = std::nullopt;
 	auto p = QPainter(this);
 
 	const auto selectedButtonsTop = countSelectedButtonsTop(
@@ -807,6 +817,7 @@ bool TopBarWidget::paintSendAction(
 	}
 	const auto seen = _emojiInteractionSeen.get();
 	if (!seen || seen->till <= now) {
+		_sendActionPosition = p.transform().map(QPoint(x, y));
 		return _sendAction->paint(p, x, y, availableWidth, outerWidth, fg, now);
 	}
 	const auto animationWidth = seen->animation.width();
@@ -834,6 +845,14 @@ bool TopBarWidget::paintConnectingState(
 	if (!_connecting) {
 		return false;
 	}
+	const auto &connecting = st::topBarConnectingAnimation;
+	const auto skip = connecting.thickness;
+	_connectingRect = p.transform().mapRect(style::rtlrect(
+		st::topBarConnectingPosition.x() + left,
+		st::topBarConnectingPosition.y() + top,
+		connecting.size.width(),
+		connecting.size.height(),
+		outerWidth)).marginsAdded({ skip, skip, skip, skip });
 	_connecting->draw(
 		p,
 		{

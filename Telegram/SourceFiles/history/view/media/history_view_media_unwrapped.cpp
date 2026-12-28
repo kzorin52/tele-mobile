@@ -224,6 +224,10 @@ void UnwrappedMedia::draw(QPainter &p, const PaintContext &context) const {
 	const auto inner = QRect(usex, usey, usew, useh);
 	if (context.skipDrawingParts != PaintContext::SkipDrawingParts::Content) {
 		_content->draw(p, context, inner);
+		_content->paintedAt((inWebPage
+			|| context.gestureHorizontal.translation)
+			? QRect()
+			: inner);
 	}
 
 	if (!inWebPage && (context.skipDrawingParts

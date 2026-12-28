@@ -106,6 +106,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
+#include "ui/widgets/scroll_layer.h"
 #include "ui/inactive_press.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
@@ -116,6 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 #include "tele/scripting/tele_script_chatui.h"
+#include "tele/mobile/list_layers.h"
 #include "tele/scripting/tele_script_local.h"
 #include "tele/tele_ignored.h"
 #include "tele/tele_message_menu.h"
@@ -728,7 +730,13 @@ ListWidget::ListWidget(
 
 	_session->data().viewRepaintRequest(
 	) | rpl::on_next([this](Data::RequestViewRepaint data) {
-		if (data.view->delegate() == this) {
+		if (data.view->delegate() != this) {
+			return;
+		} else if (data.rect.isNull()
+			&& _scrollLayer
+			&& _scrollLayer->scrolling()) {
+			repaintItemLater(data.view);
+		} else {
 			repaintItem(data.view, data.rect);
 		}
 	}, lifetime());
@@ -772,7 +780,7 @@ ListWidget::ListWidget(
 
 	_session->downloaderTaskFinished(
 	) | rpl::on_next([=] {
-		update();
+		repaintIncomplete();
 	}, lifetime());
 
 	::Tele::StaticUserpicsChatsChanges(
@@ -1883,7 +1891,11 @@ void ListWidget::visibleTopBottomUpdated(
 	const auto scrolledUp = (visibleTop < _visibleTop);
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;
-	markReadMetricsStale();
+	if (_scrollLayer && _scrollLayer->active()) {
+		_readMetricsStale = true;
+	} else {
+		markReadMetricsStale();
+	}
 	updateTouchSelection();
 
 	// Unload userpics.
@@ -3615,6 +3627,214 @@ void ListWidget::checkActivation() {
 	}
 }
 
+void ListWidget::setScrollLayer(std::unique_ptr<Ui::ScrollLayer> layer) {
+	_scrollLayer = std::move(layer);
+}
+
+void ListWidget::repaintIncomplete() {
+	if (!_scrollLayer || !_scrollLayer->active()) {
+		update();
+		return;
+	}
+	const auto incomplete = base::take(_paintedIncomplete);
+	const auto ahead = _visibleBottom - _visibleTop;
+	const auto from = ranges::lower_bound(
+		_items,
+		_visibleTop - ahead,
+		ranges::less_equal(),
+		[&](not_null<Element*> view) { return itemTop(view) + view->height(); });
+	for (auto i = from; i != end(_items); ++i) {
+		if (itemTop(*i) >= _visibleBottom + ahead) {
+			break;
+		} else if (incomplete.contains(i->get())
+			|| !Tele::Mobile::DrawnComplete(*i)) {
+			repaintItemLater(*i);
+		}
+	}
+	const auto about = _aboutView
+		? _aboutView
+		: _delegate->listAboutView();
+	if (about && about->view()) {
+		_scrollLayer->updateLater(
+			{ 0, about->top, width(), about->height });
+	}
+	enumerateForumThreadBars([&](not_null<Element*>, int, int barTop) {
+		update(
+			0,
+			barTop,
+			width(),
+			(st::msgServicePadding.bottom()
+				+ st::msgServiceFont->height
+				+ st::msgServicePadding.top()));
+		return true;
+	});
+	_scrollLayer->updateWhenIdle();
+	auto repainted = base::flat_set<not_null<PeerData*>>();
+	enumerateUserpics([&](not_null<Element*> view, int userpicTop) {
+		const auto from = view->data()->displayFrom();
+		const auto painted = from
+			? _paintedUserpics.find(from)
+			: end(_paintedUserpics);
+		if (painted == end(_paintedUserpics)
+			|| (painted->second
+				!= from->userpicUniqueKey(_userpics[from]))) {
+			update(
+				st::historyPhotoLeft,
+				userpicTop,
+				st::msgPhotoSize,
+				st::msgPhotoSize);
+			if (from) {
+				repainted.emplace(from);
+			}
+		}
+		return true;
+	});
+	for (const auto &peer : repainted) {
+		_paintedUserpics.remove(peer);
+	}
+}
+
+std::optional<QRect> ListWidget::effectArea(
+		not_null<const Element*> view) const {
+	return _reactionsManager
+		? _reactionsManager->lookupEffectArea(view->data()->fullId())
+		: std::nullopt;
+}
+
+void ListWidget::repaintItemLater(not_null<const Element*> view) {
+	const auto top = itemTop(view);
+	const auto range = view->verticalRepaintRange();
+	_scrollLayer->updateLater({ 0, top + range.top, width(), range.height });
+	if (const auto area = effectArea(view)) {
+		_scrollLayer->updateLater(*area);
+	}
+}
+
+std::optional<int> ListWidget::prepareAhead(int y, bool down) {
+	const auto view = _items.empty()
+		? nullptr
+		: findItemByY(down ? y : (y - 1)).get();
+	if (!view) {
+		return std::nullopt;
+	}
+	const auto top = itemTop(view);
+	const auto bottom = top + view->height();
+	const auto media = view->media();
+	if (!media || media->preparesAhead()) {
+		auto image = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
+		auto p = QPainter(&image);
+		p.translate(0, -view->height() - 1);
+		auto context = preparePaintContext({ 0, top, width(), view->height() });
+		context.highlightPathCache = &_highlightPathCache;
+		context = context.translated(0, -top);
+		context.outbg = view->hasOutLayout();
+		Tele::Scripting::DrawElement(p, view, context);
+	}
+	return down
+		? ((bottom > y) ? std::make_optional(bottom) : std::nullopt)
+		: ((top < y) ? std::make_optional(top) : std::nullopt);
+}
+
+std::vector<Ui::ScrollLayerFloating> ListWidget::floatingParts() {
+	auto result = std::vector<Ui::ScrollLayerFloating>();
+	if (_items.empty()) {
+		return result;
+	}
+	const auto add = [&](
+			int kind,
+			not_null<Element*> view,
+			QRect rect,
+			int state,
+			bool moves) {
+		result.push_back({
+			.key = (uint64(reinterpret_cast<uintptr_t>(view.get())) << 2) | kind,
+			.rect = rect,
+			.state = state,
+			.moves = moves,
+		});
+	};
+	if (_context != Context::ShortcutMessages) {
+		enumerateUserpics([&](not_null<Element*> view, int userpicTop) {
+			add(1, view, {
+				st::historyPhotoLeft,
+				userpicTop,
+				st::msgPhotoSize,
+				st::msgPhotoSize,
+			}, 0, !userpicInPlace(view, userpicTop));
+			return true;
+		});
+	}
+	const auto barHeight = st::msgServicePadding.bottom()
+		+ st::msgServiceFont->height
+		+ st::msgServicePadding.top();
+	if (!HidesDates(_context)) {
+		const auto shown = _scrollDateShown || _scrollDateOpacity.animating();
+		enumerateDates([&](not_null<Element*> view, int itemtop, int dateTop) {
+			const auto inPlace = view->displayDate()
+				&& (dateTop == itemtop + st::msgServiceMargin.top());
+			if (view->displayDate() || shown) {
+				const auto near = view->displayDate()
+					&& (dateTop < itemtop + st::msgServiceMargin.top() + barHeight);
+				add(2, view, { 0, dateTop, width(), barHeight }, near, !inPlace);
+			}
+			return true;
+		});
+	}
+	enumerateForumThreadBars([&](not_null<Element*> view, int itemtop, int barTop) {
+		const auto inPlace = view->displayForumThreadBar()
+			&& (barTop == itemtop
+				+ view->displayedDateHeight()
+				+ st::msgServiceMargin.top());
+		const auto near = view->displayForumThreadBar()
+			&& (barTop < itemtop
+				+ view->displayedDateHeight()
+				+ 2 * st::msgServiceMargin.top());
+		add(3, view, { 0, barTop, width(), barHeight }, near, !inPlace);
+		return true;
+	});
+	const auto covered = [&](const Ui::ScrollLayerFloating &entry) {
+		return entry.moves && ranges::any_of(children(), [&](QObject *child) {
+			const auto widget = qobject_cast<QWidget*>(child);
+			return widget
+				&& !widget->isHidden()
+				&& widget->geometry().intersects(entry.rect);
+		});
+	};
+	_floatingSprites = !preparePaintContext({}).gestureHorizontal.translation
+		&& !ranges::any_of(result, covered);
+	if (!_floatingSprites) {
+		for (auto &entry : result) {
+			entry.moves = false;
+		}
+	}
+	return result;
+}
+
+bool ListWidget::userpicInPlace(
+		not_null<const Element*> view,
+		int userpicTop) const {
+	return (userpicTop + st::msgPhotoSize)
+		== (itemTop(view) + view->height() - view->marginBottom());
+}
+
+bool ListWidget::skipFloating(bool inPlace) const {
+	return (_floatingPaint == FloatingPaint::Sprites)
+		? inPlace
+		: (!inPlace
+			&& _floatingSprites
+			&& _scrollLayer
+			&& _scrollLayer->rendering());
+}
+
+void ListWidget::paintFloating(QPainter &p, QRect clip) {
+	const auto context = preparePaintContext(clip);
+	_floatingPaint = FloatingPaint::Sprites;
+	paintUserpics(p, context, clip);
+	paintDates(p, context, clip);
+	paintForumThreadBars(p, context, clip);
+	_floatingPaint = FloatingPaint::Everything;
+}
+
 void ListWidget::paintEvent(QPaintEvent *e) {
 	const auto overlapped = _delegate->listIgnorePaintEvent(this, e);
 	if (_readMetricsTracker) {
@@ -3692,10 +3912,15 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		collapseGapTotal += gap.height;
 	}
 
-	auto from = std::lower_bound(begin(_items), end(_items), clip.top() - collapseGapTotal, [this](auto &elem, int top) {
+	const auto partial = _scrollLayer && _scrollLayer->rendering();
+	const auto range = partial
+		? clip.united(
+			QRect(0, _visibleTop, width(), _visibleBottom - _visibleTop))
+		: clip;
+	auto from = std::lower_bound(begin(_items), end(_items), range.top() - collapseGapTotal, [this](auto &elem, int top) {
 		return this->itemTop(elem) + elem->height() <= top;
 	});
-	auto to = std::lower_bound(begin(_items), end(_items), clip.top() + clip.height(), [this](auto &elem, int bottom) {
+	auto to = std::lower_bound(begin(_items), end(_items), range.top() + range.height(), [this](auto &elem, int bottom) {
 		return this->itemTop(elem) < bottom;
 	});
 
@@ -3764,8 +3989,12 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		const auto view = *i;
 		const auto item = view->data();
 		const auto height = view->height();
-		if (!sendingAnimation
-			|| !sendingAnimation->hasAnimatedMessage(item)) {
+		const auto painted = !partial
+			|| (top < clip.y() + clip.height() && top + height > clip.y())
+			|| effectArea(view).value_or(QRect()).intersects(clip);
+		if (painted
+			&& (!sendingAnimation
+				|| !sendingAnimation->hasAnimatedMessage(item))) {
 			if (_reactionsManager) {
 				context.reactionInfo
 					= _reactionsManager->currentReactionPaintInfo();
@@ -3777,6 +4006,9 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
 			Tele::Scripting::DrawElement(p, view, context);
+			if (partial && !Tele::Mobile::DrawnComplete(view)) {
+				_paintedIncomplete.emplace(view);
+			}
 			if (view == keptToPaint) {
 				markKeptPainted();
 			}
@@ -3790,7 +4022,8 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		const auto isSponsored = item->isSponsored();
 		const auto isUnread = _delegate->listElementShownUnread(view)
 			&& item->isRegular();
-		const auto withReaction = context.reactionInfo
+		const auto withReaction = painted
+			&& context.reactionInfo
 			&& item->hasUnreadReaction();
 		const auto yShown = [&](int y) {
 			return (_visibleBottom >= y && _visibleTop <= y);
@@ -3848,7 +4081,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		if (item->hasUnpaidContent()) {
 			session->api().views().pollExtendedMedia(item);
 		}
-		if (_reactionsManager) {
+		if (_reactionsManager && painted) {
 			_reactionsManager->recordCurrentReactionEffect(
 				item->fullId(),
 				QPoint(0, top));
@@ -3887,7 +4120,8 @@ void ListWidget::paintUserpics(
 		}
 
 		// paint the userpic if it intersects the painted rect
-		if (userpicTop + st::msgPhotoSize > clip.top()) {
+		if (userpicTop + st::msgPhotoSize > clip.top()
+			&& !skipFloating(userpicInPlace(view, userpicTop))) {
 			const auto item = view->data();
 			const auto fade = Tele::IgnoredFade(p, view);
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
@@ -3912,6 +4146,13 @@ void ListWidget::paintUserpics(
 					view->width(),
 					st::msgPhotoSize,
 					context.paused);
+				if (_scrollLayer) {
+					const auto key = from->userpicUniqueKey(_userpics[from]);
+					const auto painted = _paintedUserpics.emplace(from, key);
+					if (!painted.second && painted.first->second != key) {
+						painted.first->second = {};
+					}
+				}
 			} else if (const auto info = item->displayHiddenSenderInfo()) {
 				if (info->customUserpic.empty()) {
 					info->emptyUserpic.paintCircle(
@@ -4015,7 +4256,9 @@ void ListWidget::paintDates(
 		//}
 
 		// paint the date if it intersects the painted rect
-		if (dateTop < clip.top() + clip.height()) {
+		if (dateTop < clip.top() + clip.height()
+			&& !skipFloating(displayDate
+				&& (dateTop == itemtop + st::msgServiceMargin.top()))) {
 			auto opacity = (dateInPlace/* || noFloatingDate*/) ? 1. : scrollDateOpacity;
 			if (opacity > 0.) {
 				p.setOpacity(opacity);
@@ -4062,7 +4305,11 @@ void ListWidget::paintForumThreadBars(
 		}
 
 		// paint the bar if it intersects the painted rect
-		if (barTop < clip.top() + clip.height()) {
+		if (barTop < clip.top() + clip.height()
+			&& !skipFloating(displayBar
+				&& (barTop == itemtop
+					+ view->displayedDateHeight()
+					+ st::msgServiceMargin.top()))) {
 			const auto barY = barTop - st::msgServiceMargin.top();
 			const auto width = view->width();
 			if (const auto bar = view->Get<ForumThreadBar>()) {
@@ -5495,7 +5742,11 @@ void ListWidget::mouseReleaseEvent(QMouseEvent *e) {
 
 void ListWidget::markReadMetricsStale() {
 	_readMetricsStale = true;
-	update();
+	if (_scrollLayer && _scrollLayer->active()) {
+		update(0, _visibleTop, 1, 1);
+	} else {
+		update();
+	}
 }
 
 void ListWidget::refreshReadMetricTags() {

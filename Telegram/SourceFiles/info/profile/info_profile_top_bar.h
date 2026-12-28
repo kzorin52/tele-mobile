@@ -189,8 +189,7 @@ private:
 	void paintUserpic(QPainter &p, const QRect &geometry);
 	void updateVideoUserpic();
 	void showTopBarMenu(
-		not_null<Window::SessionController*> controller,
-		bool check);
+		not_null<Window::SessionController*> controller);
 	void fillTopBarMenu(
 		not_null<Window::SessionController*> controller,
 		const Ui::Menu::MenuCallback &addAction);

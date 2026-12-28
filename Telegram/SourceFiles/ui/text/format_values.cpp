@@ -12,6 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 
 #include <QtCore/QLocale>
+#include <QtCore/QThread>
+#include <QtGui/QGuiApplication>
 #include <locale>
 #include <sstream>
 #include <iostream>
@@ -20,6 +22,57 @@ namespace Ui {
 namespace {
 
 constexpr auto kSecondsInYear = 365 * 24 * 60 * 60; // 31536000
+constexpr auto kShortTimeValid = 60 * crl::time(1000);
+
+struct ShortTimeHour {
+	QString before;
+	QString after;
+	bool checked = false;
+	bool valid = false;
+};
+
+[[nodiscard]] ShortTimeHour CheckShortTimeHour(
+		const QLocale &locale,
+		int hour) {
+	auto result = ShortTimeHour{ .checked = true };
+	const auto sample = [&](int minute) {
+		return locale.toString(QTime(hour, minute), QLocale::ShortFormat);
+	};
+	const auto text = sample(47);
+	const auto marker = u"47"_q;
+	const auto index = text.indexOf(marker);
+	if (index < 0 || text.indexOf(marker, index + 1) >= 0) {
+		return result;
+	}
+	result.before = text.left(index);
+	result.after = text.mid(index + marker.size());
+	result.valid = (sample(5) == result.before + u"05"_q + result.after);
+	return result;
+}
+
+[[nodiscard]] const ShortTimeHour &ResolveShortTimeHour(
+		const QLocale &locale,
+		int hour) {
+	static auto Hours = std::array<ShortTimeHour, 24>();
+	static auto Locale = QLocale();
+	static auto Till = crl::time();
+	[[maybe_unused]] static const auto Watching = QObject::connect(
+		qGuiApp,
+		&QGuiApplication::applicationStateChanged,
+		[] { Till = 0; });
+
+	const auto now = crl::now();
+	if (now >= Till || Locale != locale) {
+		Hours = {};
+		Locale = locale;
+		Till = now + kShortTimeValid;
+	}
+	auto &result = Hours[hour];
+	if (!result.checked) {
+		result = CheckShortTimeHour(locale, hour);
+	}
+	return result;
+}
 
 [[nodiscard]] QString FormatTenths(qint64 tenths) {
 	return QString::number(tenths / 10)
@@ -721,6 +774,23 @@ QString FormatResetCloudPasswordIn(float64 sec) {
 	return (sec >= 3600) ? FormatTTL(sec) : FormatDurationText(sec);
 }
 
+QString FormatShortTime(const QTime &time) {
+	const auto locale = QLocale();
+	if (time.isValid()
+		&& qGuiApp
+		&& QThread::currentThread() == qGuiApp->thread()) {
+		const auto &hour = ResolveShortTimeHour(locale, time.hour());
+		if (hour.valid) {
+			const auto minute = time.minute();
+			return hour.before
+				+ QChar('0' + minute / 10)
+				+ QChar('0' + minute % 10)
+				+ hour.after;
+		}
+	}
+	return locale.toString(time, QLocale::ShortFormat);
+}
+
 QString FormatDialogsDate(const QDateTime &lastTime) {
 	// Show all dates that are in the last 20 hours in time format.
 	constexpr int kRecentlyInSeconds = 20 * 3600;
@@ -731,7 +801,7 @@ QString FormatDialogsDate(const QDateTime &lastTime) {
 
 	if ((lastDate == nowDate)
 		|| (std::abs(lastTime.secsTo(now)) < kRecentlyInSeconds)) {
-		return QLocale().toString(lastTime.time(), QLocale::ShortFormat);
+		return FormatShortTime(lastTime.time());
 	} else if (std::abs(lastDate.daysTo(nowDate)) < 7) {
 		return langDayOfWeek(lastDate);
 	} else {

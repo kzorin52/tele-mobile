@@ -205,11 +205,12 @@ void IndexedList::freeze() {
 	}
 }
 
-void IndexedList::unfreeze() {
-	_list.unfreeze();
+bool IndexedList::unfreeze() {
+	const auto result = _list.unfreeze();
 	for (auto &[ch, list] : _index) {
 		list.unfreeze();
 	}
+	return result;
 }
 
 void IndexedList::remove(Key key, Row *replacedBy) {

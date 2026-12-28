@@ -254,6 +254,7 @@ private:
 	void handleAudioUpdate(const Media::Player::TrackState &state);
 	void updateMediaPlaylistPosition(int x);
 	void updateControlsGeometry();
+	void prepareChatBackground();
 	void updateMainSectionShown();
 	void updateDialogsWidthAnimated();
 	[[nodiscard]] Window::AbstractSectionWidget *firstColumn() const;

@@ -88,6 +88,7 @@ void RegisterBack(
 	Fn<void(bool)> done);
 [[nodiscard]] std::optional<Drag> FindDrag(QWidget *under, DragRequest request);
 [[nodiscard]] bool MotionRuns();
+[[nodiscard]] bool MotionCovers(not_null<QWidget*> widget);
 [[nodiscard]] std::optional<Drag> GrabMotion(QPoint global);
 [[nodiscard]] bool MotionCatchable();
 [[nodiscard]] std::optional<Drag> CatchMotion(QWidget *under, DragRequest request);

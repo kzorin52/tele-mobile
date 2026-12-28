@@ -1309,22 +1309,6 @@ ComposeControls::ComposeControls(
 		_st.field,
 		Ui::InputField::Mode::MultiLine,
 		tr::lng_message_ph()))
-, _richDraftPreview(std::make_unique<Controls::RichDraftPreview>(
-	_wrap.get(),
-	_session,
-	[=] { return _show->paused(Window::GifPauseReason::Any); },
-	[=] {
-		if (_regularWindow && _history && _sendActionFactory) {
-			Iv::Editor::ShowComposeBox(
-				_regularWindow,
-				_history->peer,
-				_sendActionFactory(),
-				sendMenuDetails());
-		}
-	},
-	[=] {
-		updateControlsGeometry(_wrap->size());
-	}))
 , _aiRewrite(createAiRewrite())
 , _botCommandStart(_features.botCommandSend
 	? Ui::CreateChild<Ui::IconButton>(
@@ -2413,10 +2397,11 @@ rpl::producer<MessageToEdit> ComposeControls::editRequests() const {
 		_field->submits() | filter | toValue);
 }
 
-rpl::producer<std::optional<bool>> ComposeControls::attachRequests() const {
+rpl::producer<std::optional<bool>> ComposeControls::attachRequests() {
 	const auto hideDuration = _st.attach.ripple.hideDuration;
 	return rpl::merge(
 		_attachToggle->clicks() | rpl::filter([=] {
+			ensureAttachBotsMenu();
 			const auto menu = _attachBotsMenu.get();
 			if (!menu) {
 				return true;
@@ -4221,6 +4206,12 @@ void ComposeControls::updateFieldVisibility() {
 		&& !showPreview;
 	_field->setVisible(showField);
 	_hasSendText = hasVisibleSendText();
+	const auto createPreview = showPreview
+		&& !_recording.current()
+		&& !_richDraftPreview;
+	if (createPreview) {
+		createRichDraftPreview();
+	}
 	if (_richDraftPreview) {
 		if (showPreview && !_recording.current()) {
 			if (const auto draft = cloudDraft()) {
@@ -4231,6 +4222,9 @@ void ComposeControls::updateFieldVisibility() {
 				});
 			}
 			_richDraftPreview->show();
+			if (createPreview) {
+				updateControlsGeometry(_wrap->size());
+			}
 		} else {
 			_richDraftPreview->hide();
 		}
@@ -5181,12 +5175,43 @@ void ComposeControls::initSendAsFileButton() {
 		"send_as_file_tooltip_hidden"_cs);
 }
 
-void ComposeControls::initDiscardRichDraftButton() {
-	_discardRichDraft->hide();
+void ComposeControls::createRichDraftPreview() {
+	_richDraftPreview = std::make_unique<Controls::RichDraftPreview>(
+		_wrap.get(),
+		_session,
+		[=] { return _show->paused(Window::GifPauseReason::Any); },
+		[=] {
+			if (_regularWindow && _history && _sendActionFactory) {
+				Iv::Editor::ShowComposeBox(
+					_regularWindow,
+					_history->peer,
+					_sendActionFactory(),
+					sendMenuDetails());
+			}
+		},
+		[=] {
+			updateControlsGeometry(_wrap->size());
+		});
+	const auto &children = _wrap->children();
+	const auto from = std::find(
+		children.begin(),
+		children.end(),
+		static_cast<QObject*>(_field.get())) + 1;
+	const auto above = std::find_if(from, children.end(), [](QObject *child) {
+		return child->isWidgetType();
+	});
+	if (above != children.end() && *above != _richDraftPreview.get()) {
+		_richDraftPreview->stackUnder(static_cast<QWidget*>(*above));
+	}
+	_richDraftPreview->hide();
 	_richDraftPreview->shownValue(
 	) | rpl::on_next([=] {
 		updateDiscardRichDraftVisibility();
-	}, _wrap->lifetime());
+	}, _richDraftPreview->lifetime());
+}
+
+void ComposeControls::initDiscardRichDraftButton() {
+	_discardRichDraft->hide();
 	_discardRichDraft->setAccessibleName(
 		tr::lng_record_lock_discard(tr::now));
 	_discardRichDraft->setClickedCallback([=] {
@@ -5936,9 +5961,10 @@ void ComposeControls::updateExpandButtonGeometry() {
 }
 
 void ComposeControls::updateDiscardRichDraftVisibility() {
-	const auto top = _richDraftPreview->y()
+	const auto top = (_richDraftPreview ? _richDraftPreview->y() : 0)
 		+ st::historyAiComposeButtonPosition.y();
-	const auto hidden = !_wrap->isVisible()
+	const auto hidden = !_richDraftPreview
+		|| !_wrap->isVisible()
 		|| _recording.current()
 		|| !shouldShowRichDraftPreview()
 		|| (top + _discardRichDraft->height() > _send->y());
@@ -6351,7 +6377,14 @@ void ComposeControls::updateAttachBotsMenu() {
 	if (const auto menu = base::take(_attachBotsMenu)) {
 		menu->hideFast();
 	}
-	if (!_features.attachBotsMenu
+	if (Tele::AttachMenuOnHover()) {
+		ensureAttachBotsMenu();
+	}
+}
+
+void ComposeControls::ensureAttachBotsMenu() {
+	if (_attachBotsMenu
+		|| !_features.attachBotsMenu
 		|| !_features.attachments
 		|| !_history
 		|| !_sendActionFactory
@@ -6380,6 +6413,7 @@ void ComposeControls::updateAttachBotsMenu() {
 	if (Tele::AttachMenuOnHover()) {
 		_attachToggle->installEventFilter(_attachBotsMenu.get());
 	}
+	_attachBotsMenu->raise();
 	_attachBotsMenu->heightValue(
 	) | rpl::on_next([=] {
 		updateOuterGeometry(_wrap->geometry());
@@ -6505,7 +6539,7 @@ void ComposeControls::toggleTabbedSelectorMode() {
 int ComposeControls::composeFieldHeight() const {
 	return fieldDisabledShown()
 		? (st::historySendSize.height() - 2 * st::historySendPadding)
-		: shouldShowRichDraftPreview()
+		: (_richDraftPreview && shouldShowRichDraftPreview())
 		? _richDraftPreview->height()
 		: _field->height();
 }

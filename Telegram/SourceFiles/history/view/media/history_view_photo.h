@@ -97,6 +97,10 @@ public:
 		return isRoundedInBubbleBottom();
 	}
 	bool isReadyForOpen() const override;
+	bool drawnComplete() const override;
+	bool preparesAhead() const override {
+		return true;
+	}
 
 	bool hasHeavyPart() const override;
 	void unloadHeavyPart() override;
@@ -132,6 +136,10 @@ private:
 		Ui::BubbleRounding rounding,
 		not_null<uint64*> cacheKey,
 		not_null<QPixmap*> cache) const;
+	[[nodiscard]] bool prepareImageAsync(
+		QSize scaled,
+		std::optional<Ui::BubbleRounding> rounding,
+		not_null<Image*> large) const;
 	void validateImageCache(
 		QSize outer,
 		std::optional<Ui::BubbleRounding> rounding) const;
@@ -168,6 +176,7 @@ private:
 	const std::unique_ptr<MediaSpoiler> _spoiler;
 	mutable std::unique_ptr<MediaSpoilerTag> _spoilerTag;
 	mutable QImage _imageCache;
+	mutable const void *_imagePreparing = nullptr;
 	mutable std::optional<Ui::BubbleRounding> _imageCacheRounding;
 	uint32 _serviceWidth : 25 = 0;
 	uint32 _purchasedPriceTag : 1 = 0;

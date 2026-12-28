@@ -274,7 +274,13 @@ void PaintFrameInner(
 		QRect to,
 		const QImage &original,
 		bool alpha,
+		bool opaque,
 		int rotation) {
+	if (opaque && !rotation && original.size() == to.size()) {
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.drawImage(to.topLeft(), original);
+		return;
+	}
 	const auto rotated = [](QRect rect, int rotation) {
 		switch (rotation) {
 		case 0: return rect;
@@ -370,7 +376,7 @@ void PaintFrameContent(
 	} else if (!hasAlpha || !request.keepAlpha) {
 		PaintFrameOuter(p, target, full);
 	}
-	PaintFrameInner(p, target, original, deAlpha, rotation);
+	PaintFrameInner(p, target, original, deAlpha, !hasAlpha, rotation);
 }
 
 void ApplyFrameRounding(QImage &storage, const FrameRequest &request) {

@@ -71,12 +71,17 @@ namespace {
 	result.status = object.value(u"status"_q).toString();
 	result.members = Strings(object.value(u"members"_q));
 	result.webApp = object.value(u"webApp"_q).toString();
+	result.botPhoto = ResolvePath(
+		base,
+		object.value(u"botPhoto"_q).toString());
 	result.color = object.value(u"color"_q).toInt(-1);
+	result.emojiStatus = object.value(u"emojiStatus"_q).toInt(-1);
 	result.subscribers = object.value(u"subscribers"_q).toInt(0);
 	result.verified = object.value(u"verified"_q).toBool();
 	result.premium = object.value(u"premium"_q).toBool();
 	result.admin = object.value(u"admin"_q).toBool();
 	result.forum = object.value(u"forum"_q).toBool();
+	result.left = object.value(u"left"_q).toBool();
 	return result;
 }
 
@@ -127,20 +132,27 @@ namespace {
 	result.out = object.value(u"out"_q).toBool()
 		|| (result.from == u"me"_q);
 	result.edited = object.value(u"edited"_q).toBool();
+	result.gif = object.value(u"gif"_q).toBool();
+	result.round = object.value(u"round"_q).toBool();
 	result.invoice = object.value(u"invoice"_q).toString();
 	result.embed = object.value(u"embed"_q).toString();
+	result.poll = object.value(u"poll"_q).toString();
+	result.replyStory = object.value(u"replyStory"_q).toString();
 	for (const auto &item : object.value(u"buttons"_q).toArray()) {
 		const auto button = item.toObject();
 		result.buttons.push_back({
 			.text = button.value(u"text"_q).toString(),
 			.url = button.value(u"url"_q).toString(),
 			.webApp = button.value(u"webApp"_q).toString(),
+			.data = button.value(u"data"_q).toString(),
 		});
 	}
 	return result;
 }
 
-[[nodiscard]] ScenarioEvent ParseEvent(const QJsonObject &object) {
+[[nodiscard]] ScenarioEvent ParseEvent(
+		const QJsonObject &object,
+		const QDir &base) {
 	using Timing = ScenarioEvent::Timing;
 	auto result = ScenarioEvent();
 	if (object.contains(u"afterSend"_q)) {
@@ -158,8 +170,19 @@ namespace {
 	result.reply = object.value(u"reply"_q).toString();
 	result.label = object.value(u"label"_q).toString();
 	result.call = object.value(u"call"_q).toString();
+	result.status = object.value(u"status"_q).toString();
 	result.typing = object.value(u"typing"_q).toInt(0);
 	result.read = object.value(u"read"_q).toBool();
+	result.action = object.value(u"do"_q).toString();
+	result.to = object.value(u"to"_q).toString();
+	result.topic = object.value(u"topic"_q).toString();
+	result.embed = object.value(u"embed"_q).toString();
+	result.mention = object.value(u"mention"_q).toBool();
+	result.count = object.value(u"count"_q).toInt(0);
+	result.content = ParseMessage(object, base);
+	if (object.contains(u"set"_q)) {
+		result.set = ParsePeer(object.value(u"set"_q).toObject(), base);
+	}
 	const auto react = object.value(u"react"_q);
 	if (react.isString()) {
 		result.react.emoji = react.toString();
@@ -167,6 +190,7 @@ namespace {
 		const auto data = react.toObject();
 		result.react.emoji = data.value(u"emoji"_q).toString();
 		result.reactTo = data.value(u"to"_q).toString();
+		result.react.unread = data.value(u"unread"_q).toBool();
 	}
 	return result;
 }
@@ -231,11 +255,15 @@ void AppendMarkdown(TextWithEntities &result, const QString &text) {
 			const auto match = link.match(text.mid(i));
 			if (match.hasMatch()) {
 				const auto label = match.captured(1);
+				const auto url = match.captured(2);
+				const auto emoji = url.startsWith(u"emoji:"_q);
 				result.entities.push_back({
-					EntityType::CustomUrl,
+					emoji ? EntityType::CustomEmoji : EntityType::CustomUrl,
 					int(result.text.size()),
 					int(label.size()),
-					match.captured(2),
+					(emoji
+						? QString::number(kEmojiIdBase + url.mid(6).toInt())
+						: url),
 				});
 				result.text += label;
 				i += int(match.capturedLength());
@@ -348,6 +376,7 @@ std::optional<Scenario> LoadScenario(const QString &path, QString *error) {
 		} else if (ranges::contains(result.chats, chat.peer, &ScenarioChat::peer)) {
 			return fail(u"duplicate chat %1"_q.arg(chat.peer));
 		}
+		chat.draft = object.value(u"draft"_q).toString();
 		chat.unread = object.value(u"unread"_q).toInt(0);
 		chat.pinned = object.value(u"pinned"_q).toBool();
 		chat.muted = object.value(u"muted"_q).toBool();
@@ -367,11 +396,14 @@ std::optional<Scenario> LoadScenario(const QString &path, QString *error) {
 		});
 	}
 	for (const auto &item : root.value(u"events"_q).toArray()) {
-		auto event = ParseEvent(item.toObject());
+		auto event = ParseEvent(item.toObject(), base);
 		if (!known(event.chat)) {
 			return fail(u"event in unknown chat %1"_q.arg(event.chat));
 		}
 		result.events.push_back(std::move(event));
+	}
+	for (const auto &emoji : Strings(root.value(u"emoji"_q))) {
+		result.emoji.push_back(ResolvePath(base, emoji));
 	}
 	for (const auto &script : Strings(root.value(u"scripts"_q))) {
 		result.scripts.push_back(ResolvePath(base, script));

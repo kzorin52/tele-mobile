@@ -15,5 +15,6 @@ struct SnowDescriptor {
 
 void SetupSnow(SnowDescriptor &&descriptor);
 void PaintSnow(not_null<QWidget*> widget, QRect clip);
+[[nodiscard]] bool SnowShown(not_null<QWidget*> widget);
 
 } // namespace Tele

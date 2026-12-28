@@ -96,7 +96,16 @@ void File::radialAnimationCallback(crl::time now) const {
 			now);
 	}();
 	if (!anim::Disabled() || updated) {
-		repaint();
+		const auto &area = _animation->radialArea;
+		if (area.isEmpty()
+			|| !_animation->radial.animating()
+			|| _parent->media() != this
+			|| (_parent->delegate()->elementInSelectionMode(
+				_parent).progress > 0.)) {
+			repaint();
+		} else {
+			_parent->repaint(area.translated(_parent->mediaTopLeft()));
+		}
 	}
 	if (!_animation->radial.animating()) {
 		checkAnimationFinished();

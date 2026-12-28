@@ -755,8 +755,9 @@ using namespace Platform::MediaPicker;
 namespace Platform::MediaPicker {
 
 bool CameraAvailable() {
-	return [UIImagePickerController isSourceTypeAvailable:
-		UIImagePickerControllerSourceTypeCamera];
+	static const auto result = bool([UIImagePickerController
+		isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]);
+	return result;
 }
 
 void Show(

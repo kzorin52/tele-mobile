@@ -387,6 +387,7 @@ ChatTheme::ChatTheme(ChatThemeDescriptor &&descriptor)
 , _palette(std::make_unique<style::palette>()) {
 	descriptor.preparePalette(*_palette);
 	setBackground(PrepareBackgroundImage(descriptor.backgroundData));
+	ensureBackgroundAverage();
 	setBubblesBackground(PrepareBubblesBackground(descriptor.bubblesData));
 	adjustPalette(descriptor);
 }
@@ -588,7 +589,7 @@ void ChatTheme::adjust(const style::color &my, const style::colorizer &by) {
 
 void ChatTheme::setBackground(ChatThemeBackground &&background) {
 	_mutableBackground = std::move(background);
-	_backgroundAverage = CountBackgroundAverage(_mutableBackground);
+	_backgroundAverageCounted = false;
 	_backgroundState = {};
 	_backgroundNext = {};
 	_backgroundFade.stop();
@@ -598,6 +599,13 @@ void ChatTheme::setBackground(ChatThemeBackground &&background) {
 	_repaintBackgroundRequests.fire({});
 }
 
+void ChatTheme::ensureBackgroundAverage() {
+	if (!_backgroundAverageCounted) {
+		_backgroundAverageCounted = true;
+		_backgroundAverage = CountBackgroundAverage(_mutableBackground);
+	}
+}
+
 void ChatTheme::updateBackgroundImageFrom(ChatThemeBackground &&background) {
 	_mutableBackground.key = background.key;
 	_mutableBackground.prepared = std::move(background.prepared);
@@ -605,7 +613,10 @@ void ChatTheme::updateBackgroundImageFrom(ChatThemeBackground &&background) {
 	_mutableBackground.giftId = background.giftId;
 	_mutableBackground.preparedForTiled = std::move(
 		background.preparedForTiled);
-	_backgroundAverage = CountBackgroundAverage(_mutableBackground);
+	_backgroundAverageCounted = false;
+	if (base::take(_backgroundPreparedUnused)) {
+		clearBackgroundState();
+	}
 	if (!_backgroundState.now.pixmap.isNull()) {
 		if (_cacheBackgroundTimer) {
 			_cacheBackgroundTimer->cancel();
@@ -681,6 +692,7 @@ ChatPaintContext ChatTheme::preparePaintContext(
 			_cacheBubblesTimer->callOnce(kCacheBackgroundFastTimeout);
 		}
 	}
+	ensureBackgroundAverage();
 	return {
 		.st = st,
 		.bubblesPattern = _bubblesBackgroundPattern.get(),
@@ -701,6 +713,10 @@ const BackgroundState &ChatTheme::backgroundState(QSize area) {
 	_backgroundState.shown = _backgroundFade.value(1.);
 	if (area.isEmpty()) {
 		return _backgroundState;
+	}
+	if (base::take(_backgroundPreparedUnused)
+		&& _backgroundState.now.area != area) {
+		clearBackgroundState();
 	}
 	if (_backgroundState.now.pixmap.isNull()
 		&& !background().gradientForFill.isNull()) {
@@ -725,6 +741,44 @@ const BackgroundState &ChatTheme::backgroundState(QSize area) {
 void ChatTheme::clearBackgroundState() {
 	_backgroundState = BackgroundState();
 	_backgroundFade.stop();
+}
+
+void ChatTheme::prepareBackgroundState(QSize area) {
+	if (area.isEmpty() || background().gradientForFill.isNull()) {
+		return;
+	} else if (!_backgroundState.now.pixmap.isNull()) {
+		if (!_backgroundPreparedUnused
+			|| _backgroundState.now.area == area) {
+			return;
+		}
+		_backgroundPreparedUnused = false;
+		clearBackgroundState();
+	}
+	_preparingArea = area;
+	if (!_preparingRequest) {
+		prepareBackgroundAsync();
+	}
+}
+
+void ChatTheme::prepareBackgroundAsync() {
+	_preparingRequest = cacheBackgroundRequest(_preparingArea);
+	if (!_preparingRequest) {
+		return;
+	}
+	cacheBackgroundAsync(_preparingRequest, [=](
+			CacheBackgroundResult &&result) {
+		const auto finished = base::take(_preparingRequest);
+		if (!_backgroundState.now.pixmap.isNull()
+			|| background().gradientForFill.isNull()) {
+			return;
+		} else if (cacheBackgroundRequest(_preparingArea) != finished) {
+			prepareBackgroundAsync();
+			return;
+		}
+		_cacheBackgroundArea = _preparingArea;
+		setCachedBackground(std::move(result));
+		_backgroundPreparedUnused = true;
+	});
 }
 
 bool ChatTheme::readyForBackgroundRotation() const {
@@ -831,6 +885,7 @@ void ChatTheme::cacheBackgroundAsync(
 
 void ChatTheme::setCachedBackground(CacheBackgroundResult &&cached) {
 	_backgroundNext = {};
+	_backgroundPreparedUnused = false;
 
 	if (background().gradientForFill.isNull()
 		|| _backgroundState.now.pixmap.isNull()

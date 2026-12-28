@@ -86,6 +86,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
+#include "ui/widgets/scroll_layer.h"
 #include "ui/delayed_activation.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/painter.h"
@@ -140,6 +141,7 @@ constexpr auto kStartDragToFilterThresholdX = kStartReorderThreshold;
 constexpr auto kStartDragToFilterThresholdY = 75;
 constexpr auto kQueryPreviewLimit = 32;
 constexpr auto kPreviewPostsLimit = 3;
+constexpr auto kMixedUserpic = std::pair(~uint64(), ~uint64());
 
 [[nodiscard]] uint64 RowsCacheKey(Entry *entry) {
 	return uint64(reinterpret_cast<quintptr>(entry));
@@ -339,7 +341,7 @@ InnerWidget::InnerWidget(
 	+ st::defaultDialogRow.photoSize
 	+ st::defaultDialogRow.padding.left())
 , _childListShown(std::move(childListShown))
-, _freezeTimer([=] { _shownList->unfreeze(); update(); })
+, _freezeTimer([=] { if (_shownList->unfreeze()) { update(); } })
 , _listViews(std::make_unique<ListViews>(
 	[=] { return listViewRows(); },
 	[=](FullMsgId id, TimeId start, crl::time duration) {
@@ -409,9 +411,23 @@ InnerWidget::InnerWidget(
 	}, lifetime());
 
 	::Tele::RepaintAfterDownloads(this, session().downloaderTaskFinished(), [=] {
-		invalidateLoadedUserpics();
-		update();
+		repaintDownloaded();
 	});
+	session().downloaderTaskFinished(
+	) | rpl::filter([=] {
+		return scrollLayered();
+	}) | rpl::on_next([=] {
+		repaintDownloaded();
+	}, lifetime());
+
+	_controller->gifPauseLevelChanged(
+	) | rpl::filter([=] {
+		return scrollLayered()
+			&& !_controller->isGifPausedAtLeastFor(
+				Window::GifPauseReason::Any);
+	}) | rpl::on_next([=] {
+		_scrollLayer->updateWhenIdle();
+	}, lifetime());
 
 	Core::App().notifications().settingsChanged(
 	) | rpl::on_next([=](Window::Notifications::ChangeType change) {
@@ -619,6 +635,8 @@ InnerWidget::InnerWidget(
 		| UpdateFlag::IsContact
 		| UpdateFlag::FullInfo
 		| UpdateFlag::EmojiStatus
+		| UpdateFlag::Color
+		| UpdateFlag::VerifyInfo
 		| UpdateFlag::BarSettings
 	) | rpl::on_next([=](const Data::PeerUpdate &update) {
 		if (update.flags
@@ -626,6 +644,8 @@ InnerWidget::InnerWidget(
 				| UpdateFlag::Photo
 				| UpdateFlag::FullInfo
 				| UpdateFlag::EmojiStatus
+				| UpdateFlag::Color
+				| UpdateFlag::VerifyInfo
 				| UpdateFlag::BarSettings)) {
 			if (update.flags & UpdateFlag::Photo) {
 				invalidateLoadedUserpics();
@@ -1284,6 +1304,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		const auto monoforum = history && history->amMonoforumAdmin();
 		if ((forum || monoforum) && !_topicJumpCache) {
 			_topicJumpCache = std::make_unique<Ui::TopicJumpCache>();
+			context.topicJumpCache = _topicJumpCache.get();
 		}
 		const auto expanding = (forum || monoforum)
 			&& (history->peer->id == childListShown.peerId);
@@ -1461,6 +1482,23 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			paintCachedRowOverlays(p, row, cacheKey, context);
 		} else {
 			Ui::RowPainter::Paint(p, row, videoUserpic, context);
+			if (history && _scrollLayer && _scrollLayer->rendering()) {
+				const auto top = int(base::SafeRound(p.transform().dy()));
+				const auto whole = (r.x() <= 0)
+					&& (r.x() + r.width() >= fullWidth)
+					&& (r.y() <= top)
+					&& (r.y() + r.height() >= top + row->height());
+				const auto now = history->peer->userpicUniqueKey(
+					row->userpicView());
+				const auto [i, first] = _paintedUserpics.emplace(
+					cacheKey,
+					now);
+				if (whole) {
+					i->second = now;
+				} else if (!first && i->second != now) {
+					i->second = kMixedUserpic;
+				}
+			}
 		}
 		if (context.quickActionContext) {
 			context.quickActionContext = nullptr;
@@ -2396,8 +2434,8 @@ bool InnerWidget::skipChatsListFreeze() const {
 void InnerWidget::unfreezeShownList(bool updateIfWasFrozen) {
 	const auto wasFrozen = _freezeTimer.isActive();
 	_freezeTimer.cancel();
-	_shownList->unfreeze();
-	if (updateIfWasFrozen && wasFrozen) {
+	const auto reordered = _shownList->unfreeze();
+	if (updateIfWasFrozen && wasFrozen && reordered) {
 		update();
 	}
 }
@@ -4064,6 +4102,50 @@ void InnerWidget::invalidateLoadedUserpics() {
 	}
 }
 
+void InnerWidget::setScrollLayer(base::weak_ptr<Ui::ScrollLayer> layer) {
+	_scrollLayer = std::move(layer);
+}
+
+bool InnerWidget::scrollLayered() const {
+	return _scrollLayer && _scrollLayer->active();
+}
+
+void InnerWidget::repaintDownloaded() {
+	if (!scrollLayered()
+		|| (_state != WidgetState::Default)) {
+		invalidateLoadedUserpics();
+		update();
+		return;
+	}
+	const auto skip = dialogsOffset();
+	const auto &list = _shownList->all();
+	const auto ahead = _visibleBottom - _visibleTop;
+	const auto from = std::max(_visibleTop - ahead - skip, 0);
+	const auto till = _visibleBottom + ahead - skip;
+	for (auto i = list.findByY(from), e = list.cend()
+		; i != e
+		; ++i) {
+		const auto row = (*i).get();
+		if (row->top() >= till) {
+			break;
+		}
+		const auto entry = row->entry();
+		const auto history = row->history();
+		const auto item = entry->chatListMessage();
+		const auto painted = _paintedUserpics.find(RowsCacheKey(entry));
+		if (!history
+			|| (item && item->media())
+			|| ((painted != end(_paintedUserpics))
+				&& (painted->second != history->peer->userpicUniqueKey(
+					row->userpicView())))) {
+			_scrollLayer->updateLater(QRect(
+				mapTo(parentWidget(), QPoint(0, skip + row->top())),
+				QSize(width(), row->height())));
+		}
+	}
+	_scrollLayer->updateWhenIdle();
+}
+
 void InnerWidget::paintCachedRowOverlays(
 		QPainter &p,
 		not_null<Row*> row,
@@ -4215,10 +4297,15 @@ void InnerWidget::refreshShownList() {
 }
 
 void InnerWidget::leaveEventHook(QEvent *e) {
+	const auto headers = _selectedMorePosts
+		|| _selectedChatTypeFilter
+		|| (_communityPressed >= 0);
 	setMouseTracking(false);
-	unfreezeShownList(false);
+	unfreezeShownList(true);
 	clearSelection();
-	update();
+	if (headers) {
+		update();
+	}
 }
 
 void InnerWidget::dragLeft() {
@@ -5225,7 +5312,8 @@ void InnerWidget::visibleTopBottomUpdated(
 		int visibleTop,
 		int visibleBottom) {
 	if (_visibleTop != visibleTop || _visibleBottom != visibleBottom) {
-		if (_state == WidgetState::Default) {
+		if (_state == WidgetState::Default
+			&& !scrollLayered()) {
 			_rowsScrollCache.markScrolling();
 		}
 		_listViews->moved();

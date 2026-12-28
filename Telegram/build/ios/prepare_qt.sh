@@ -128,7 +128,10 @@ qt() {
 			-qt-host-path "$TELE_IOS_LIBS/host/local/Qt-$QT")
 		roots=(-DCMAKE_FIND_ROOT_PATH="$USED_PREFIX")
 	fi
-	[ -f "$builds/$TELE_SDK/qt/build.ninja" ] || rm -rf "$builds/$TELE_SDK/qt"
+	if [ ! -f "$builds/$TELE_SDK/qt/build.ninja" ] \
+		|| [ "$(cat "$builds/$TELE_SDK/qt/tele_cpu_flags" 2>/dev/null)" != "$TELE_CPU_FLAGS" ]; then
+		rm -rf "$builds/$TELE_SDK/qt"
+	fi
 	mkdir -p "$builds/$TELE_SDK/qt"
 	(
 		cd "$builds/$TELE_SDK/qt"
@@ -152,6 +155,10 @@ qt() {
 			-no-feature-cxx17_filesystem \
 			"${platform[@]}" -- \
 			${roots[@]+"${roots[@]}"} \
+			-DCMAKE_C_FLAGS="$TELE_CPU_FLAGS" \
+			-DCMAKE_CXX_FLAGS="$TELE_CPU_FLAGS" \
+			-DCMAKE_OBJC_FLAGS="$TELE_CPU_FLAGS" \
+			-DCMAKE_OBJCXX_FLAGS="$TELE_CPU_FLAGS" \
 			-DCMAKE_OSX_ARCHITECTURES=arm64 \
 			-DCMAKE_OSX_SYSROOT="$SDKROOT" \
 			-DCMAKE_OSX_DEPLOYMENT_TARGET="$(deployment)" \
@@ -159,6 +166,7 @@ qt() {
 			-DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
 			-DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
 			-DQT_SYNC_HEADERS_AT_CONFIGURE_TIME=ON
+		echo "$TELE_CPU_FLAGS" > tele_cpu_flags
 		cmake --build . --parallel "$JOBS"
 		cmake --install .
 	)
@@ -167,7 +175,7 @@ qt() {
 stage() {
 	local mark="$marks/$TELE_SDK-$1"
 	local want="$common"
-	[ "$TELE_SDK" = host ] || [ "$1" != qt ] || want="$patched"
+	[ "$TELE_SDK" = host ] || [ "$1" != qt ] || want="$patched${TELE_CPU_FLAGS:+ $TELE_CPU_FLAGS}"
 	if [ "$(cat "$mark" 2>/dev/null)" = "$want" ]; then
 		echo "$TELE_SDK $1: done already"
 		return

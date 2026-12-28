@@ -240,7 +240,7 @@ public:
 	[[nodiscard]] rpl::producer<VoiceToSend> sendVoiceRequests() const;
 	[[nodiscard]] rpl::producer<QString> sendCommandRequests() const;
 	[[nodiscard]] rpl::producer<MessageToEdit> editRequests() const;
-	[[nodiscard]] rpl::producer<std::optional<bool>> attachRequests() const;
+	[[nodiscard]] rpl::producer<std::optional<bool>> attachRequests();
 	void setSendAsFileConfirmed(
 		Fn<void(
 			std::shared_ptr<Ui::PreparedBundle>,
@@ -413,6 +413,7 @@ private:
 	void updateMessagesTTLShown();
 	bool updateSendAsButton(std::shared_ptr<Data::GroupCall> videoStream);
 	void updateAttachBotsMenu();
+	void ensureAttachBotsMenu();
 	void updateHeight();
 	void updateWrappingVisibility();
 	void refreshSendGiftToggle();
@@ -435,6 +436,7 @@ private:
 	void showRichEditorWithPaste(std::shared_ptr<QMimeData> data);
 	void offerRichPaste(not_null<const QMimeData*> data);
 	void initDiscardRichDraftButton();
+	void createRichDraftPreview();
 	void updateDiscardRichDraftVisibility();
 	void updateDiscardRichDraftGeometry();
 	void setupSendMenu(

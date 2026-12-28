@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_download_manager.h"
 #include "data/data_histories.h"
 #include "data/data_session.h"
+#include "lottie/lottie_common.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
@@ -35,7 +36,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_domain.h"
 #include "tele/tele_lowercase.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/cached_shapes.h"
 #include "ui/text/text.h"
+#include "ui/text/text_shaper.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_vault.h"
 #include "window/window_controller.h"
@@ -131,7 +134,10 @@ void ReleaseMemory() {
 		session->data().unloadHeavyViewParts();
 	});
 	Ui::Text::DefaultSpoilerCache()->reset();
+	Ui::Text::ClearShapedLines();
+	Ui::ClearCachedShapes();
 	QPixmapCache::clear();
+	Lottie::ReleaseLoopFrames();
 	Core::App().clearEmojiSourceImages();
 	ReleaseSystemMemory();
 }

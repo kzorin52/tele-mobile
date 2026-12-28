@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 
 #include "base/const_string.h"
+#include "base/unixtime.h"
 #include "lang/lang_file_parser.h"
 #include "ui/integration.h"
 #include "ui/text/text_utilities.h"
@@ -28,7 +29,7 @@ inline QString langDateMaybeWithYear(
 		return u"MONTH_ERR"_q;
 	};
 	const auto year = date.year();
-	const auto current = QDate::currentDate();
+	const auto current = base::unixtime::today();
 	const auto currentYear = current.year();
 	const auto currentMonth = current.month();
 	if (year != currentYear) {

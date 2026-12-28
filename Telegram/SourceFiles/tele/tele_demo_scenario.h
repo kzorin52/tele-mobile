@@ -26,29 +26,36 @@ struct ScenarioPeer {
 	QString status;
 	QStringList members;
 	QString webApp;
+	QString botPhoto;
 	int color = -1;
+	int emojiStatus = -1;
 	int subscribers = 0;
 	bool verified = false;
 	bool premium = false;
 	bool admin = false;
 	bool forum = false;
+	bool left = false;
 };
 
 struct ScenarioReaction {
 	QString emoji;
 	QStringList by;
 	int count = 0;
+	bool unread = false;
 };
 
 struct ScenarioButton {
 	QString text;
 	QString url;
 	QString webApp;
+	QString data;
 };
 
 struct ScenarioMessage {
 	QString invoice;
 	QString embed;
+	QString poll;
+	QString replyStory;
 	QString label;
 	QString from;
 	QString text;
@@ -61,12 +68,15 @@ struct ScenarioMessage {
 	std::vector<ScenarioButton> buttons;
 	int duration = 0;
 	int views = -1;
+	bool gif = false;
+	bool round = false;
 	bool out = false;
 	bool edited = false;
 };
 
 struct ScenarioChat {
 	QString peer;
+	QString draft;
 	std::vector<ScenarioMessage> messages;
 	int unread = 0;
 	bool pinned = false;
@@ -97,8 +107,17 @@ struct ScenarioEvent {
 	QString reactTo;
 	ScenarioReaction react;
 	QString call;
+	QString status;
+	QString action;
+	QString to;
+	QString topic;
+	QString embed;
+	std::optional<ScenarioPeer> set;
+	ScenarioMessage content;
 	int typing = 0;
+	int count = 0;
 	bool read = false;
+	bool mention = false;
 };
 
 struct Scenario {
@@ -108,6 +127,7 @@ struct Scenario {
 	std::vector<ScenarioChat> chats;
 	std::vector<ScenarioFolder> folders;
 	std::vector<ScenarioEvent> events;
+	QStringList emoji;
 	QStringList scripts;
 	QStringList scriptsOn;
 	QJsonObject options;
@@ -130,6 +150,8 @@ struct Scenario {
 [[nodiscard]] std::optional<Scenario> LoadScenario(
 	const QString &path,
 	QString *error);
+
+inline constexpr auto kEmojiIdBase = uint64(7200000000000000000);
 
 [[nodiscard]] TimeId ParseTime(const QString &value, TimeId now);
 [[nodiscard]] TextWithEntities ParseText(const QString &markdown);

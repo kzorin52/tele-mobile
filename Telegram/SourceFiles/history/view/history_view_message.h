@@ -313,6 +313,7 @@ public:
 	QRect effectIconGeometry() const override;
 	QRect innerGeometry() const override;
 	QPoint mediaTopLeft() const override;
+	bool reactionsLoading() const override;
 	[[nodiscard]] BottomRippleMask bottomRippleMask(int buttonHeight) const;
 
 	void setInstantViewMediaRuntime(QString pageUrl);

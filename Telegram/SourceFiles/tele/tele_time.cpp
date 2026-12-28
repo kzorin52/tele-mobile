@@ -55,10 +55,10 @@ constexpr auto kSecondsInYear = 365 * 24 * 60 * 60;
 } // namespace
 
 QString FormatMessageTime(const QTime &time) {
-	const auto locale = QLocale();
 	if (!MessageSeconds()) {
-		return locale.toString(time, QLocale::ShortFormat);
+		return Ui::FormatShortTime(time);
 	}
+	const auto locale = QLocale();
 	return locale.toString(
 		time,
 		WithSeconds(locale.timeFormat(QLocale::ShortFormat)));

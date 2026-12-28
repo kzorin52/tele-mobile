@@ -744,11 +744,12 @@ void WrapWidget::addProfileCallsButton() {
 }
 
 bool WrapWidget::topBarMenuHasActions() const {
-	const auto menu = base::make_unique_q<Ui::PopupMenu>(
+	return Ui::Menu::FillsAnyActions(
 		QWidget::window(),
-		st::popupMenuExpandedSeparator);
-	_content->fillTopBarMenu(Ui::Menu::CreateAddActionCallback(menu));
-	return !menu->empty();
+		st::popupMenuExpandedSeparator,
+		[=](const Ui::Menu::MenuCallback &addAction) {
+			_content->fillTopBarMenu(addAction);
+		});
 }
 
 void WrapWidget::showTopBarMenu() {

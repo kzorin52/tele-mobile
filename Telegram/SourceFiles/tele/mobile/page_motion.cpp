@@ -12,12 +12,14 @@
 #include "tele/mobile/touch_input.h"
 #include "ui/effects/animations.h"
 #include "ui/painter.h"
+#include "ui/rhi/rhi_layer.h"
 #include "ui/rp_widget.h"
 #include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/scroll_area.h"
+#include "ui/widgets/scroll_layer.h"
 #include "window/window_controller.h"
 #include "window/window_slide_animation.h"
 #include "styles/style_basic.h"
@@ -37,6 +39,9 @@ constexpr auto kFinishPoints = 187.5;
 constexpr auto kFinishShare = 0.5;
 constexpr auto kMaxStep = crl::time(34);
 constexpr auto kReadyLimit = crl::time(350);
+constexpr auto kUnderTexture = 0;
+constexpr auto kOverTexture = 1;
+constexpr auto kShadowTexture = 2;
 
 struct Point {
 	float64 value = 0.;
@@ -52,11 +57,6 @@ struct Provider {
 
 int Suppressed = 0;
 std::vector<Provider> Providers;
-
-[[nodiscard]] QPixmap &LastCaptured() {
-	static auto result = QPixmap();
-	return result;
-}
 
 [[nodiscard]] Point SpringAt(
 		Point from,
@@ -85,6 +85,50 @@ std::vector<Provider> Providers;
 	};
 }
 
+struct SnapshotPixel {
+	std::shared_ptr<Ui::Rhi::Snapshot> snapshot;
+	uint32 pixel = 0xFF000000U;
+};
+
+base::flat_map<const uchar*, not_null<SnapshotPixel*>> &SnapshotPixels() {
+	static auto result = base::flat_map<const uchar*, not_null<SnapshotPixel*>>();
+	return result;
+}
+
+[[nodiscard]] QPixmap &LastCaptured() {
+	[[maybe_unused]] const auto &destroyedLater = SnapshotPixels();
+	static auto result = QPixmap();
+	return result;
+}
+
+[[nodiscard]] QPixmap Wrap(std::shared_ptr<Ui::Rhi::Snapshot> snapshot) {
+	const auto token = new SnapshotPixel{ std::move(snapshot) };
+	const auto bits = reinterpret_cast<const uchar*>(&token->pixel);
+	SnapshotPixels().emplace(bits, token);
+	return QPixmap::fromImage(QImage(
+		bits,
+		1,
+		1,
+		sizeof(token->pixel),
+		QImage::Format_RGB32,
+		[](void *data) {
+			const auto token = static_cast<SnapshotPixel*>(data);
+			SnapshotPixels().remove(reinterpret_cast<const uchar*>(&token->pixel));
+			delete token;
+		},
+		token), Qt::NoFormatConversion);
+}
+
+[[nodiscard]] std::shared_ptr<Ui::Rhi::Snapshot> Unwrap(
+		const QPixmap &pixmap) {
+	if (pixmap.size() != QSize(1, 1)) {
+		return nullptr;
+	}
+	const auto image = pixmap.toImage();
+	const auto i = SnapshotPixels().find(image.constBits());
+	return (i != end(SnapshotPixels())) ? i->second->snapshot : nullptr;
+}
+
 [[nodiscard]] QImage Opaque(const QPixmap &pixmap, QSize size) {
 	const auto full = size * style::DevicePixelRatio();
 	if (pixmap.size() == full) {
@@ -109,21 +153,46 @@ public:
 		MotionPages &&pages,
 		bool opening,
 		Fn<void(bool)> done);
+	~Motion();
 
 	[[nodiscard]] Drag drag();
 	void run(float64 target, float64 velocity, float64 damping);
 	void finish();
-	void waitFor(Fn<bool()> ready, Fn<QPixmap()> over);
+	void waitFor(Fn<bool()> ready, bool over, Fn<QPixmap()> capture);
 	void becomeBack(Fn<void(bool)> done);
 
 	[[nodiscard]] bool catchable() const;
+	[[nodiscard]] bool covers(not_null<QWidget*> widget) const;
 	[[nodiscard]] bool grabbedAt(QPoint global) const;
 	[[nodiscard]] MotionKind kind() const {
 		return _kind;
 	}
+	[[nodiscard]] Ui::Rhi::Layer *layerCoveringWindow() const {
+		return _coversWindow ? _layer.data() : nullptr;
+	}
 
 private:
+	struct Parts {
+		Fn<void(bool over, QRect to, QPoint from)> page;
+		Fn<void(QRect to, QColor color)> dim;
+		Fn<void(QRect to, float64 opacity)> shadow;
+	};
+
 	void paintEvent(QPaintEvent *e) override;
+	void showEvent(QShowEvent *e) override;
+	void hideEvent(QHideEvent *e) override;
+
+	void setupLayer();
+	void watchShownAbove(not_null<QWidget*> parent, QWidget *below);
+	void yieldToShownAbove();
+	void stopCoveringWindow();
+	void setPage(bool over, const QPixmap &page, QSize size);
+	[[nodiscard]] bool shownBelow(crl::time now);
+	void markShown();
+	void enumerate(const Parts &parts) const;
+	void redraw();
+	[[nodiscard]] QPainterPath roundedPath() const;
+	[[nodiscard]] std::vector<Ui::Rhi::LayerQuad> quads() const;
 
 	[[nodiscard]] int span() const;
 	void moveTo(float64 progress);
@@ -131,16 +200,22 @@ private:
 	bool tick(crl::time now);
 
 	const MotionKind _kind;
-	const QImage _under;
+	QImage _under;
 	QImage _over;
+	QSize _overSize;
+	QPointer<Ui::Rhi::Layer> _layer;
 	const int _radius = 0;
+	bool _coversWindow = false;
 	const QPoint _position;
 	bool _opening = false;
 	Fn<void(bool)> _done;
 	const Fn<void(float64)> _progress;
 	Fn<bool()> _ready;
-	Fn<QPixmap()> _captureOver;
+	Fn<QPixmap()> _capture;
 	crl::time _waitTill = 0;
+	bool _captureOver = false;
+	bool _paintedBelow = false;
+	bool _paintingBelow = false;
 
 	Point _state;
 	Point _from;
@@ -162,12 +237,11 @@ Motion::Motion(
 	Fn<void(bool)> done)
 : RpWidget(area)
 , _kind(pages.kind)
-, _under(Opaque(pages.under, area->size()))
-, _over((pages.kind == MotionKind::Menu
-	|| pages.kind == MotionKind::Layer)
-	? Opaque(pages.over, pages.over.size() / pages.over.devicePixelRatio())
-	: Opaque(pages.over, area->size()))
+, _overSize(area->size() * style::DevicePixelRatio())
 , _radius(pages.radius)
+, _coversWindow(!_radius
+	&& (_kind == MotionKind::Page || _kind == MotionKind::Tabs)
+	&& Ui::Rhi::Layer::Available())
 , _position(pages.position)
 , _opening(opening)
 , _done(std::move(done))
@@ -175,8 +249,23 @@ Motion::Motion(
 , _state({ .value = opening ? 1. : 0. })
 , _animation([=](crl::time now) { return tick(now); }) {
 	setAttribute(Qt::WA_TransparentForMouseEvents);
-	setAttribute(Qt::WA_OpaquePaintEvent, !_radius);
+	if (_coversWindow) {
+		setUpdatesEnabled(false);
+	} else {
+		setAttribute(Qt::WA_OpaquePaintEvent, !_radius);
+	}
 	setGeometry(area->rect());
+	setupLayer();
+	const auto sized = (_kind == MotionKind::Menu)
+		|| (_kind == MotionKind::Layer);
+	if (!pages.under.isNull()) {
+		setPage(false, pages.under, area->size());
+	}
+	if (!pages.over.isNull()) {
+		setPage(true, pages.over, sized
+			? (pages.over.size() / pages.over.devicePixelRatio())
+			: area->size());
+	}
 	base::install_event_filter(this, area, [=](not_null<QEvent*> e) {
 		if (e->type() == QEvent::Resize && area->width() != width()) {
 			hide();
@@ -188,9 +277,96 @@ Motion::Motion(
 	raise();
 }
 
+Motion::~Motion() {
+	delete _layer;
+}
+
+void Motion::watchShownAbove(not_null<QWidget*> parent, QWidget *below) {
+	const auto watch = [=](not_null<QWidget*> child) {
+		if (child == this || child == _layer || child == below) {
+			return;
+		}
+		base::install_event_filter(this, child, [=](not_null<QEvent*> e) {
+			const auto type = e->type();
+			if (type == QEvent::Show
+				|| type == QEvent::Move
+				|| type == QEvent::ZOrderChange) {
+				yieldToShownAbove();
+			}
+			return base::EventFilterResult::Continue;
+		});
+	};
+	for (const auto child : parent->children()) {
+		if (child->isWidgetType()) {
+			watch(static_cast<QWidget*>(child));
+		}
+	}
+	base::install_event_filter(this, parent, [=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::ChildAdded) {
+			const auto child = static_cast<QChildEvent*>(e.get())->child();
+			if (child->isWidgetType()) {
+				watch(static_cast<QWidget*>(child));
+			}
+		}
+		return base::EventFilterResult::Continue;
+	});
+	if (!parent->isWindow()) {
+		watchShownAbove(parent->parentWidget(), parent);
+	}
+}
+
+void Motion::yieldToShownAbove() {
+	if (!_coversWindow || isHidden()) {
+		return;
+	}
+	for (auto now = (QWidget*)this; !now->isWindow();) {
+		const auto parent = now->parentWidget();
+		const auto &list = parent->children();
+		for (auto i = list.indexOf(now) + 1; i < list.size(); ++i) {
+			const auto widget = qobject_cast<QWidget*>(list[i]);
+			if (widget
+				&& widget != _layer
+				&& !widget->isWindow()
+				&& !widget->isHidden()
+				&& widget->geometry().intersects(now->geometry())) {
+				stopCoveringWindow();
+				return;
+			}
+		}
+		now = parent;
+	}
+}
+
+void Motion::stopCoveringWindow() {
+	_coversWindow = false;
+	_layer->setAttribute(Qt::WA_AlwaysStackOnTop, false);
+	setAttribute(Qt::WA_OpaquePaintEvent);
+	setUpdatesEnabled(true);
+	parentWidget()->update();
+	redraw();
+}
+
+void Motion::showEvent(QShowEvent *e) {
+	if (_layer && _layer->parentWidget() != this) {
+		_layer->show();
+		if (_coversWindow) {
+			_layer->raise();
+			yieldToShownAbove();
+		}
+	}
+}
+
+void Motion::hideEvent(QHideEvent *e) {
+	if (_layer && _layer->parentWidget() != this) {
+		_layer->hide();
+		const auto enoughToFlush = QRect(0, 0, 1, 1);
+		parentWidget()->update(enoughToFlush);
+	}
+}
+
 int Motion::span() const {
 	return (_kind == MotionKind::Menu)
-		? (_over.width() / style::DevicePixelRatio())
+		? (_overSize.width() / style::DevicePixelRatio())
 		: width();
 }
 
@@ -201,6 +377,14 @@ void Motion::moveTo(float64 progress) {
 		if (_progress) {
 			_progress(_opening ? (1. - value) : value);
 		}
+		redraw();
+	}
+}
+
+void Motion::redraw() {
+	if (_layer) {
+		_layer->update();
+	} else {
 		update();
 	}
 }
@@ -246,22 +430,42 @@ void Motion::run(float64 target, float64 velocity, float64 damping) {
 	_ticked = _passed = 0;
 	_running = true;
 	_animation.start();
-	update();
+	redraw();
 }
 
-void Motion::waitFor(Fn<bool()> ready, Fn<QPixmap()> over) {
+void Motion::waitFor(
+		Fn<bool()> ready,
+		bool over,
+		Fn<QPixmap()> capture) {
 	_ready = std::move(ready);
-	_captureOver = std::move(over);
+	_captureOver = over;
+	_capture = std::move(capture);
 	_waitTill = crl::now() + kReadyLimit;
 	_animation.start();
+	redraw();
+}
+
+bool Motion::shownBelow(crl::time now) {
+	if (now >= _waitTill) {
+		return true;
+	} else if (_paintingBelow) {
+		return _paintedBelow;
+	} else if (!_ready() || Ui::ScrollLayer::Starting()) {
+		return false;
+	} else if (!_coversWindow) {
+		return true;
+	}
+	_paintingBelow = true;
+	redraw();
+	return false;
 }
 
 bool Motion::tick(crl::time now) {
 	if (_ready) {
-		if (_ready() || now >= _waitTill) {
+		if (shownBelow(now)) {
 			_ready = nullptr;
-			_over = Opaque(base::take(_captureOver)(), size());
-			run(0., 0., 1.);
+			setPage(_captureOver, base::take(_capture)(), size());
+			run(_captureOver ? 0. : 1., 0., 1.);
 		}
 		return true;
 	}
@@ -301,6 +505,7 @@ void Motion::finish() {
 	}
 	if (weak) {
 		hide();
+		delete _layer;
 		deleteLater();
 	}
 }
@@ -308,6 +513,14 @@ void Motion::finish() {
 void Motion::becomeBack(Fn<void(bool)> done) {
 	_opening = false;
 	_done = std::move(done);
+}
+
+bool Motion::covers(not_null<QWidget*> widget) const {
+	const auto area = parentWidget();
+	return !_radius
+		&& !isHidden()
+		&& (!_coversWindow || _running)
+		&& (area->isAncestorOf(widget) || area == widget->parentWidget());
 }
 
 bool Motion::catchable() const {
@@ -323,79 +536,207 @@ bool Motion::grabbedAt(QPoint global) const {
 		&& (local.x() >= _state.value * width());
 }
 
-void Motion::paintEvent(QPaintEvent *e) {
+void Motion::setupLayer() {
+	if (!Ui::Rhi::Layer::Available()) {
+		return;
+	}
+	const auto parent = _coversWindow ? parentWidget() : this;
+	if (_coversWindow) {
+		watchShownAbove(parent, this);
+	}
+	_layer = Ui::CreateChild<Ui::Rhi::Layer>(parent, [=] {
+		markShown();
+		_paintedBelow = _paintingBelow;
+		_layer->setQuads(quads());
+	});
+	_layer->setAttribute(Qt::WA_AlwaysStackOnTop, _coversWindow);
+	_layer->setGeometry(rect());
+	if (_radius) {
+		_layer->setPunch([=](QPainter &p) {
+			p.setRenderHint(QPainter::Antialiasing);
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+			p.fillPath(roundedPath(), Qt::transparent);
+		});
+	}
+	const auto shadow = st::slideShadow.size() * style::DevicePixelRatio();
+	auto image = QImage(shadow, QImage::Format_ARGB32_Premultiplied);
+	image.setDevicePixelRatio(style::DevicePixelRatio());
+	image.fill(Qt::transparent);
+	{
+		auto p = QPainter(&image);
+		st::slideShadow.paint(p, 0, 0, st::slideShadow.width());
+	}
+	image.setDevicePixelRatio(1.);
+	_layer->resetTexture(kShadowTexture, shadow);
+	_layer->upload(kShadowTexture, QPoint(), std::move(image));
+}
+
+void Motion::setPage(bool over, const QPixmap &page, QSize size) {
+	const auto index = over ? kOverTexture : kUnderTexture;
+	auto snapshot = _layer ? Unwrap(page) : nullptr;
+	if (snapshot
+		&& !snapshot->lost()
+		&& snapshot->size() == size * style::DevicePixelRatio()) {
+		if (over) {
+			_overSize = snapshot->size();
+		}
+		_layer->showSnapshot(index, std::move(snapshot));
+		return;
+	}
+	auto image = Opaque(snapshot ? QPixmap() : page, size);
+	if (over) {
+		_overSize = image.size();
+	}
+	if (_layer) {
+		_layer->resetTexture(index, image.size());
+		_layer->upload(index, QPoint(), std::move(image));
+	} else {
+		(over ? _over : _under) = std::move(image);
+	}
+}
+
+QPainterPath Motion::roundedPath() const {
+	auto result = QPainterPath();
+	result.addRoundedRect(
+		rect().marginsAdded({ 0, 0, 0, _radius }),
+		_radius,
+		_radius);
+	return result;
+}
+
+void Motion::markShown() {
 	if (_running && !_ticked) {
 		_ticked = crl::now();
 	}
-	auto p = QPainter(this);
-	const auto ratio = style::DevicePixelRatio();
-	if (_radius) {
-		p.setRenderHint(QPainter::Antialiasing);
-		auto path = QPainterPath();
-		path.addRoundedRect(
-			rect().marginsAdded({ 0, 0, 0, _radius }),
-			_radius,
-			_radius);
-		p.setClipPath(path);
-	}
-	p.scale(1. / ratio, 1. / ratio);
+}
 
-	const auto full = _under.size();
+std::vector<Ui::Rhi::LayerQuad> Motion::quads() const {
+	auto result = std::vector<Ui::Rhi::LayerQuad>();
+	enumerate({
+		.page = [&](bool over, QRect to, QPoint from) {
+			result.push_back({
+				.texture = over ? kOverTexture : kUnderTexture,
+				.to = QRectF(to),
+				.from = QRectF(QRect(from, to.size())),
+				.blend = false,
+			});
+		},
+		.dim = [&](QRect to, QColor color) {
+			result.push_back({
+				.to = QRectF(to),
+				.from = QRectF(0., 0., 1., 1.),
+				.color = color,
+			});
+		},
+		.shadow = [&](QRect to, float64 opacity) {
+			const auto size = st::slideShadow.size()
+				* style::DevicePixelRatio();
+			auto color = QColor(255, 255, 255);
+			color.setAlphaF(opacity);
+			result.push_back({
+				.texture = kShadowTexture,
+				.to = QRectF(to),
+				.from = QRectF(QRect(QPoint(), size)),
+				.color = color,
+			});
+		},
+	});
+	return result;
+}
+
+void Motion::enumerate(const Parts &parts) const {
+	const auto ratio = style::DevicePixelRatio();
+	const auto full = size() * ratio;
 	const auto progress = _state.value;
 	if (_kind == MotionKind::Menu) {
-		const auto hidden = int(base::SafeRound(_over.width() * progress));
-		const auto shown = _over.width() - hidden;
-		p.drawImage(
-			QPoint(shown, 0),
-			_under,
-			QRect(shown, 0, full.width() - shown, full.height()));
+		const auto hidden = int(base::SafeRound(
+			_overSize.width() * progress));
+		const auto shown = _overSize.width() - hidden;
+		const auto rest = QRect(
+			shown,
+			0,
+			full.width() - shown,
+			full.height());
+		parts.page(false, rest, rest.topLeft());
 		auto dim = st::layerBg->c;
 		dim.setAlphaF(dim.alphaF() * (1. - progress));
-		p.fillRect(shown, 0, full.width() - shown, full.height(), dim);
-		p.drawImage(
-			QPoint(),
-			_over,
-			QRect(hidden, 0, shown, _over.height()));
+		parts.dim(rest, dim);
+		parts.page(
+			true,
+			QRect(0, 0, shown, _overSize.height()),
+			QPoint(hidden, 0));
 		return;
 	}
 	const auto left = int(base::SafeRound(full.width() * progress));
 	if (_kind == MotionKind::Layer) {
-		p.drawImage(QPoint(), _under);
+		parts.page(false, QRect(QPoint(), full), QPoint());
 		auto dim = st::layerBg->c;
 		dim.setAlphaF(dim.alphaF() * (1. - progress));
-		p.fillRect(QRect(QPoint(), full), dim);
-		p.drawImage(_position * ratio + QPoint(left, 0), _over);
+		parts.dim(QRect(QPoint(), full), dim);
+		parts.page(
+			true,
+			QRect(_position * ratio + QPoint(left, 0), _overSize),
+			QPoint());
 		return;
 	}
 	const auto flat = (_kind == MotionKind::Tabs);
 	if (left > 0) {
 		const auto offset = int(base::SafeRound(
 			full.width() * (1. - progress) * (flat ? 1. : kParallax)));
-		p.drawImage(
-			QPoint(),
-			_under,
-			QRect(offset, 0, left, full.height()));
+		const auto to = QRect(0, 0, left, full.height());
+		parts.page(false, to, QPoint(offset, 0));
 		if (!flat) {
-			p.fillRect(
-				0,
-				0,
-				left,
-				full.height(),
+			parts.dim(
+				to,
 				QColor(0, 0, 0, int(255 * kDim * (1. - progress))));
-			p.save();
-			p.scale(ratio, ratio);
-			p.setOpacity(1. - progress);
 			const auto shadow = st::slideShadow.width();
-			st::slideShadow.fill(
-				p,
-				QRect(left / ratio - shadow, 0, shadow, height()));
-			p.restore();
+			parts.shadow(
+				QRect(
+					(left / ratio - shadow) * ratio,
+					0,
+					shadow * ratio,
+					full.height()),
+				1. - progress);
 		}
 	}
-	p.drawImage(
-		QPoint(left, 0),
-		_over,
-		QRect(0, 0, full.width() - left, full.height()));
+	if (left < full.width()) {
+		parts.page(
+			true,
+			QRect(left, 0, full.width() - left, full.height()),
+			QPoint());
+	}
+}
+
+void Motion::paintEvent(QPaintEvent *e) {
+	if (_layer) {
+		return;
+	}
+	markShown();
+	auto p = QPainter(this);
+	const auto ratio = style::DevicePixelRatio();
+	if (_radius) {
+		p.setRenderHint(QPainter::Antialiasing);
+		p.setClipPath(roundedPath());
+	}
+	p.scale(1. / ratio, 1. / ratio);
+	enumerate({
+		.page = [&](bool over, QRect to, QPoint from) {
+			const auto &image = over ? _over : _under;
+			p.drawImage(to.topLeft(), image, QRect(from, to.size()));
+		},
+		.dim = [&](QRect to, QColor color) {
+			p.fillRect(to, color);
+		},
+		.shadow = [&](QRect to, float64 opacity) {
+			p.save();
+			p.scale(ratio, ratio);
+			p.setOpacity(opacity);
+			st::slideShadow.fill(
+				p,
+				QRect(to.topLeft() / ratio, to.size() / ratio));
+			p.restore();
+		},
+	});
 }
 
 [[nodiscard]] bool TakesHorizontal(QWidget *widget) {
@@ -427,7 +768,33 @@ struct PageOwner {
 	return { window->bodyWidget(), window };
 }
 
+[[nodiscard]] bool ShowsLayers(not_null<QWidget*> body) {
+	return ranges::any_of(body->children(), [](QObject *child) {
+		const auto stack = dynamic_cast<Ui::LayerStackWidget*>(child);
+		return stack && !stack->isHidden();
+	});
+}
+
+[[nodiscard]] QPixmap CaptureLastFrame(not_null<MainWindow*> window) {
+	const auto visible = Current && !Current->isHidden();
+	const auto above = visible ? Current->layerCoveringWindow() : nullptr;
+	const auto body = window->bodyWidget();
+	if (anim::Disabled()
+		|| (visible && !above)
+		|| body->size() != window->size()
+		|| ShowsLayers(body)) {
+		return QPixmap();
+	}
+	auto snapshot = Ui::Rhi::Snapshot::Take(window, above);
+	return snapshot ? Wrap(std::move(snapshot)) : QPixmap();
+}
+
 [[nodiscard]] QPixmap Capture(const PageOwner &owner) {
+	if (owner.window && !owner.radius) {
+		if (auto shown = CaptureLastFrame(owner.window); !shown.isNull()) {
+			return shown;
+		}
+	}
 	const auto visible = Current && !Current->isHidden();
 	if (visible) {
 		Current->hide();
@@ -543,21 +910,25 @@ bool SlidePage(
 	if (!back && !ready) {
 		ready = ListReady(inside);
 	}
-	if (!back && ready && !ready()) {
+	if (!back) {
 		Current = Ui::CreateChild<Motion>(owner.area.get(), MotionPages{
 			.under = was,
 			.radius = owner.radius,
 		}, true, nullptr);
-		Current->waitFor(std::move(ready), [=] { return Capture(owner); });
+		Current->waitFor(
+			ready ? std::move(ready) : [] { return true; },
+			true,
+			[=] { return Capture(owner); });
 		return true;
 	}
-	auto now = Capture(owner);
 	Current = Ui::CreateChild<Motion>(owner.area.get(), MotionPages{
-		.under = back ? now : was,
-		.over = back ? was : now,
+		.over = was,
 		.radius = owner.radius,
-	}, !back, nullptr);
-	Current->run(back ? 1. : 0., 0., 1.);
+	}, false, nullptr);
+	Current->waitFor(
+		[] { return true; },
+		false,
+		[=] { return Capture(owner); });
 	return true;
 }
 
@@ -591,7 +962,10 @@ std::optional<Drag> DragMenu(not_null<QWidget*> inside, bool opening) {
 	FinishMotion();
 	auto page = QPixmap();
 	if (opening) {
-		page = CaptureWindow(window);
+		page = CaptureLastFrame(window);
+		if (page.isNull()) {
+			page = CaptureWindow(window);
+		}
 		window->showMainMenu(anim::type::instant);
 	}
 	auto menu = CaptureMenu(window);
@@ -703,6 +1077,10 @@ std::optional<Drag> FindDrag(QWidget *under, DragRequest request) {
 
 bool MotionRuns() {
 	return Current != nullptr;
+}
+
+bool MotionCovers(not_null<QWidget*> widget) {
+	return Current && Current->covers(widget);
 }
 
 std::optional<Drag> GrabMotion(QPoint global) {

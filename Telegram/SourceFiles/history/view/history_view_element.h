@@ -745,6 +745,9 @@ public:
 	[[nodiscard]] virtual QRect countGeometry() const = 0;
 	[[nodiscard]] virtual QRect innerGeometry() const = 0;
 	[[nodiscard]] virtual QPoint mediaTopLeft() const;
+	[[nodiscard]] virtual bool reactionsLoading() const {
+		return false;
+	}
 
 	void customEmojiRepaint();
 	void prepareCustomEmojiPaint(const Ui::Text::String &text) const;

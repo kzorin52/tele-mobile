@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "ui/effects/layer_backdrop.h"
 #include "ui/widgets/tooltip.h"
+#include "ui/widgets/scroll_layer.h"
 #include "ui/emoji_config.h"
 #include "ui/ui_utility.h"
 #include "wallet/wallet_panel.h"
@@ -637,6 +638,9 @@ void MainWindow::checkActivation() {
 }
 
 bool MainWindow::contentOverlapped(const QRect &globalRect) {
+	if (Ui::ScrollLayer::Painting()) {
+		return false;
+	}
 	return (_main && _main->contentOverlapped(globalRect))
 		|| (_layer
 			&& !Ui::CapturingUnderLayer()

@@ -110,6 +110,7 @@ protected:
 
 		Ui::Animations::Simple a_thumbOver;
 		Ui::RadialAnimation radial;
+		QRect radialArea;
 	};
 	mutable std::unique_ptr<AnimationData> _animation;
 

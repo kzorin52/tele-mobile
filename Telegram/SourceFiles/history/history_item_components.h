@@ -1033,6 +1033,9 @@ struct HistoryDocumentVoicePlayback {
 
 	std::unique_ptr<Ui::Paint::Blobs> blobs;
 	crl::time blobsLastUpdate = 0;
+	QRect blobsArea;
+	QRect waveformArea;
+	int waveformActive = 0;
 
 	int transcribeUnit = -1;
 	TextSelection transcribeHighlight;

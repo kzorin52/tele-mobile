@@ -75,6 +75,7 @@ public:
 	[[nodiscard]] bool areTags() const;
 	[[nodiscard]] std::vector<ReactionId> computeTagsList() const;
 	[[nodiscard]] bool hasCustomEmoji() const;
+	[[nodiscard]] bool imagesLoading() const;
 	void unloadCustomEmoji();
 
 	void paint(

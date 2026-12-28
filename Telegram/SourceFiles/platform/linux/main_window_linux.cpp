@@ -428,6 +428,9 @@ void MainWindow::createGlobalMenu() {
 
 	about->setMenuRole(QAction::AboutQtRole);
 
+	connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [=] {
+		_clipboardHasText = std::nullopt;
+	});
 	updateGlobalMenu();
 }
 
@@ -444,8 +447,11 @@ void MainWindow::updateGlobalMenuHook() {
 	auto canPaste = false;
 	auto canDelete = false;
 	auto canSelectAll = false;
-	const auto mimeData = QGuiApplication::clipboard()->mimeData();
-	const auto clipboardHasText = mimeData ? mimeData->hasText() : false;
+	if (!_clipboardHasText) {
+		const auto data = QGuiApplication::clipboard()->mimeData();
+		_clipboardHasText = data && data->hasText();
+	}
+	const auto clipboardHasText = *_clipboardHasText;
 	auto markdownState = Ui::MarkdownEnabledState();
 	if (const auto edit = qobject_cast<QLineEdit*>(focused)) {
 		canCut = canCopy = canDelete = edit->hasSelectedText();

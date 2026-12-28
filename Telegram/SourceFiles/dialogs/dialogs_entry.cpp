@@ -354,7 +354,7 @@ DateText ResolveDateText(
 	static int LastTodaySerial = 0;
 	if (!now || LastNow != now) {
 		LastNow = now;
-		LastTodaySerial = int(QDate::currentDate().toJulianDay());
+		LastTodaySerial = int(base::unixtime::today().toJulianDay());
 	}
 	if (cache.messageTimeId != date
 		|| cache.todaySerial != LastTodaySerial) {

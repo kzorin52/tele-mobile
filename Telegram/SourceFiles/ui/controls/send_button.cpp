@@ -54,8 +54,9 @@ void SendButton::setState(State state) {
 	const auto hasSlowmodeChanged = hasSlowmode != (state.slowmodeDelay > 0);
 	auto withSameSlowmode = state;
 	withSameSlowmode.slowmodeDelay = _state.slowmodeDelay;
-	const auto animate = hasSlowmodeChanged
+	const auto changed = hasSlowmodeChanged
 		|| (!hasSlowmode && withSameSlowmode != _state);
+	const auto animate = changed && isVisible();
 
 	if (animate && !voiceRoundTransition) {
 		const auto composite = !_voiceRoundAnimating
@@ -151,6 +152,10 @@ void SendButton::setState(State state) {
 			0.,
 			1.,
 			st::universalDuration);
+		setPointerCursor(_state.type != Type::Slowmode);
+		updateSize();
+	} else if (changed) {
+		_stateChangeAnimation.stop();
 		setPointerCursor(_state.type != Type::Slowmode);
 		updateSize();
 	}

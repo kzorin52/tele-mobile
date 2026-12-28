@@ -1,0 +1,916 @@
+diff --git a/src/gui/painting/qbackingstoredefaultcompositor.cpp b/src/gui/painting/qbackingstoredefaultcompositor.cpp
+index 86d3765..921270c 100644
+--- a/src/gui/painting/qbackingstoredefaultcompositor.cpp
++++ b/src/gui/painting/qbackingstoredefaultcompositor.cpp
+@@ -31,6 +31,8 @@ void QBackingStoreDefaultCompositor::reset()
+     m_widgetQuadData.reset();
+     for (PerQuadData &d : m_textureQuadData)
+         d.reset();
++    m_composition = {};
++    m_copies.clear();
+ }
+ 
+ QRhiTexture *QBackingStoreDefaultCompositor::toTexture(const QPlatformBackingStore *backingStore,
+@@ -588,6 +590,9 @@ QPlatformBackingStore::FlushResult QBackingStoreDefaultCompositor::flush(QPlatfo
+ 
+     QRhiCommandBuffer *cb = swapchain->currentFrameCommandBuffer();
+ 
++    drawCopies(rhi, cb);
++    m_composition = {};
++
+     // Prepare resource updates.
+     QRhiResourceUpdateBatch *resourceUpdates = rhi->nextResourceUpdateBatch();
+     QPlatformBackingStore::TextureFlags flags;
+@@ -693,6 +698,19 @@ QPlatformBackingStore::FlushResult QBackingStoreDefaultCompositor::flush(QPlatfo
+         const bool invertSourceForTextureWidget = textureFlags.testFlag(QPlatformTextureList::MirrorVertically)
+                 ? !invertSource
+                 : invertSource;
++        if (QPlatformCompositedLayer *layer = textures->layer(i)) {
++            m_textureQuadData[i].reset();
++            const QRect clip = textures->clipRect(i);
++            if (clip.isEmpty())
++                continue;
++            const QRect rectInWindow = textures->geometry(i).translated(-offset);
++            layer->prepare(rhi, swapchain->renderPassDescriptor(), resourceUpdates,
++                           swapchain->currentPixelSize(), scaledRect(rectInWindow, dpr),
++                           scaledRect(clip.translated(rectInWindow.topLeft()) & rectInWindow, dpr));
++            if (!textureFlags.testFlag(QPlatformTextureList::StacksOnTop))
++                ++textureWidgetsBelow;
++            continue;
++        }
+         QMatrix4x4 target;
+         QMatrix3x3 source;
+         if (!prepareDrawForRenderToTextureWidget(textures, i, window, deviceWindowRect,
+@@ -744,14 +762,29 @@ QPlatformBackingStore::FlushResult QBackingStoreDefaultCompositor::flush(QPlatfo
+ 
+         cb->beginPass(target, clearColor, { 1.0f, 0 });
+ 
+-        cb->setGraphicsPipeline(m_psNoBlend.get());
+-        cb->setViewport({ 0, 0, float(outputSizeInPixels.width()), float(outputSizeInPixels.height()) });
+         QRhiCommandBuffer::VertexInput vbufBinding(m_vbuf.get(), 0);
+-        cb->setVertexInput(0, 1, &vbufBinding);
++        const auto setQuadState = [&](QRhiGraphicsPipeline *pipeline) {
++            cb->setGraphicsPipeline(pipeline);
++            cb->setViewport({ 0, 0, float(outputSizeInPixels.width()), float(outputSizeInPixels.height()) });
++            cb->setVertexInput(0, 1, &vbufBinding);
++        };
++        const auto drawLayer = [&](int i) {
++            QPlatformCompositedLayer *layer = textures->layer(i);
++            if (!layer)
++                return false;
++            if (!textures->clipRect(i).isEmpty()) {
++                layer->draw(cb);
++                setQuadState(m_psNoBlend.get());
++            }
++            return true;
++        };
++        setQuadState(m_psNoBlend.get());
+ 
+         // Textures for renderToTexture widgets.
+         for (int i = 0; i < textureWidgetCount; ++i) {
+             if (!textures->flags(i).testFlag(QPlatformTextureList::StacksOnTop)) {
++                if (drawLayer(i))
++                    continue;
+                 if (m_textureQuadData[i].isValid()) {
+ 
+                     QRhiShaderResourceBindings* srb = m_textureQuadData[i].srb;
+@@ -776,6 +809,8 @@ QPlatformBackingStore::FlushResult QBackingStoreDefaultCompositor::flush(QPlatfo
+         for (int i = 0; i < textureWidgetCount; ++i) {
+             const QPlatformTextureList::Flags flags = textures->flags(i);
+             if (flags.testFlag(QPlatformTextureList::StacksOnTop)) {
++                if (drawLayer(i))
++                    continue;
+                 if (m_textureQuadData[i].isValid()) {
+                     if (flags.testFlag(QPlatformTextureList::NeedsPremultipliedAlphaBlending))
+                         cb->setGraphicsPipeline(m_psPremulBlend.get());
+@@ -810,7 +845,113 @@ QPlatformBackingStore::FlushResult QBackingStoreDefaultCompositor::flush(QPlatfo
+     if (endResult != QRhi::FrameOpSuccess)
+         return QPlatformBackingStore::FlushFailed;
+ 
++    const auto simple = [&] {
++        for (int i = 0; i < textureWidgetCount; ++i) {
++            if (!textures->layer(i) && m_textureQuadData[i].isValid())
++                return false;
++        }
++        return backingStoreTextureUsed && offset.isNull();
++    };
++    if (simple()) {
++        m_composition.window = window;
++        m_composition.size = outputSizeInPixels;
++        m_composition.format = swapchain->renderPassDescriptor()->serializedFormat();
++        m_composition.pipeline = backingStorePipeline;
++        for (int i = 0; i < textureWidgetCount; ++i) {
++            if (textures->clipRect(i).isEmpty() || !textures->layer(i))
++                continue;
++            else if (textures->flags(i).testFlag(QPlatformTextureList::StacksOnTop))
++                m_composition.above.append(textures->layer(i)->serial());
++            else
++                m_composition.below.append(textures->layer(i)->serial());
++        }
++    }
+     return QPlatformBackingStore::FlushSuccess;
+ }
+ 
++std::shared_ptr<QRhiTexture> QBackingStoreDefaultCompositor::copyComposition(QPlatformBackingStore *backingStore,
++                                                                             QRhi *rhi, const QWindow *window,
++                                                                             const QPlatformCompositedLayer *except)
++{
++    if (m_rhi != rhi || !m_composition.window || m_composition.window != window || rhi->isRecordingFrame())
++        return nullptr;
++    const quint64 skip = except ? except->serial() : 0;
++    for (const Copy &copy : m_copies) {
++        if (copy.except == skip)
++            return copy.result;
++    }
++    QPlatformBackingStore::TextureFlags flags;
++    QRhiTexture *shown = backingStore->toNativeTexture(rhi, nullptr, {}, &flags);
++    if ((shown ? shown : m_texture.get()) != m_widgetQuadData.lastUsedTexture)
++        return nullptr;
++
++    Copy copy;
++    const auto collect = [&](const auto &from, Copy::Layers &to) {
++        for (const quint64 serial : from) {
++            if (serial == skip)
++                continue;
++            const QPlatformCompositedLayer *layer = QPlatformCompositedLayer::fromSerial(serial);
++            auto last = layer ? layer->lastFrame() : nullptr;
++            if (!last)
++                return false;
++            to.append(std::move(last));
++        }
++        return true;
++    };
++    if (!collect(m_composition.below, copy.below) || !collect(m_composition.above, copy.above))
++        return nullptr;
++    copy.except = skip;
++    copy.pipeline = m_composition.pipeline;
++    if (shown) {
++        copy.hold = backingStore->holdNativeTexture();
++        if (!copy.hold)
++            return nullptr;
++    }
++
++    copy.result.reset(rhi->newTexture(QRhiTexture::BGRA8, m_composition.size, 1, QRhiTexture::RenderTarget));
++    if (!copy.result->create())
++        return nullptr;
++    copy.target.reset(rhi->newTextureRenderTarget({ QRhiColorAttachment(copy.result.get()) }));
++    copy.renderPass.reset(copy.target->newCompatibleRenderPassDescriptor());
++    if (copy.renderPass->serializedFormat() != m_composition.format)
++        return nullptr;
++    copy.target->setRenderPassDescriptor(copy.renderPass.get());
++    if (!copy.target->create())
++        return nullptr;
++    m_copies.push_back(std::move(copy));
++    return m_copies.back().result;
++}
++
++// Has to come before all updates of the frame: the textures and the quad of
++// the backing store are still those of the last one.
++void QBackingStoreDefaultCompositor::drawCopies(QRhi *rhi, QRhiCommandBuffer *cb)
++{
++    const auto copies = std::exchange(m_copies, {});
++    for (const Copy &copy : copies) {
++        if (copy.result.use_count() == 1)
++            continue;
++        const QSize size = copy.result->pixelSize();
++        QRhiResourceUpdateBatch *updates = rhi->nextResourceUpdateBatch();
++        for (const Copy::Layers *layers : { &copy.below, &copy.above }) {
++            for (const auto &layer : *layers)
++                layer->prepare(rhi, copy.renderPass.get(), updates, size, {}, {});
++        }
++        cb->beginPass(copy.target.get(), Qt::black, { 1.0f, 0 }, updates);
++        for (const auto &layer : copy.below)
++            layer->draw(cb);
++        cb->setGraphicsPipeline(copy.pipeline);
++        cb->setViewport({ 0, 0, float(size.width()), float(size.height()) });
++        // The layers have other bindings, those decide where the vertices go.
++        cb->setShaderResources(m_widgetQuadData.srb);
++        const QRhiCommandBuffer::VertexInput vertices(m_vbuf.get(), 0);
++        cb->setVertexInput(0, 1, &vertices);
++        cb->draw(6);
++        for (const auto &layer : copy.above)
++            layer->draw(cb);
++        cb->endPass();
++        if (copy.hold)
++            copy.hold->usedBy(cb);
++    }
++}
++
+ QT_END_NAMESPACE
+diff --git a/src/gui/painting/qbackingstoredefaultcompositor_p.h b/src/gui/painting/qbackingstoredefaultcompositor_p.h
+index 189c3ca..c59a859 100644
+--- a/src/gui/painting/qbackingstoredefaultcompositor_p.h
++++ b/src/gui/painting/qbackingstoredefaultcompositor_p.h
+@@ -19,6 +19,9 @@
+ #include <qpa/qplatformbackingstore.h>
+ #include <rhi/qrhi.h>
+ 
++#include <memory>
++#include <vector>
++
+ QT_BEGIN_NAMESPACE
+ 
+ class QBackingStoreDefaultCompositor
+@@ -45,6 +48,9 @@ public:
+                                              bool translucentBackground,
+                                              qreal sourceTransformFactor);
+ 
++    std::shared_ptr<QRhiTexture> copyComposition(QPlatformBackingStore *backingStore, QRhi *rhi,
++                                                 const QWindow *window, const QPlatformCompositedLayer *except);
++
+ private:
+     enum UpdateUniformOption {
+         NeedsRedBlueSwap = 1 << 0,
+@@ -100,6 +106,31 @@ private:
+     PerQuadData m_widgetQuadData;
+     QVarLengthArray<PerQuadData, 8> m_textureQuadData;
+ 
++    // The last frame, if it had only layers and the backing store in it.
++    struct Composition {
++        const QWindow *window = nullptr;
++        QSize size;
++        QList<quint32> format;
++        QVarLengthArray<quint64, 8> below; // Serial numbers, the layers can be gone.
++        QVarLengthArray<quint64, 8> above;
++        QRhiGraphicsPipeline *pipeline = nullptr;
++    } m_composition;
++
++    struct Copy {
++        using Layers = QVarLengthArray<std::shared_ptr<QPlatformCompositedLayer>, 8>;
++        quint64 except = 0;
++        std::shared_ptr<QRhiTexture> result;
++        std::unique_ptr<QRhiRenderPassDescriptor> renderPass;
++        std::unique_ptr<QRhiTextureRenderTarget> target;
++        std::shared_ptr<QPlatformNativeTextureHold> hold;
++        QRhiGraphicsPipeline *pipeline = nullptr;
++        Layers below;
++        Layers above;
++    };
++    std::vector<Copy> m_copies;
++
++    void drawCopies(QRhi *rhi, QRhiCommandBuffer *cb);
++
+     PerQuadData createPerQuadData(QRhiTexture *texture, QRhiTexture *textureExtra = nullptr);
+     bool updatePerQuadData(PerQuadData *d, QRhiTexture *texture, QRhiTexture *textureExtra = nullptr,
+                            UpdateQuadDataOptions options = {});
+diff --git a/src/gui/painting/qplatformbackingstore.cpp b/src/gui/painting/qplatformbackingstore.cpp
+index b072e7c..08936ed 100644
+--- a/src/gui/painting/qplatformbackingstore.cpp
++++ b/src/gui/painting/qplatformbackingstore.cpp
+@@ -4,6 +4,10 @@
+ 
+ #include "qplatformbackingstore.h"
+ #include <qwindow.h>
++#include <qpainter.h>
++#include <qhash.h>
++#include <atomic>
++#include <private/qlocking_p.h>
+ #include <qpixmap.h>
+ #include <private/qbackingstorerhisupport_p.h>
+ #include <private/qbackingstoredefaultcompositor_p.h>
+@@ -50,6 +54,7 @@ struct QBackingstoreTextureInfo
+     QRect rect;
+     QRect clipRect;
+     QPlatformTextureList::Flags flags;
++    QPlatformCompositedLayer *layer = nullptr;
+ };
+ 
+ Q_DECLARE_TYPEINFO(QBackingstoreTextureInfo, Q_RELOCATABLE_TYPE);
+@@ -66,6 +71,56 @@ public:
+     bool locked;
+ };
+ 
++Q_CONSTINIT static QBasicMutex aliveLayersMutex;
++using AliveLayers = QHash<quint64, QPlatformCompositedLayer *>;
++Q_GLOBAL_STATIC(AliveLayers, aliveLayers)
++
++static quint64 nextLayerSerial()
++{
++    static std::atomic<quint64> last = 0;
++    return ++last;
++}
++
++QPlatformCompositedLayer::QPlatformCompositedLayer()
++    : m_serial(nextLayerSerial())
++{
++    const auto locker = qt_scoped_lock(aliveLayersMutex);
++    aliveLayers()->insert(m_serial, this);
++}
++
++QPlatformCompositedLayer::~QPlatformCompositedLayer()
++{
++    const auto locker = qt_scoped_lock(aliveLayersMutex);
++    if (!aliveLayers.isDestroyed())
++        aliveLayers()->remove(m_serial);
++}
++
++QPlatformCompositedLayer *QPlatformCompositedLayer::fromSerial(quint64 serial)
++{
++    const auto locker = qt_scoped_lock(aliveLayersMutex);
++    return aliveLayers()->value(serial);
++}
++
++void QPlatformCompositedLayer::punch(QPainter *painter, const QRect &rect)
++{
++    painter->setCompositionMode(QPainter::CompositionMode_Source);
++    painter->fillRect(rect, Qt::transparent);
++}
++
++std::shared_ptr<QPlatformCompositedLayer> QPlatformCompositedLayer::lastFrame() const
++{
++    return nullptr;
++}
++
++QPlatformNativeTextureHold::~QPlatformNativeTextureHold()
++{
++}
++
++void QPlatformCompositedLayer::contentDirty(const QRegion &region)
++{
++    Q_UNUSED(region);
++}
++
+ QPlatformTextureList::QPlatformTextureList(QObject *parent)
+ : QObject(*new QPlatformTextureListPrivate, parent)
+ {
+@@ -93,6 +148,12 @@ QRhiTexture *QPlatformTextureList::textureExtra(int index) const
+     return d->textures.at(index).textureExtra;
+ }
+ 
++QPlatformCompositedLayer *QPlatformTextureList::layer(int index) const
++{
++    Q_D(const QPlatformTextureList);
++    return d->textures.at(index).layer;
++}
++
+ void *QPlatformTextureList::source(int index)
+ {
+     Q_D(const QPlatformTextureList);
+@@ -161,6 +222,21 @@ void QPlatformTextureList::appendTexture(void *source, QRhiTexture *textureLeft,
+     d->textures.append(bi);
+ }
+ 
++void QPlatformTextureList::appendLayer(void *source, QPlatformCompositedLayer *layer, const QRect &geometry,
++                                       const QRect &clipRect, Flags flags)
++{
++    Q_D(QPlatformTextureList);
++    QBackingstoreTextureInfo bi;
++    bi.source = source;
++    bi.texture = nullptr;
++    bi.textureExtra = nullptr;
++    bi.rect = geometry;
++    bi.clipRect = clipRect;
++    bi.flags = flags;
++    bi.layer = layer;
++    d->textures.append(bi);
++}
++
+ void QPlatformTextureList::clear()
+ {
+     Q_D(QPlatformTextureList);
+@@ -245,6 +321,20 @@ QPlatformBackingStore::FlushResult QPlatformBackingStore::rhiFlush(QWindow *wind
+     return result;
+ }
+ 
++std::shared_ptr<QRhiTexture> QPlatformBackingStore::copyComposition(QWindow *window, const QPlatformCompositedLayer *except)
++{
++    auto &surfaceSupport = d_ptr->surfaceSupport[window->surfaceType()];
++    auto *rhi = surfaceSupport.rhiSupport.rhi();
++    if (!rhi || surfaceSupport.needsRecovery || rhi->isDeviceLost())
++        return nullptr;
++    return surfaceSupport.compositor.copyComposition(this, rhi, window, except);
++}
++
++std::shared_ptr<QPlatformNativeTextureHold> QPlatformBackingStore::holdNativeTexture()
++{
++    return nullptr;
++}
++
+ /*!
+   Implemented in subclasses to return the content of the backingstore as a QImage.
+ 
+diff --git a/src/gui/painting/qplatformbackingstore.h b/src/gui/painting/qplatformbackingstore.h
+index 6de9e12..cfd04a5 100644
+--- a/src/gui/painting/qplatformbackingstore.h
++++ b/src/gui/painting/qplatformbackingstore.h
+@@ -22,6 +22,8 @@
+ #include <QtGui/qwindow.h>
+ #include <QtGui/qregion.h>
+ 
++#include <memory>
++
+ QT_BEGIN_NAMESPACE
+ 
+ QT_DECLARE_EXPORTED_QT_LOGGING_CATEGORY(lcQpaBackingStore, Q_GUI_EXPORT)
+@@ -36,6 +38,8 @@ class QPlatformTextureListPrivate;
+ class QPlatformGraphicsBuffer;
+ class QRhi;
+ class QRhiCommandBuffer;
++class QPainter;
++class QRhiRenderPassDescriptor;
+ class QRhiTexture;
+ class QRhiResourceUpdateBatch;
+ 
+@@ -90,6 +94,50 @@ inline bool operator!=(const QPlatformBackingStoreRhiConfig &a, const QPlatformB
+     return !(a == b);
+ }
+ 
++// Content that is drawn right into the composition pass of the window,
++// without a texture and an offscreen frame of its own. The rects passed to
++// draw() are in the pixels of the target, relative to its top left corner.
++#define QT_COMPOSITED_LAYERS
++class Q_GUI_EXPORT QPlatformCompositedLayer
++{
++public:
++    QPlatformCompositedLayer();
++    virtual ~QPlatformCompositedLayer();
++    Q_DISABLE_COPY_MOVE(QPlatformCompositedLayer)
++
++    // Never used twice, unlike the address.
++    quint64 serial() const { return m_serial; }
++    static QPlatformCompositedLayer *fromSerial(quint64 serial);
++
++    virtual void prepare(QRhi *rhi, QRhiRenderPassDescriptor *renderPass,
++                         QRhiResourceUpdateBatch *resourceUpdates,
++                         const QSize &targetSize, const QRect &geometry, const QRect &clip) = 0;
++    virtual void draw(QRhiCommandBuffer *commandBuffer) = 0;
++
++    // Makes the backing store transparent where the layer has to be seen.
++    virtual void punch(QPainter *painter, const QRect &rect);
++
++    // Draws what the last prepare() got, even if this layer is gone by then.
++    // Only the render pass and the updates matter in its prepare().
++    virtual std::shared_ptr<QPlatformCompositedLayer> lastFrame() const;
++
++    // Called instead of repainting the widget which content the layer shows.
++    virtual void contentDirty(const QRegion &region);
++
++private:
++    const quint64 m_serial;
++};
++
++// Keeps the pixels of a native texture as they are.
++class Q_GUI_EXPORT QPlatformNativeTextureHold
++{
++public:
++    virtual ~QPlatformNativeTextureHold();
++
++    // Keeps them until the command buffer is completed as well.
++    virtual void usedBy(QRhiCommandBuffer *commandBuffer) = 0;
++};
++
+ class Q_GUI_EXPORT QPlatformTextureList : public QObject
+ {
+     Q_OBJECT
+@@ -110,6 +158,7 @@ public:
+     bool isEmpty() const { return count() == 0; }
+     QRhiTexture *texture(int index) const;
+     QRhiTexture *textureExtra(int index) const;
++    QPlatformCompositedLayer *layer(int index) const;
+     QRect geometry(int index) const;
+     QRect clipRect(int index) const;
+     void *source(int index);
+@@ -122,6 +171,8 @@ public:
+ 
+     void appendTexture(void *source, QRhiTexture *textureLeft, QRhiTexture *textureRight, const QRect &geometry,
+                        const QRect &clipRect = QRect(), Flags flags = { });
++    void appendLayer(void *source, QPlatformCompositedLayer *layer, const QRect &geometry,
++                     const QRect &clipRect = QRect(), Flags flags = { });
+     void clear();
+ 
+  Q_SIGNALS:
+@@ -189,6 +240,14 @@ public:
+     void graphicsDeviceReportedLost(QWindow *window);
+     bool checkRhiDevice(QWindow *window);
+ 
++#define QT_COMPOSITION_COPY
++    // A texture with what the window shows since the last flush, without one
++    // of the layers. Null if that can't be drawn again. The next flush draws
++    // it before anything else, so it can be used in the same frame.
++    std::shared_ptr<QRhiTexture> copyComposition(QWindow *window, const QPlatformCompositedLayer *except);
++
++    virtual std::shared_ptr<QPlatformNativeTextureHold> holdNativeTexture();
++
+ private:
+     QPlatformBackingStorePrivate *d_ptr;
+ 
+diff --git a/src/plugins/platforms/ios/qiosbackingstore.h b/src/plugins/platforms/ios/qiosbackingstore.h
+index 4d7fa8f..1edf15d 100644
+--- a/src/plugins/platforms/ios/qiosbackingstore.h
++++ b/src/plugins/platforms/ios/qiosbackingstore.h
+@@ -19,6 +19,8 @@ namespace QIOSFrameStats {
+     void displayLinkTick(double timestamp, double duration);
+     void drawableAcquired(qint64 started);
+     void touchReceived();
++    qint64 cpuNow();
++    void updateDelivered(qint64 started, qint64 cpuStarted);
+ }
+ 
+ class QIOSBackingStore : public QRhiBackingStore
+@@ -44,13 +46,15 @@ public:
+                                  const QRegion &dirtyRegion,
+                                  TextureFlags *flags) const override;
+     void nativeTextureWasComposited(QRhiCommandBuffer *commandBuffer) override;
++    std::shared_ptr<QPlatformNativeTextureHold> holdNativeTexture() override;
+ 
+ private:
+     struct Buffer;
++    class Hold;
+ 
+     Buffer *acquireBuffer(const QSize &size, qreal devicePixelRatio);
+ 
+-    std::vector<std::unique_ptr<Buffer>> m_buffers;
++    std::vector<std::shared_ptr<Buffer>> m_buffers;
+     Buffer *m_current = nullptr;
+     qint64 m_paintStarted = 0;
+ };
+diff --git a/src/plugins/platforms/ios/qiosbackingstore.mm b/src/plugins/platforms/ios/qiosbackingstore.mm
+index c75e9cb..8dc9d74 100644
+--- a/src/plugins/platforms/ios/qiosbackingstore.mm
++++ b/src/plugins/platforms/ios/qiosbackingstore.mm
+@@ -40,6 +40,7 @@ static struct
+     Value paint;
+     Value flush;
+     Value drawable;
++    Value update;
+     qint64 pixels = 0;
+     qint64 synced = 0;
+     qint64 started = 0;
+@@ -54,11 +55,24 @@ static struct
+     int flushesSinceTick = 0;
+ } stats;
+ 
++// The parts of one display link update.
++static struct
++{
++    qint64 paint = 0;
++    qint64 flush = 0;
++    qint64 drawable = 0;
++} update;
++
+ qint64 now()
+ {
+     return qint64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+ }
+ 
++qint64 cpuNow()
++{
++    return qint64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID));
++}
++
+ void displayLinkTick(double timestamp, double duration)
+ {
+     if (stats.lastTick > 0. && duration > 0.)
+@@ -71,7 +85,23 @@ void displayLinkTick(double timestamp, double duration)
+ 
+ void drawableAcquired(qint64 started)
+ {
+-    stats.drawable.add(now() - started);
++    const auto passed = now() - started;
++    stats.drawable.add(passed);
++    update.drawable += passed;
++}
++
++void updateDelivered(qint64 started, qint64 cpuStarted)
++{
++    const auto passed = now() - started;
++    const auto parts = std::exchange(update, {});
++    stats.update.add(passed);
++    if (passed < 4000000)
++        return;
++    const auto ms = [](qint64 value) { return QString::number(double(value) / 1000000., 'f', 2); };
++    qCDebug(lcQpaFrames).noquote().nospace()
++        << "slow update: " << ms(passed) << "ms, on the processor " << ms(cpuNow() - cpuStarted)
++        << "ms; paint " << ms(parts.paint) << ", flush " << ms(parts.flush)
++        << ", of it waiting for a drawable " << ms(parts.drawable);
+ }
+ 
+ void touchReceived()
+@@ -83,6 +113,7 @@ static void flushed(qint64 started)
+ {
+     const auto finished = now();
+     stats.flush.add(finished - started);
++    update.flush += finished - started;
+     ++stats.flushes;
+     if (++stats.flushesSinceTick > 1)
+         ++stats.extra;
+@@ -102,6 +133,7 @@ static void flushed(qint64 started)
+         << ", ticks " << stats.ticks << " of " << ms(qint64(stats.duration * 1e9))
+         << "ms (" << stats.missed << " missed), touches " << stats.touches << "; avg/max ms: paint " << average(stats.paint, stats.paints)
+         << ", flush " << average(stats.flush, stats.flushes)
++        << ", whole update " << average(stats.update, stats.flushes)
+         << ", drawable " << average(stats.drawable, stats.flushes)
+         << "; per paint: " << stats.pixels / qMax(stats.paints, 1) / 1000 << "k px, copied "
+         << stats.synced / qMax(stats.paints, 1) / 1000 << "k px";
+@@ -162,6 +194,18 @@ struct QIOSBackingStore::Buffer
+     IOSurfaceRef surface = nullptr;
+     id<MTLTexture> metalTexture = nil;
+     std::unique_ptr<QRhiTexture> texture;
++    void usedBy(QRhiCommandBuffer *commandBuffer)
++    {
++        const auto *handles = static_cast<const QRhiMetalCommandBufferNativeHandles *>(commandBuffer->nativeHandles());
++        auto counter = uses;
++        counter->fetch_add(1, std::memory_order_relaxed);
++        auto used = [metalTexture retain];
++        [static_cast<id<MTLCommandBuffer>>(handles->commandBuffer) addCompletedHandler:^(id<MTLCommandBuffer>) {
++            counter->fetch_sub(1, std::memory_order_release);
++            [used release];
++        }];
++    }
++
+     QRhi *rhi = nullptr;
+     QImage image;
+     QRegion stale;
+@@ -212,7 +256,7 @@ QIOSBackingStore::Buffer *QIOSBackingStore::acquireBuffer(const QSize &size, qre
+     if (!surface)
+         return nullptr;
+ 
+-    auto buffer = std::make_unique<Buffer>();
++    auto buffer = std::make_shared<Buffer>();
+     buffer->surface = surface;
+     buffer->image = QImage(static_cast<uchar *>(IOSurfaceGetBaseAddress(surface)), size.width(), size.height(),
+         qsizetype(IOSurfaceGetBytesPerRow(surface)), QImage::Format_ARGB32_Premultiplied);
+@@ -300,7 +344,9 @@ void QIOSBackingStore::endPaint()
+     if (m_current)
+         IOSurfaceUnlock(m_current->surface, kIOSurfaceLockAvoidSync, nullptr);
+     if (m_paintStarted) {
+-        QIOSFrameStats::stats.paint.add(QIOSFrameStats::now() - m_paintStarted);
++        const auto passed = QIOSFrameStats::now() - m_paintStarted;
++        QIOSFrameStats::stats.paint.add(passed);
++        QIOSFrameStats::update.paint += passed;
+         ++QIOSFrameStats::stats.paints;
+         m_paintStarted = 0;
+     }
+@@ -351,14 +397,38 @@ void QIOSBackingStore::nativeTextureWasComposited(QRhiCommandBuffer *commandBuff
+     if (!commandBuffer || !m_current)
+         return;
+ 
+-    const auto *handles = static_cast<const QRhiMetalCommandBufferNativeHandles *>(commandBuffer->nativeHandles());
+-    auto uses = m_current->uses;
+-    uses->fetch_add(1, std::memory_order_relaxed);
+-    auto texture = [m_current->metalTexture retain];
+-    [static_cast<id<MTLCommandBuffer>>(handles->commandBuffer) addCompletedHandler:^(id<MTLCommandBuffer>) {
+-        uses->fetch_sub(1, std::memory_order_release);
+-        [texture release];
+-    }];
++    m_current->usedBy(commandBuffer);
++}
++
++// The next paint finds the buffer in use and goes to another one.
++class QIOSBackingStore::Hold final : public QPlatformNativeTextureHold
++{
++public:
++    explicit Hold(std::shared_ptr<Buffer> buffer) : m_buffer(std::move(buffer))
++    {
++        m_buffer->uses->fetch_add(1, std::memory_order_relaxed);
++    }
++    ~Hold()
++    {
++        m_buffer->uses->fetch_sub(1, std::memory_order_release);
++    }
++
++    void usedBy(QRhiCommandBuffer *commandBuffer) override
++    {
++        m_buffer->usedBy(commandBuffer);
++    }
++
++private:
++    const std::shared_ptr<Buffer> m_buffer;
++};
++
++std::shared_ptr<QPlatformNativeTextureHold> QIOSBackingStore::holdNativeTexture()
++{
++    for (const auto &buffer : m_buffers) {
++        if (buffer.get() == m_current)
++            return std::make_shared<Hold>(buffer);
++    }
++    return nullptr;
+ }
+ 
+ QT_END_NAMESPACE
+diff --git a/src/plugins/platforms/ios/qiosscreen.mm b/src/plugins/platforms/ios/qiosscreen.mm
+index 91475ae..413f5f6 100644
+--- a/src/plugins/platforms/ios/qiosscreen.mm
++++ b/src/plugins/platforms/ios/qiosscreen.mm
+@@ -315,7 +315,11 @@ void QIOSScreen::displayLinkTick(CADisplayLink *link)
+ {
+     if (lcQpaFrames().isDebugEnabled())
+         QIOSFrameStats::displayLinkTick(link.timestamp, link.targetTimestamp - link.timestamp);
++    const auto started = lcQpaFrames().isDebugEnabled() ? QIOSFrameStats::now() : 0;
++    const auto cpuStarted = started ? QIOSFrameStats::cpuNow() : 0;
+     deliverUpdateRequests();
++    if (started)
++        QIOSFrameStats::updateDelivered(started, cpuStarted);
+ }
+ 
+ void QIOSScreen::deliverUpdateRequests()
+diff --git a/src/widgets/kernel/qwidget.cpp b/src/widgets/kernel/qwidget.cpp
+index a2a7b49..7170641 100644
+--- a/src/widgets/kernel/qwidget.cpp
++++ b/src/widgets/kernel/qwidget.cpp
+@@ -5472,7 +5472,7 @@ void QWidgetPrivate::render_helper(QPainter *painter, const QPoint &targetOffset
+ void QWidgetPrivate::drawWidget(QPaintDevice *pdev, const QRegion &rgn, const QPoint &offset, DrawWidgetFlags flags,
+                                 QPainter *sharedPainter, QWidgetRepaintManager *repaintManager)
+ {
+-    if (rgn.isEmpty())
++    if (rgn.isEmpty() || (repaintManager && contentShownBy))
+         return;
+ 
+     Q_Q(QWidget);
+@@ -5588,8 +5588,12 @@ void QWidgetPrivate::drawWidget(QPaintDevice *pdev, const QRegion &rgn, const QP
+                 beginBackingStorePainting();
+                 if (!q->testAttribute(Qt::WA_AlwaysStackOnTop) && repaintManager) {
+                     QPainter p(q);
+-                    p.setCompositionMode(QPainter::CompositionMode_Source);
+-                    p.fillRect(q->rect(), Qt::transparent);
++                    if (compositedLayer) {
++                        compositedLayer->punch(&p, q->rect());
++                    } else {
++                        p.setCompositionMode(QPainter::CompositionMode_Source);
++                        p.fillRect(q->rect(), Qt::transparent);
++                    }
+                 } else if (!repaintManager) {
+                     // We are not drawing to a backingstore: fall back to QImage
+                     QImage img = grabFramebuffer();
+@@ -5602,7 +5606,9 @@ void QWidgetPrivate::drawWidget(QPaintDevice *pdev, const QRegion &rgn, const QP
+                     skipPaintEvent = true;
+                 }
+                 endBackingStorePainting();
+-                if (renderToTextureReallyDirty)
++                if (compositedLayer && repaintManager)
++                    repaintManager->addDirtyRenderToTextureWidget(q);
++                if (renderToTextureReallyDirty && !compositedLayer)
+                     renderToTextureReallyDirty = 0;
+                 else
+                     skipPaintEvent = true;
+@@ -10685,6 +10691,29 @@ void QWidget::setParent(QWidget *parent)
+     setParent((QWidget*)parent, windowFlags() & ~Qt::WindowType_Mask);
+ }
+ 
++// Makes the widget a hole in the backing store that shows the layer.
++Q_WIDGETS_EXPORT void qt_widget_set_composited_layer(QWidget *widget, QPlatformCompositedLayer *layer)
++{
++    QWidgetPrivate *d = QWidgetPrivate::get(widget);
++    d->compositedLayer = layer;
++    if (layer)
++        d->setRenderToTexture();
++}
++
++// The content isn't painted to the backing store any more, its updates go to
++// the layer of the other widget.
++Q_WIDGETS_EXPORT void qt_widget_set_content_shown_by(QWidget *content, QWidget *layer)
++{
++    QWidgetPrivate::get(content)->contentShownBy = layer;
++}
++
++// Same as QWidget::render(), but for a widget that is visible and laid out.
++Q_WIDGETS_EXPORT void qt_widget_paint_content(QWidget *content, QImage *image, const QRect &rect)
++{
++    QWidgetPrivate::get(content)->drawWidget(image, rect, -rect.topLeft(),
++        QWidgetPrivate::DrawRecursive | QWidgetPrivate::DontSetCompositionMode, nullptr, nullptr);
++}
++
+ void qSendWindowChangeToTextureChildrenRecursively(QWidget *widget, QEvent::Type eventType)
+ {
+     QWidgetPrivate *d = QWidgetPrivate::get(widget);
+diff --git a/src/widgets/kernel/qwidget_p.h b/src/widgets/kernel/qwidget_p.h
+index d87c648..af6419c 100644
+--- a/src/widgets/kernel/qwidget_p.h
++++ b/src/widgets/kernel/qwidget_p.h
+@@ -613,6 +613,8 @@ public:
+     virtual void beginCompose() { }
+     virtual void endCompose() { }
+     void setRenderToTexture() { renderToTexture = true; setTextureChildSeen(); }
++    QPlatformCompositedLayer *compositedLayer = nullptr;
++    QPointer<QWidget> contentShownBy;
+     void setTextureChildSeen()
+     {
+         Q_Q(QWidget);
+diff --git a/src/widgets/kernel/qwidgetrepaintmanager.cpp b/src/widgets/kernel/qwidgetrepaintmanager.cpp
+index 3959bdb..90ece23 100644
+--- a/src/widgets/kernel/qwidgetrepaintmanager.cpp
++++ b/src/widgets/kernel/qwidgetrepaintmanager.cpp
+@@ -171,6 +171,15 @@ void QWidgetPrivate::invalidateBackingStore(const T &r)
+ // Needed by tst_QWidget
+ template Q_AUTOTEST_EXPORT void QWidgetPrivate::invalidateBackingStore<QRect>(const QRect &r);
+ 
++static QWidget *contentShownByLayer(QWidget *widget)
++{
++    for (QWidget *w = widget; w && !w->isWindow(); w = w->parentWidget()) {
++        if (QWidget *layer = QWidgetPrivate::get(w)->contentShownBy)
++            return layer->isVisible() && QWidgetPrivate::get(layer)->compositedLayer ? w : nullptr;
++    }
++    return nullptr;
++}
++
+ static inline QRect widgetRectFor(QWidget *, const QRect &r) { return r; }
+ static inline QRect widgetRectFor(QWidget *widget, const QRegion &) { return widget->rect(); }
+ 
+@@ -226,6 +235,13 @@ void QWidgetRepaintManager::markDirty(const T &r, QWidget *widget, UpdateTime up
+ 
+     // ---------------------------------------------------------------------------
+ 
++    if (QWidget *content = contentShownByLayer(widget)) {
++        QWidget *shownBy = QWidgetPrivate::get(content)->contentShownBy;
++        QWidgetPrivate::get(shownBy)->compositedLayer->contentDirty(
++            QRegion(r).translated(widget->mapTo(content, QPoint())));
++        widget = shownBy;
++    }
++
+     if (QWidgetPrivate::get(widget)->renderToTexture) {
+         if (!widget->d_func()->inDirtyList)
+             addDirtyRenderToTextureWidget(widget);
+@@ -579,8 +595,12 @@ static void findTextureWidgetsRecursively(QWidget *tlw, QWidget *widget,
+     if (wd->renderToTexture) {
+         QPlatformTextureList::Flags flags = wd->textureListFlags();
+         const QRect rect(widget->mapTo(tlw, QPoint()), widget->size());
+-        QWidgetPrivate::TextureData data = wd->texture();
+-        widgetTextures->appendTexture(widget, data.textureLeft, data.textureRight, rect, wd->clipRect(), flags);
++        if (wd->compositedLayer) {
++            widgetTextures->appendLayer(widget, wd->compositedLayer, rect, wd->clipRect(), flags);
++        } else {
++            QWidgetPrivate::TextureData data = wd->texture();
++            widgetTextures->appendTexture(widget, data.textureLeft, data.textureRight, rect, wd->clipRect(), flags);
++        }
+     }
+ 
+     for (int i = 0; i < wd->children.size(); ++i) {
+@@ -887,7 +907,7 @@ void QWidgetRepaintManager::paintAndFlush()
+     for (const auto &tl : tlwExtra->widgetTextures) {
+         for (int i = 0; i < tl->count(); ++i) {
+             QWidget *w = static_cast<QWidget *>(tl->source(i));
+-            if (dirtyRenderToTextureWidgets.contains(w)) {
++            if (!w->d_func()->compositedLayer && dirtyRenderToTextureWidgets.contains(w)) {
+                 const QRect rect = tl->geometry(i); // mapped to the tlw already
+                 // Set a flag to indicate that the paint event for this
+                 // render-to-texture widget must not to be optimized away.
+@@ -897,9 +917,14 @@ void QWidgetRepaintManager::paintAndFlush()
+             }
+         }
+     }
+-    for (int i = 0; i < dirtyRenderToTextureWidgets.size(); ++i)
+-        resetWidget(dirtyRenderToTextureWidgets.at(i));
+-    dirtyRenderToTextureWidgets.clear();
++    // A composited layer doesn't live in the backing store, so a change of its
++    // content doesn't repaint anything here. It gets its paint event later.
++    dirtyRenderToTextureWidgets.removeIf([this](QWidget *w) {
++        if (w->d_func()->compositedLayer)
++            return false;
++        resetWidget(w);
++        return true;
++    });
+ 
+ #if QT_CONFIG(graphicsview)
+     if (tlw->d_func()->extra->proxyWidget) {
+@@ -951,9 +976,30 @@ void QWidgetRepaintManager::paintAndFlush()
+ 
+     store->endPaint();
+ 
++    paintCompositedLayers();
++
+     flush();
+ }
+ 
++void QWidgetRepaintManager::paintCompositedLayers()
++{
++    if (dirtyRenderToTextureWidgets.isEmpty())
++        return;
++
++    QVarLengthArray<QPointer<QWidget>, 4> layers;
++    dirtyRenderToTextureWidgets.removeIf([&](QWidget *w) {
++        if (!w->d_func()->compositedLayer)
++            return false;
++        resetWidget(w);
++        layers.append(w);
++        return true;
++    });
++    for (const auto &w : layers) {
++        if (w && w->isVisible())
++            w->d_func()->sendPaintEvent(w->rect());
++    }
++}
++
+ /*!
+     Marks the \a region of the \a widget as needing a flush. The \a region will be copied from
+     the backing store to the \a widget's native parent next time flush() is called.
+diff --git a/src/widgets/kernel/qwidgetrepaintmanager_p.h b/src/widgets/kernel/qwidgetrepaintmanager_p.h
+index 24fe3e4..f443b97 100644
+--- a/src/widgets/kernel/qwidgetrepaintmanager_p.h
++++ b/src/widgets/kernel/qwidgetrepaintmanager_p.h
+@@ -61,6 +61,7 @@ public:
+     void sync();
+ 
+     void markNeedsFlush(QWidget *widget, const QRegion &region, const QPoint &topLevelOffset);
++    void addDirtyRenderToTextureWidget(QWidget *widget);
+ 
+     void addStaticWidget(QWidget *widget);
+     void moveStaticWidgets(QWidget *reparented);
+@@ -78,7 +79,7 @@ private:
+     void addDirtyWidget(QWidget *widget, const QRegion &rgn);
+     void resetWidget(QWidget *widget);
+ 
+-    void addDirtyRenderToTextureWidget(QWidget *widget);
++    void paintCompositedLayers();
+ 
+     void sendUpdateRequest(QWidget *widget, UpdateTime updateTime);
+ 

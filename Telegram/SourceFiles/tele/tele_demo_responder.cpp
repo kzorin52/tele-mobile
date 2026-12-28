@@ -93,7 +93,11 @@ template <typename Boxed>
 				MTP_flags(0),
 				MTPKeyboardButtonStyle(),
 				MTP_string(button.text),
-				(button.webApp.isEmpty()
+				(!button.data.isEmpty()
+					? MTP_inlineButtonTypeCallback(
+						MTP_flags(0),
+						MTP_bytes(button.data.toUtf8()))
+					: button.webApp.isEmpty()
 					? MTP_inlineButtonTypeUrl(MTP_string(button.url))
 					: MTP_inlineButtonTypeWebView(
 						MTP_string(button.webApp)))))));
@@ -129,6 +133,83 @@ template <typename Boxed>
 		MTP_long(100),
 		MTP_string(u"demo"_q),
 		MTPMessageExtendedMedia());
+}
+
+[[nodiscard]] MTPBotInfo DescriptionInfoMTP(
+		PeerId id,
+		const QString &about,
+		const MTPPhoto &photo) {
+	using Flag = MTPDbotInfo::Flag;
+	return MTP_botInfo(
+		MTP_flags(Flag::f_user_id
+			| Flag::f_description
+			| Flag::f_description_photo),
+		MTP_long(peerToUser(id).bare),
+		MTP_string(about),
+		photo,
+		MTPDocument(),
+		MTPVector<MTPBotCommand>(),
+		MTPBotMenuButton(),
+		MTPstring(),
+		MTPBotAppSettings(),
+		MTPBotVerifierSettings());
+}
+
+[[nodiscard]] MTPMessageMedia PollMediaMTP(
+		MsgId id,
+		const QString &poll,
+		const QStringList &chosen) {
+	const auto text = [](const QString &value) {
+		return MTP_textWithEntities(
+			MTP_string(value),
+			MTP_vector<MTPMessageEntity>());
+	};
+	auto answers = QVector<MTPPollAnswer>();
+	auto voters = QVector<MTPPollAnswerVoters>();
+	auto total = 0;
+	using VotersFlag = MTPDpollAnswerVoters::Flag;
+	for (const auto option : { "One", "Two", "Three" }) {
+		const auto mine = chosen.contains(QString::fromLatin1(option));
+		const auto count = int(qstrlen(option)) + (mine ? 1 : 0);
+		total += count;
+		voters.push_back(MTP_pollAnswerVoters(
+			MTP_flags(VotersFlag::f_voters
+				| (mine ? VotersFlag::f_chosen : VotersFlag())),
+			MTP_bytes(QByteArray(option)),
+			MTP_int(count),
+			MTP_vector<MTPPeer>()));
+		answers.push_back(MTP_pollAnswer(
+			MTP_flags(0),
+			text(QString::fromLatin1(option)),
+			MTP_bytes(QByteArray(option)),
+			MTPMessageMedia(),
+			MTPPeer(),
+			MTPint()));
+	}
+	return MTP_messageMediaPoll(
+		MTP_flags(0),
+		MTP_poll(
+			MTP_long(id.bare),
+			MTP_flags(MTPDpoll::Flag::f_open_answers
+				| MTPDpoll::Flag::f_public_voters),
+			text(poll),
+			MTP_vector<MTPPollAnswer>(std::move(answers)),
+			MTPint(),
+			MTPint(),
+			MTPVector<MTPstring>(),
+			MTP_long(0)),
+		MTP_pollResults(
+			MTP_flags(chosen.isEmpty()
+				? MTPDpollResults::Flag()
+				: (MTPDpollResults::Flag::f_results
+					| MTPDpollResults::Flag::f_total_voters)),
+			MTP_vector<MTPPollAnswerVoters>(std::move(voters)),
+			MTP_int(total),
+			MTPVector<MTPPeer>(),
+			MTPstring(),
+			MTPVector<MTPMessageEntity>(),
+			MTPMessageMedia()),
+		MTPMessageMedia());
 }
 
 [[nodiscard]] MTPMessageMedia EmbedMediaMTP(const QString &embed) {
@@ -183,6 +264,15 @@ template <typename Boxed>
 			MTPVector<MTPWebPageAttribute>()));
 }
 
+[[nodiscard]] MTPEmojiStatus EmojiStatusMTP(int index) {
+	return (index < 0)
+		? MTPEmojiStatus()
+		: MTP_emojiStatus(
+			MTP_flags(0),
+			MTP_long(kEmojiIdBase + index),
+			MTPint());
+}
+
 [[nodiscard]] MTPReplyMarkup PayButtonMTP() {
 	return MTP_replyInlineMarkup(
 		MTP_flags(0),
@@ -232,6 +322,7 @@ struct Responder::Peer {
 	PeerId id = 0;
 	uint64 photoId = 0;
 	uint64 storyMediaId = 0;
+	uint64 botPhotoId = 0;
 	uint64 widgetMediaId = 0;
 	QByteArray small;
 	QByteArray big;
@@ -249,6 +340,9 @@ struct Responder::Message {
 	std::vector<ScenarioButton> buttons;
 	QString invoice;
 	QString embed;
+	QString poll;
+	QStringList chosen;
+	PeerId replyStory = 0;
 	QString label;
 	QString topic;
 	MsgId topicId = 0;
@@ -256,6 +350,7 @@ struct Responder::Message {
 	uint64 mediaId = 0;
 	int views = -1;
 	bool out = false;
+	bool mention = false;
 };
 
 struct Responder::Media {
@@ -272,10 +367,14 @@ struct Responder::Media {
 	QByteArray bytes;
 	QSize size;
 	int duration = 0;
+	bool gif = false;
+	bool round = false;
+	bool emoji = false;
 };
 
 struct Responder::Chat {
 	PeerId peer = 0;
+	TextWithEntities draft;
 	std::vector<Message> messages;
 	MsgId readInbox = 0;
 	MsgId readOutbox = 0;
@@ -560,6 +659,9 @@ MTPUser Responder::userMTP(const Peer &peer) const {
 	if (source.color >= 0) {
 		flags |= Flag::f_color;
 	}
+	if (source.emojiStatus >= 0) {
+		flags |= Flag::f_emoji_status;
+	}
 	const auto now = base::unixtime::now();
 	const auto status = [&]() -> MTPUserStatus {
 		const auto &text = source.status;
@@ -591,7 +693,7 @@ MTPUser Responder::userMTP(const Peer &peer) const {
 		MTPVector<MTPRestrictionReason>(),
 		MTPstring(),
 		MTPstring(),
-		MTPEmojiStatus(),
+		EmojiStatusMTP(source.emojiStatus),
 		MTPVector<MTPUsername>(),
 		MTPRecentStory(),
 		MTP_peerColor(
@@ -650,6 +752,12 @@ MTPChat Responder::chatMTP(const Peer &peer) const {
 	if (source.color >= 0) {
 		flags |= Flag::f_color;
 	}
+	if (source.emojiStatus >= 0) {
+		flags |= Flag::f_emoji_status;
+	}
+	if (source.left) {
+		flags |= Flag::f_left;
+	}
 	const auto count = source.subscribers
 		? source.subscribers
 		: int(source.members.size()) + 1;
@@ -673,7 +781,7 @@ MTPChat Responder::chatMTP(const Peer &peer) const {
 			MTP_int(std::max(source.color, 0)),
 			MTPlong()),
 		MTPPeerColor(),
-		MTPEmojiStatus(),
+		EmojiStatusMTP(source.emojiStatus),
 		MTPint(),
 		MTPint(),
 		MTPlong(),
@@ -750,7 +858,9 @@ MTPMessageReactions Responder::reactionsMTP(const Message &message) const {
 				}();
 			if (by) {
 				recent.push_back(MTP_messagePeerReaction(
-					MTP_flags(0),
+					MTP_flags(reaction.unread
+						? MTPDmessagePeerReaction::Flag::f_unread
+						: MTPDmessagePeerReaction::Flag()),
 					peerToMTP(by),
 					MTP_int(message.date),
 					emoji));
@@ -779,6 +889,9 @@ MTPMessage Responder::messageMTP(
 	if (message.out) {
 		flags |= Flag::f_out;
 	}
+	if (message.mention) {
+		flags |= Flag::f_mentioned | Flag::f_media_unread;
+	}
 	if (post) {
 		flags |= Flag::f_post | Flag::f_views;
 	} else {
@@ -790,7 +903,7 @@ MTPMessage Responder::messageMTP(
 		: inTopic
 		? message.topicId
 		: MsgId();
-	if (replyTo) {
+	if (replyTo || message.replyStory) {
 		flags |= Flag::f_reply_to;
 	}
 	if (message.comments) {
@@ -808,7 +921,7 @@ MTPMessage Responder::messageMTP(
 	if (message.mediaId) {
 		flags |= Flag::f_media;
 	}
-	if (!message.embed.isEmpty()) {
+	if (!message.embed.isEmpty() || !message.poll.isEmpty()) {
 		flags |= Flag::f_media;
 	}
 	if (!message.invoice.isEmpty()) {
@@ -830,7 +943,9 @@ MTPMessage Responder::messageMTP(
 		MTPlong(),
 		MTPlong(),
 		MTPPeer(),
-		MTP_messageReplyHeader(
+		(message.replyStory ? MTP_messageReplyStoryHeader(
+			peerToMTP(message.replyStory),
+			MTP_int(1)) : MTP_messageReplyHeader(
 			MTP_flags(ReplyFlag::f_reply_to_msg_id
 				| (inTopic ? ReplyFlag::f_forum_topic : ReplyFlag())),
 			MTP_int(int(replyTo.bare)),
@@ -843,13 +958,15 @@ MTPMessage Responder::messageMTP(
 			MTPint(),
 			MTPint(),
 			MTPbytes(),
-			MTPVector<MTPRichText>()),
+			MTPVector<MTPRichText>())),
 		MTP_int(message.date),
 		MTP_string(message.text),
 		(!message.invoice.isEmpty()
 			? InvoiceMediaMTP()
 			: !message.embed.isEmpty()
 			? EmbedMediaMTP(message.embed)
+			: !message.poll.isEmpty()
+			? PollMediaMTP(message.id, message.poll, message.chosen)
 			: mediaMTP(message.mediaId)),
 		(!message.invoice.isEmpty()
 			? PayButtonMTP()
@@ -898,6 +1015,11 @@ MTPDialog Responder::dialogMTP(const Chat &chat) const {
 	if (chat.archived) {
 		flags |= Flag::f_folder_id;
 	}
+	using DraftFlag = MTPDdraftMessage::Flag;
+	const auto draft = !chat.draft.empty();
+	if (draft) {
+		flags |= Flag::f_draft;
+	}
 	const auto top = chat.messages.empty()
 		? MsgId()
 		: chat.messages.back().id;
@@ -913,7 +1035,19 @@ MTPDialog Responder::dialogMTP(const Chat &chat) const {
 		MTP_int(0),
 		notifyMTP(chat.muted),
 		MTP_int(chat.pts),
-		MTPDraftMessage(),
+		(draft
+			? MTP_draftMessage(
+				MTP_flags(DraftFlag::f_entities),
+				MTPInputReplyTo(),
+				MTP_string(chat.draft.text),
+				Api::EntitiesToMTP(_session, chat.draft.entities),
+				MTPInputMedia(),
+				MTP_int(_started),
+				MTPlong(),
+				MTPSuggestedPost(),
+				MTPRichMessage(),
+				MTPInputAiComposeStyle())
+			: MTPDraftMessage()),
 		MTP_int(chat.archived ? 1 : 0),
 		MTPint());
 }
@@ -983,6 +1117,8 @@ uint64 Responder::addMedia(const ScenarioMessage &message) {
 		: Type::Photo;
 	media->bytes = file.readAll();
 	media->duration = std::max(message.duration, 1);
+	media->gif = message.gif;
+	media->round = message.round;
 	if (media->type == Type::Widget) {
 		media->bytes = qCompress(media->bytes).mid(sizeof(quint32));
 	} else if (media->type == Type::Video) {
@@ -1002,6 +1138,25 @@ uint64 Responder::addMedia(const ScenarioMessage &message) {
 	}
 	_media.push_back(std::move(media));
 	return _media.back()->id;
+}
+
+MTPStoryItem Responder::storyMTP(uint64 mediaId) const {
+	return MTP_storyItem(
+		MTP_flags(MTPDstoryItem::Flag::f_public),
+		MTP_int(1),
+		MTP_int(_started - 3600),
+		MTPPeer(),
+		MTPStoryFwdHeader(),
+		MTP_int(_started + 82800),
+		MTPstring(),
+		MTPVector<MTPMessageEntity>(),
+		mediaMTP(mediaId),
+		MTPVector<MTPMediaArea>(),
+		MTPVector<MTPPrivacyRule>(),
+		MTPStoryViews(),
+		MTPReaction(),
+		MTPVector<MTPint>(),
+		MTPDocument());
 }
 
 MTPMessageMedia Responder::mediaMTP(uint64 id) const {
@@ -1061,13 +1216,25 @@ MTPMessageMedia Responder::mediaMTP(uint64 id) const {
 	} else if (video) {
 		using Flag = MTPDdocumentAttributeVideo::Flag;
 		attributes.push_back(MTP_documentAttributeVideo(
-			MTP_flags(Flag::f_supports_streaming),
+			MTP_flags(Flag::f_supports_streaming
+				| (media.round ? Flag::f_round_message : Flag())),
 			MTP_double(media.duration),
 			MTP_int(media.size.width()),
 			MTP_int(media.size.height()),
 			MTPint(),
 			MTPdouble(),
 			MTPstring()));
+		if (media.gif) {
+			attributes.push_back(MTP_documentAttributeAnimated());
+		}
+	} else if (media.emoji) {
+		attributes.push_back(MTP_documentAttributeImageSize(
+			MTP_int(media.size.width()),
+			MTP_int(media.size.height())));
+		attributes.push_back(MTP_documentAttributeCustomEmoji(
+			MTP_flags(MTPDdocumentAttributeCustomEmoji::Flag::f_free),
+			MTP_string(QString::fromUtf8("\xF0\x9F\x99\x82")),
+			MTP_inputStickerSetEmpty()));
 	} else if (markdown) {
 		attributes.push_back(MTP_documentAttributeFilename(
 			MTP_string("notes.md")));
@@ -1161,6 +1328,12 @@ void Responder::buildMessages() {
 				QString::fromLatin1(name)),
 		});
 	}
+	for (auto i = 0; i != _scenario.emoji.size(); ++i) {
+		if (addMedia({ .media = _scenario.emoji[i] })) {
+			_media.back()->id = kEmojiIdBase + i;
+			_media.back()->emoji = true;
+		}
+	}
 	_chats.clear();
 	_labels.clear();
 	const auto now = _started;
@@ -1168,6 +1341,7 @@ void Responder::buildMessages() {
 	for (const auto &peer : _peers) {
 		peer->storyMediaId = addMedia({ .media = peer->source.story });
 		peer->widgetMediaId = addMedia({ .media = peer->source.widget });
+		peer->botPhotoId = addMedia({ .media = peer->source.botPhoto });
 	}
 	struct Pending {
 		Chat *chat = nullptr;
@@ -1184,6 +1358,7 @@ void Responder::buildMessages() {
 			continue;
 		}
 		auto &chat = ensureChat(owner->id);
+		chat.draft = ParseText(source.draft);
 		chat.pinned = source.pinned;
 		chat.archived = source.archived;
 		chat.muted = source.muted;
@@ -1215,6 +1390,10 @@ void Responder::buildMessages() {
 			message.buttons = item.buttons;
 			message.invoice = item.invoice;
 			message.embed = item.embed;
+			message.poll = item.poll;
+			if (const auto author = peer(item.replyStory)) {
+				message.replyStory = author->id;
+			}
 			message.mediaId = addMedia(item);
 			message.label = item.label;
 			message.topic = item.topic;
@@ -1491,6 +1670,17 @@ std::optional<mtpBuffer> Responder::answer(
 		}
 		return mediaSearch(peer, reader.read<MTPMessagesFilter>().type());
 	}
+	case mtpc_messages_searchGlobal: {
+		const auto flags = reader.integer();
+		if (flags & (1 << 0)) {
+			reader.integer();
+		}
+		if (flags & (1 << 4)) {
+			reader.read<MTPInputChannel>();
+		}
+		const auto query = qs(reader.read<MTPstring>());
+		return globalSearch(query);
+	}
 	case mtpc_messages_getScheduledHistory:
 	case mtpc_messages_getSavedHistory:
 		return Serialize(MTPmessages_Messages(MTP_messages_messages(
@@ -1646,6 +1836,19 @@ std::optional<mtpBuffer> Responder::answer(
 		const auto channel = peerFromInput(reader.read<MTPInputChannel>());
 		const auto ids = reader.read<MTPVector<MTPInputMessage>>();
 		return messagesById(channel, ids.v);
+	}
+	case mtpc_messages_getCustomEmojiDocuments: {
+		const auto ids = reader.read<MTPVector<MTPlong>>();
+		auto result = QVector<MTPDocument>();
+		for (const auto &id : ids.v) {
+			const auto media = mediaMTP(id.v);
+			if (media.type() == mtpc_messageMediaDocument) {
+				result.push_back(
+					*media.c_messageMediaDocument().vdocument());
+			}
+		}
+		return Serialize(MTPVector<MTPDocument>(
+			MTP_vector<MTPDocument>(std::move(result))));
 	}
 	case mtpc_users_getUsers: {
 		const auto ids = reader.read<MTPVector<MTPInputUser>>();
@@ -1841,6 +2044,10 @@ std::optional<mtpBuffer> Responder::answer(
 		}
 		const auto text = qs(reader.read<MTPstring>());
 		const auto randomId = reader.read<MTPlong>().v;
+		if (text.startsWith(u"fail"_q)) {
+			delay = std::max(_scenario.sendDelay, 0);
+			return Error(u"CHAT_WRITE_FORBIDDEN"_q);
+		}
 		if (flags & (1 << 2)) {
 			[[maybe_unused]] const auto markup = reader.read<MTPReplyMarkup>();
 		}
@@ -1870,6 +2077,96 @@ std::optional<mtpBuffer> Responder::answer(
 		}
 		base::call_delayed(delay, [=] { noteSent(peer); });
 		return result;
+	}
+	case mtpc_stories_getStoriesByID: {
+		const auto found = peer(peerFromInput(reader.read<MTPInputPeer>()));
+		if (!reader.ok() || !found || !found->storyMediaId) {
+			return std::nullopt;
+		}
+		return Serialize(MTPstories_Stories(MTP_stories_stories(
+			MTP_flags(0),
+			MTP_int(1),
+			MTP_vector<MTPStoryItem>(1, storyMTP(found->storyMediaId)),
+			MTPVector<MTPint>(),
+			MTP_vector<MTPChat>(),
+			MTP_vector<MTPUser>())));
+	} break;
+	case mtpc_messages_getBotCallbackAnswer: {
+		delay = 1500;
+		return Serialize(MTPmessages_BotCallbackAnswer(
+			MTP_messages_botCallbackAnswer(
+				MTP_flags(0),
+				MTPstring(),
+				MTPstring(),
+				MTP_int(0))));
+	}
+	case mtpc_messages_sendVote: {
+		const auto id = peerFromInput(reader.read<MTPInputPeer>());
+		const auto messageId = MsgId(reader.integer());
+		const auto options = reader.read<MTPVector<MTPbytes>>();
+		const auto found = chat(id);
+		if (!reader.ok() || !found) {
+			return std::nullopt;
+		}
+		const auto i = ranges::find(
+			found->messages,
+			messageId,
+			&Message::id);
+		if (i == end(found->messages)) {
+			return Error(u"MESSAGE_ID_INVALID"_q);
+		}
+		i->chosen.clear();
+		for (const auto &option : options.v) {
+			i->chosen.push_back(QString::fromUtf8(option.v));
+		}
+		const auto media = PollMediaMTP(i->id, i->poll, i->chosen);
+		const auto &data = media.c_messageMediaPoll();
+		return Serialize(MTPUpdates(MTP_updates(
+			MTP_vector<MTPUpdate>(1, MTP_updateMessagePoll(
+				MTP_flags(MTPDupdateMessagePoll::Flag::f_poll),
+				MTPPeer(),
+				MTPint(),
+				MTPint(),
+				MTP_long(messageId.bare),
+				data.vpoll(),
+				data.vresults())),
+			usersMTP(),
+			chatsMTP(),
+			MTP_int(now),
+			MTP_int(0))));
+	}
+	case mtpc_messages_translateText: {
+		const auto flags = reader.integer();
+		auto result = QVector<MTPTextWithEntities>();
+		const auto add = [&](const QString &text) {
+			result.push_back(MTP_textWithEntities(
+				MTP_string(text.toUpper()),
+				MTP_vector<MTPMessageEntity>()));
+		};
+		if (flags & (1 << 0)) {
+			const auto found = chat(
+				peerFromInput(reader.read<MTPInputPeer>()));
+			const auto ids = reader.read<MTPVector<MTPint>>();
+			if (!reader.ok() || !found) {
+				return std::nullopt;
+			}
+			for (const auto &id : ids.v) {
+				const auto i = ranges::find(
+					found->messages,
+					MsgId(id.v),
+					&Message::id);
+				add((i != end(found->messages)) ? i->text : QString());
+			}
+		} else {
+			const auto texts = reader.read<MTPVector<MTPTextWithEntities>>();
+			for (const auto &text : texts.v) {
+				add(qs(text.data().vtext()));
+			}
+		}
+		delay = 500;
+		return Serialize(MTPmessages_TranslatedText(
+			MTP_messages_translateResult(
+				MTP_vector<MTPTextWithEntities>(std::move(result)))));
 	}
 	case mtpc_messages_editMessage: {
 		const auto flags = reader.integer();
@@ -2270,6 +2567,25 @@ mtpBuffer Responder::mediaSearch(PeerId peer, mtpTypeId filter) {
 		usersMTP())));
 }
 
+mtpBuffer Responder::globalSearch(const QString &query) {
+	constexpr auto kLimit = 30;
+	auto messages = QVector<MTPMessage>();
+	for (const auto &chat : _chats) {
+		for (const auto &message : ranges::views::reverse(chat->messages)) {
+			if (messages.size() < kLimit
+				&& !query.isEmpty()
+				&& message.text.contains(query, Qt::CaseInsensitive)) {
+				messages.push_back(messageMTP(*chat, message));
+			}
+		}
+	}
+	return Serialize(MTPmessages_Messages(MTP_messages_messages(
+		MTP_vector<MTPMessage>(std::move(messages)),
+		MTPVector<MTPForumTopic>(),
+		chatsMTP(),
+		usersMTP())));
+}
+
 mtpBuffer Responder::messagesById(
 		PeerId channel,
 		const QVector<MTPInputMessage> &ids) {
@@ -2321,7 +2637,7 @@ mtpBuffer Responder::fullUser(PeerId id) {
 	const auto owner = chat(id);
 	auto flags = about.isEmpty() ? MTPDuserFull::Flags() : Flag::f_about;
 	const auto &webApp = found->source.webApp;
-	if (!webApp.isEmpty()) {
+	if (!webApp.isEmpty() || found->botPhotoId) {
 		flags |= Flag::f_bot_info;
 	}
 	auto stories = MTPPeerStories();
@@ -2331,22 +2647,7 @@ mtpBuffer Responder::fullUser(PeerId id) {
 			MTP_flags(0),
 			peerToMTP(id),
 			MTPint(),
-			MTP_vector<MTPStoryItem>(1, MTP_storyItem(
-				MTP_flags(MTPDstoryItem::Flag::f_public),
-				MTP_int(1),
-				MTP_int(_started - 3600),
-				MTPPeer(),
-				MTPStoryFwdHeader(),
-				MTP_int(_started + 82800),
-				MTPstring(),
-				MTPVector<MTPMessageEntity>(),
-				mediaMTP(found->storyMediaId),
-				MTPVector<MTPMediaArea>(),
-				MTPVector<MTPPrivacyRule>(),
-				MTPStoryViews(),
-				MTPReaction(),
-				MTPVector<MTPint>(),
-				MTPDocument())));
+			MTP_vector<MTPStoryItem>(1, storyMTP(found->storyMediaId)));
 	}
 	auto widget = MTPBotProfileWidget();
 	if (found->widgetMediaId) {
@@ -2361,6 +2662,14 @@ mtpBuffer Responder::fullUser(PeerId id) {
 			MTPstring(),
 			MTPlong(),
 			MTPstring());
+	}
+	auto botPhoto = MTPPhoto();
+	if (found->botPhotoId) {
+		mediaMTP(found->botPhotoId).match([&](
+				const MTPDmessageMediaPhoto &data) {
+			botPhoto = *data.vphoto();
+		}, [](const auto &) {
+		});
 	}
 	return Serialize(MTPusers_UserFull(MTP_users_userFull(
 		MTP_userFull(
@@ -2385,7 +2694,11 @@ mtpBuffer Responder::fullUser(PeerId id) {
 			MTPPhoto(),
 			MTPPhoto(),
 			notifyMTP(owner && owner->muted),
-			(webApp.isEmpty() ? MTPBotInfo() : WebAppInfoMTP(id, webApp)),
+			(found->botPhotoId
+				? DescriptionInfoMTP(id, about, botPhoto)
+				: webApp.isEmpty()
+				? MTPBotInfo()
+				: WebAppInfoMTP(id, webApp)),
 			MTPint(),
 			MTP_int(0),
 			MTPint(),
@@ -2663,7 +2976,8 @@ void Responder::pushReaction(
 		PeerId peer,
 		MsgId id,
 		PeerId from,
-		const QString &emoji) {
+		const QString &emoji,
+		bool unread) {
 	const auto found = chat(peer);
 	const auto author = this->peer(from);
 	if (!found || !author || emoji.isEmpty()) {
@@ -2682,8 +2996,14 @@ void Responder::pushReaction(
 			j->by.push_back(key);
 			++j->count;
 		}
+		j->unread = unread;
 	} else {
-		i->reactions.push_back({ .emoji = emoji, .by = { key }, .count = 1 });
+		i->reactions.push_back({
+			.emoji = emoji,
+			.by = { key },
+			.count = 1,
+			.unread = unread,
+		});
 	}
 	pushShort(MTP_updateMessageReactions(
 		MTP_flags(0),
@@ -2692,6 +3012,203 @@ void Responder::pushReaction(
 		MTPint(),
 		MTPPeer(),
 		reactionsMTP(*i)));
+}
+
+void Responder::pushPeer(PeerId id, const ScenarioPeer &changed) {
+	const auto found = peer(id);
+	if (!found) {
+		return;
+	}
+	auto &source = found->source;
+	if (!changed.firstName.isEmpty()) {
+		source.firstName = changed.firstName;
+		source.lastName = changed.lastName;
+	}
+	if (!changed.status.isEmpty()) {
+		source.status = changed.status;
+	}
+	if (!changed.avatar.isEmpty()) {
+		const auto image = QImage(changed.avatar);
+		if (!image.isNull()) {
+			found->photoId = kPhotoIdBase + 1000000 + (_changedPhotos++);
+			found->small = Jpeg(image, 160);
+			found->big = Jpeg(image, 640);
+		}
+	}
+	source.color = changed.color;
+	source.emojiStatus = changed.emojiStatus;
+	source.verified = changed.verified;
+	source.premium = changed.premium;
+	source.left = changed.left;
+	push(MTP_updates(
+		MTP_vector<MTPUpdate>(1, id.is<UserId>()
+			? MTP_updateUser(MTP_long(peerToUser(id).bare))
+			: MTP_updateChannel(MTP_long(peerToChannel(id).bare))),
+		usersMTP(),
+		chatsMTP(),
+		MTP_int(base::unixtime::now()),
+		MTP_int(0)));
+}
+
+void Responder::pushAction(int index) {
+	const auto &event = _scenario.events[index];
+	const auto &action = event.action;
+	const auto owner = peer(event.chat);
+	if (!owner) {
+		return;
+	}
+	const auto id = owner->id;
+	const auto channel = id.is<ChannelId>();
+	auto &chat = ensureChat(id);
+	const auto message = [&] {
+		const auto wanted = event.to.isEmpty()
+			? (chat.messages.empty() ? MsgId() : chat.messages.back().id)
+			: findLabel(id, event.to);
+		return ranges::find(chat.messages, wanted, &Message::id);
+	};
+	const auto dialog = MTP_dialogPeer(peerToMTP(id));
+	if (action == u"edit"_q) {
+		const auto i = message();
+		if (i == end(chat.messages)) {
+			return;
+		}
+		if (!event.text.isEmpty()) {
+			const auto text = ParseText(event.text);
+			i->text = text.text;
+			i->entities = Api::EntitiesToMTP(_session, text.entities);
+			i->editDate = base::unixtime::now();
+		}
+		if (!event.embed.isEmpty()) {
+			i->embed = event.embed;
+		}
+		if (!event.content.media.isEmpty()) {
+			i->mediaId = addMedia(event.content);
+		}
+		const auto pts = nextPts(id);
+		const auto data = messageMTP(chat, *i);
+		push(MTP_updates(
+			MTP_vector<MTPUpdate>(1, channel
+				? MTP_updateEditChannelMessage(data, MTP_int(pts), MTP_int(1))
+				: MTP_updateEditMessage(data, MTP_int(pts), MTP_int(1))),
+			usersMTP(),
+			chatsMTP(),
+			MTP_int(base::unixtime::now()),
+			MTP_int(0)));
+	} else if (action == u"views"_q && channel) {
+		if (const auto i = message(); i != end(chat.messages)) {
+			i->views = event.count;
+			pushShort(MTP_updateChannelMessageViews(
+				MTP_long(peerToChannel(id).bare),
+				MTP_int(int(i->id.bare)),
+				MTP_int(event.count)));
+		}
+	} else if (action == u"delete"_q || action == u"delete-all"_q) {
+		auto ids = QVector<MTPint>();
+		if (action == u"delete-all"_q) {
+			for (const auto &message : base::take(chat.messages)) {
+				ids.push_back(MTP_int(int(message.id.bare)));
+			}
+		} else if (const auto i = message(); i != end(chat.messages)) {
+			ids.push_back(MTP_int(int(i->id.bare)));
+			chat.messages.erase(i);
+		}
+		const auto count = int(ids.size());
+		const auto pts = nextPts(id, count);
+		pushShort(channel
+			? MTP_updateDeleteChannelMessages(
+				MTP_long(peerToChannel(id).bare),
+				MTP_vector<MTPint>(std::move(ids)),
+				MTP_int(pts),
+				MTP_int(count))
+			: MTP_updateDeleteMessages(
+				MTP_vector<MTPint>(std::move(ids)),
+				MTP_int(pts),
+				MTP_int(count)));
+	} else if (action == u"pin"_q || action == u"unpin"_q) {
+		using Flag = MTPDupdateDialogPinned::Flag;
+		chat.pinned = (action == u"pin"_q);
+		pushShort(MTP_updateDialogPinned(
+			MTP_flags(chat.pinned ? Flag::f_pinned : Flag()),
+			MTPint(),
+			dialog));
+	} else if (action == u"mute"_q || action == u"unmute"_q) {
+		chat.muted = (action == u"mute"_q);
+		pushShort(MTP_updateNotifySettings(
+			MTP_notifyPeer(peerToMTP(id)),
+			notifyMTP(chat.muted)));
+	} else if (action == u"unread"_q || action == u"unmark"_q) {
+		using Flag = MTPDupdateDialogUnreadMark::Flag;
+		pushShort(MTP_updateDialogUnreadMark(
+			MTP_flags((action == u"unread"_q) ? Flag::f_unread : Flag()),
+			dialog,
+			MTPPeer()));
+	} else if (action == u"archive"_q || action == u"unarchive"_q) {
+		chat.archived = (action == u"archive"_q);
+		pushShort(MTP_updateFolderPeers(
+			MTP_vector<MTPFolderPeer>(1, MTP_folderPeer(
+				peerToMTP(id),
+				MTP_int(chat.archived ? 1 : 0))),
+			MTP_int(nextPts(PeerId())),
+			MTP_int(1)));
+	} else if (action == u"read-inbox"_q) {
+		if (chat.messages.empty()) {
+			return;
+		}
+		chat.unread = 0;
+		chat.readInbox = chat.messages.back().id;
+		const auto till = MTP_int(int(chat.readInbox.bare));
+		if (channel) {
+			pushShort(MTP_updateReadChannelInbox(
+				MTP_flags(0),
+				MTPint(),
+				MTP_long(peerToChannel(id).bare),
+				till,
+				MTP_int(0),
+				MTP_int(chat.pts)));
+		} else {
+			pushShort(MTP_updateReadHistoryInbox(
+				MTP_flags(0),
+				MTPint(),
+				peerToMTP(id),
+				MTPint(),
+				till,
+				MTP_int(0),
+				MTP_int(nextPts(id)),
+				MTP_int(1)));
+		}
+	} else if (action == u"draft"_q) {
+		using Flag = MTPDdraftMessage::Flag;
+		chat.draft = ParseText(event.text);
+		pushShort(MTP_updateDraftMessage(
+			MTP_flags(0),
+			peerToMTP(id),
+			MTPint(),
+			MTPPeer(),
+			(chat.draft.empty()
+				? MTP_draftMessageEmpty(
+					MTP_flags(0),
+					MTPint(),
+					MTPInputAiComposeStyle())
+				: MTP_draftMessage(
+					MTP_flags(Flag::f_entities),
+					MTPInputReplyTo(),
+					MTP_string(chat.draft.text),
+					Api::EntitiesToMTP(_session, chat.draft.entities),
+					MTPInputMedia(),
+					MTP_int(base::unixtime::now()),
+					MTPlong(),
+					MTPSuggestedPost(),
+					MTPRichMessage(),
+					MTPInputAiComposeStyle()))));
+	} else if (action == u"story"_q && owner->storyMediaId) {
+		pushShort(MTP_updateStory(
+			peerToMTP(id),
+			storyMTP(owner->storyMediaId)));
+	} else if (action == u"story-read"_q) {
+		pushShort(MTP_updateReadStories(peerToMTP(id), MTP_int(1)));
+	} else {
+		LOG(("Tele Demo: unknown event action %1").arg(action));
+	}
 }
 
 void Responder::noteSent(PeerId peer) {
@@ -2801,19 +3318,41 @@ void Responder::fireEvent(int index) {
 		runEvents();
 		return;
 	}
+
 	if (event.read) {
 		pushRead(target->id);
 	}
 	if (!event.call.isEmpty()) {
 		fireCall(target->id, event.call);
 	}
+	if (!event.status.isEmpty()) {
+		target->source.status = event.status;
+		const auto user = userMTP(*target);
+		if (const auto status = user.c_user().vstatus()) {
+			pushShort(MTP_updateUserStatus(
+				MTP_long(peerToUser(target->id).bare),
+				*status));
+		}
+	}
 	if (!event.react.emoji.isEmpty()) {
 		const auto to = event.reactTo.isEmpty()
 			? lastOutgoing(target->id)
 			: findLabel(target->id, event.reactTo);
-		pushReaction(target->id, to, from->id, event.react.emoji);
+		pushReaction(
+			target->id,
+			to,
+			from->id,
+			event.react.emoji,
+			event.react.unread);
 	}
-	if (event.text.isEmpty()) {
+	if (event.set) {
+		pushPeer(target->id, *event.set);
+	}
+	if (!event.action.isEmpty()) {
+		pushAction(index);
+	}
+	if (!event.action.isEmpty()
+		|| (event.text.isEmpty() && event.content.media.isEmpty())) {
 		_eventRunning = false;
 		++_eventCursor;
 		runEvents();
@@ -2852,7 +3391,10 @@ void Responder::postEventMessage(int index) {
 				? MsgId()
 				: findLabel(target->id, event.reply),
 			.label = event.label,
+			.topicId = findLabel(target->id, event.topic),
+			.mediaId = addMedia(event.content),
 			.views = std::max(target->source.subscribers / 3, 1),
+			.mention = event.mention,
 		};
 		if (!message.label.isEmpty()) {
 			_labels[message.label] = { target->id, message.id };

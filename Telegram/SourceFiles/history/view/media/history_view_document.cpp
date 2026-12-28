@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 #include "ui/text/text_lottie_custom_emoji.h"
 #include "ui/text/text_utilities.h"
+#include "ui/cached_shapes.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
@@ -863,9 +864,7 @@ void Document::draw(
 					}
 				}
 			} else {
-				auto hq = PainterHighQualityEnabler(p);
-				p.setBrush(stm->msgFileBg);
-				p.drawEllipse(inner);
+				Ui::PaintCachedEllipse(p, inner, stm->msgFileBg->c);
 			}
 		}
 
@@ -1063,6 +1062,28 @@ void Document::draw(
 			_voiceHoverProgress,
 			inTTLViewer ? &voice->once->waveform : nullptr);
 		p.restore();
+		if (const auto playback = voice->playback.get()) {
+			const auto partial = (mode == LayoutMode::Full)
+				&& !inTTLViewer
+				&& !_drawTtl
+				&& !_transcribedRound
+				&& !context.gestureHorizontal.translation;
+			const auto radius = int(std::ceil(
+				st::msgVoicePlaybackMajorBlobMaxRadius * 1.1)) + 2;
+			const auto center = inner.center();
+			playback->blobsArea = partial
+				? QRect(
+					center - QPoint(radius, radius),
+					QSize(2 * radius + 1, 2 * radius + 1))
+				: QRect();
+			playback->waveformArea = QRect(
+				nameleft,
+				st.padding.top() - topMinus,
+				namewidth + st::msgWaveformSkip,
+				st::msgWaveformMax + 2 * st::lineWidth + 1);
+			playback->waveformActive = base::SafeRound(
+				playback->waveformArea.width() * progress);
+		}
 	} else if (const auto named = Get<HistoryDocumentNamed>()) {
 		p.setPen(stm->historyFileNameFg);
 		named->name.draw(p, {
@@ -1211,6 +1232,10 @@ void Document::validateThumbnail(
 	thumbed->thumbnail = std::move(thumbnail);
 	thumbed->blurred = !normal;
 	thumbed->rounding = rounding;
+}
+
+bool Document::drawnComplete() const {
+	return _data->isVoiceMessage();
 }
 
 bool Document::hasHeavyPart() const {
@@ -1976,6 +2001,35 @@ void Document::paintPlaybackBlobs(
 	p.restore();
 }
 
+bool Document::repaintVoicePlayback() const {
+	const auto voice = Get<HistoryDocumentVoice>();
+	const auto playback = voice->playback.get();
+	if (playback->blobsArea.isEmpty()
+		|| voice->seeking()
+		|| (_parent->media() != this)
+		|| (_parent->delegate()->elementInSelectionMode(
+			_parent).progress > 0.)) {
+		return false;
+	}
+	const auto origin = _parent->mediaTopLeft();
+	_parent->repaint(playback->blobsArea.translated(origin));
+
+	const auto &area = playback->waveformArea;
+	const auto was = playback->waveformActive;
+	const auto now = int(base::SafeRound(
+		area.width() * playback->progress.current()));
+	if (was != now) {
+		const auto left = std::min(was, now) - st::msgWaveformBar;
+		const auto right = std::max(was, now) + st::msgWaveformBar;
+		_parent->repaint(QRect(
+			origin.x() + area.x() + left,
+			origin.y() + area.y(),
+			right - left,
+			area.height()));
+	}
+	return true;
+}
+
 bool Document::voiceProgressAnimationCallback(crl::time now) {
 	if (anim::Disabled()) {
 		now += (2 * kAudioVoiceMsgUpdateView);
@@ -1992,7 +2046,9 @@ bool Document::voiceProgressAnimationCallback(crl::time now) {
 					std::min(dt, 1.),
 					anim::linear);
 			}
-			repaint();
+			if (dt >= 1. || !repaintVoicePlayback()) {
+				repaint();
+			}
 			return (dt < 1.);
 		}
 	}

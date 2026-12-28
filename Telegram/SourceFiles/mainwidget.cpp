@@ -96,6 +96,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/mobile/mobile_window.h"
 #include "ui/ui_phone_mode.h"
 #include "tele/tele_changelog_chat.h"
+#include "tele/tele_icon_preload.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -473,6 +474,11 @@ MainWidget::MainWidget(
 		handleAdaptiveLayoutUpdate();
 	}, lifetime());
 
+	_controller->defaultChatTheme()->repaintBackgroundRequests(
+	) | rpl::on_next([=] {
+		prepareChatBackground();
+	}, lifetime());
+
 	if (_dialogs) {
 		_dialogs->show();
 	}
@@ -489,6 +495,8 @@ MainWidget::MainWidget(
 	}
 
 	cSetOtherOnline(0);
+
+	Tele::PreloadIcons();
 
 	session().data().stickers().notifySavedGifsUpdated();
 
@@ -2246,7 +2254,19 @@ void MainWidget::showNewSection(
 	}
 
 	if (params.activation != anim::activation::background) {
-		_controller->window().hideSettingsAndLayer();
+		const auto covered = Tele::Mobile::Enabled()
+			&& !Tele::Mobile::WithoutMotion::Active()
+			&& !anim::Disabled()
+			&& !params.slideFromBottom
+			&& !_mainSection
+			&& !_history->peer()
+			&& animatesNewSection(params, third);
+		if (covered) {
+			setFocus();
+		}
+		_controller->window().hideSettingsAndLayer(covered
+			? anim::type::instant
+			: anim::type::normal);
 	}
 
 	_a_dialogsWidth.stop();
@@ -2914,6 +2934,20 @@ void MainWidget::showAll() {
 
 void MainWidget::resizeEvent(QResizeEvent *e) {
 	updateControlsGeometry();
+	prepareChatBackground();
+}
+
+void MainWidget::prepareChatBackground() {
+	if (Tele::Mobile::Enabled()
+		&& isOneColumn()
+		&& _dialogs
+		&& !_history->peer()
+		&& !(_mainSection && _mainSection->activeChat().key)) {
+		const auto insets = Ui::PhoneInsets();
+		_controller->defaultChatTheme()->prepareBackgroundState(QSize(
+			_history->width() + insets.left() + insets.right(),
+			height()));
+	}
 }
 
 void MainWidget::updateMainSectionShown() {

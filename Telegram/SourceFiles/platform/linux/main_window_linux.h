@@ -59,6 +59,7 @@ private:
 	QAction *psMonospace = nullptr;
 	QAction *psClearFormat = nullptr;
 
+	std::optional<bool> _clipboardHasText;
 	bool _exposed = false;
 
 };

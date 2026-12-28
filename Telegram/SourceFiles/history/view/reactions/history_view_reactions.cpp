@@ -156,6 +156,15 @@ std::vector<ReactionId> InlineList::computeTagsList() const {
 	) | ranges::to_vector;
 }
 
+bool InlineList::imagesLoading() const {
+	return ranges::any_of(_buttons, [](const Button &button) {
+		return (!button.custom && button.image.isNull())
+			|| (button.userpics
+				&& (button.userpics->image.isNull()
+					|| button.userpics->someNotLoaded));
+	});
+}
+
 bool InlineList::hasCustomEmoji() const {
 	return _hasCustomEmoji;
 }

@@ -24,10 +24,12 @@ export CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file
 tele_ios_target() {
 	export TELE_SDK="$1"
 	export USED_PREFIX="$TELE_IOS_LIBS/$1/local"
+	export TELE_CPU_FLAGS=
 	case "$1" in
 		iphoneos)
 			export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 			export TELE_TRIPLE="arm64-apple-ios$TELE_IOS_MIN"
+			export TELE_CPU_FLAGS=-mcpu=apple-a12
 			export RUST_TARGET=aarch64-apple-ios ;;
 		iphonesimulator)
 			export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"

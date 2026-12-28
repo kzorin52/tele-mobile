@@ -49,6 +49,9 @@ mkdir -p "$out" "$host_build" "$app_build"
 )
 
 tele_ios_target "$sdk"
+if [[ "$(cat "$app_build/tele_cpu_flags" 2>/dev/null)" != "$TELE_CPU_FLAGS" ]]; then
+	configure=1
+fi
 if [[ -n "$configure" || ! -f "$app_build/build.ninja" ]]; then
 	(
 		set +x
@@ -62,6 +65,10 @@ if [[ -n "$configure" || ! -f "$app_build/build.ninja" ]]; then
 			-DCMAKE_OSX_SYSROOT="$sdk" \
 			-DCMAKE_OSX_ARCHITECTURES=arm64 \
 			-DCMAKE_OSX_DEPLOYMENT_TARGET="$TELE_IOS_MIN" \
+			-DCMAKE_C_FLAGS="$TELE_CPU_FLAGS" \
+			-DCMAKE_CXX_FLAGS="$TELE_CPU_FLAGS" \
+			-DCMAKE_OBJC_FLAGS="$TELE_CPU_FLAGS" \
+			-DCMAKE_OBJCXX_FLAGS="$TELE_CPU_FLAGS" \
 			-DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
 			-DPython3_EXECUTABLE="$(command -v python3)" \
 			-DDESKTOP_APP_IOS_LIBS="$TELE_IOS_LIBS/$sdk" \
@@ -74,6 +81,7 @@ if [[ -n "$configure" || ! -f "$app_build/build.ninja" ]]; then
 			-DTDESKTOP_API_ID="$TDESKTOP_API_ID" \
 			-DTDESKTOP_API_HASH="$TDESKTOP_API_HASH"
 	)
+	echo "$TELE_CPU_FLAGS" > "$app_build/tele_cpu_flags"
 fi
 [[ -n "$build" ]] || exit 0
 

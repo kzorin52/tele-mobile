@@ -281,8 +281,10 @@ private:
 	float64 _titleShownRatio = 1.;
 	bool _animatingMode = false;
 	std::unique_ptr<Ui::InfiniteRadialAnimation> _connecting;
+	QRect _connectingRect;
 
 	SendActionPainter *_sendAction = nullptr;
+	std::optional<QPoint> _sendActionPosition;
 	std::optional<Data::ReportInput> _chooseForReportReason;
 
 	base::Timer _onlineUpdater;

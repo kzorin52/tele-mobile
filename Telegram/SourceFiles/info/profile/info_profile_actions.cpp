@@ -408,19 +408,16 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 	return intervals.normalized();
 }
 
-[[nodiscard]] object_ptr<Ui::SlideWrap<>> CreateWorkingHours(
+[[nodiscard]] object_ptr<Ui::RoundButton> CreateWorkingHoursButton(
 		not_null<QWidget*> parent,
 		not_null<UserData*> user) {
 	using namespace Data;
 
-	auto result = object_ptr<Ui::SlideWrap<Ui::RoundButton>>(
+	auto result = object_ptr<Ui::RoundButton>(
 		parent,
-		object_ptr<Ui::RoundButton>(
-			parent,
-			rpl::single(QString()),
-			st::infoHoursOuter),
-		st::infoProfileLabeledPadding - st::infoHoursOuterMargin);
-	const auto button = result->entity();
+		rpl::single(QString()),
+		st::infoHoursOuter);
+	const auto button = result.data();
 	button->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	const auto inner = Ui::CreateChild<Ui::VerticalLayout>(button);
 	button->widthValue() | rpl::on_next([=](int width) {
@@ -761,11 +758,31 @@ base::options::toggle ShowChannelJoinedBelowAbout({
 		state->expanded = !state->expanded.current();
 	});
 
-	result->toggleOn(state->hours.value(
-	) | rpl::map([](const WorkingHours &data) {
-		return bool(data);
-	}));
+	return result;
+}
 
+[[nodiscard]] object_ptr<Ui::SlideWrap<>> CreateWorkingHours(
+		not_null<QWidget*> parent,
+		not_null<UserData*> user) {
+	auto result = object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+		parent,
+		object_ptr<Ui::VerticalLayout>(parent),
+		st::infoProfileLabeledPadding - st::infoHoursOuterMargin);
+	const auto container = result->entity();
+	result->toggleOn(user->session().changes().peerFlagsValue(
+		user,
+		Data::PeerUpdate::Flag::BusinessDetails
+	) | rpl::map([=] {
+		const auto shown = bool(user->businessDetails().hours);
+		if (shown && !container->count()) {
+			container->add(
+				CreateWorkingHoursButton(container, user),
+				{},
+				style::al_justify);
+			container->resizeToWidth(container->width());
+		}
+		return shown;
+	}));
 	return result;
 }
 

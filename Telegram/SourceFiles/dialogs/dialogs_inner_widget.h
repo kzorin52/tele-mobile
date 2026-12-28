@@ -48,6 +48,7 @@ class Session;
 } // namespace Main
 
 namespace Ui {
+class ScrollLayer;
 class IconButton;
 class PopupMenu;
 class FlatLabel;
@@ -212,6 +213,7 @@ public:
 	Data::Thread *updateFromParentDrag(QPoint globalPosition);
 
 	void setLoadMoreCallback(Fn<void()> callback);
+	void setScrollLayer(base::weak_ptr<Ui::ScrollLayer> layer);
 	void setLoadMoreFilteredCallback(Fn<void()> callback);
 	void setSearchResultsOnly(Fn<QString(int count)> title);
 	void setDeselectOnTopUp(bool value);
@@ -436,6 +438,7 @@ private:
 	[[nodiscard]] bool animatedPreviewCached(not_null<Row*> row);
 	void invalidateCachedRow(uint64 rowId);
 	void invalidateLoadedUserpics();
+	void repaintDownloaded();
 	void paintCachedRowOverlays(
 		QPainter &p,
 		not_null<Row*> row,
@@ -650,6 +653,10 @@ private:
 	not_null<const style::DialogRow*> _st;
 	mutable std::unique_ptr<Ui::TopicJumpCache> _topicJumpCache;
 	base::flat_map<uint64, CachedRow> _cachedRows;
+	[[nodiscard]] bool scrollLayered() const;
+
+	base::weak_ptr<Ui::ScrollLayer> _scrollLayer;
+	base::flat_map<uint64, std::pair<uint64, uint64>> _paintedUserpics;
 	Ui::RowsScrollCache _rowsScrollCache{[this] {
 		_cachedRows.clear();
 		update();

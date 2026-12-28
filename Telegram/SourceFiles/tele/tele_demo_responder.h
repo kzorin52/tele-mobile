@@ -68,6 +68,7 @@ private:
 		const Message &message) const;
 	[[nodiscard]] uint64 addMedia(const ScenarioMessage &message);
 	[[nodiscard]] MTPMessageMedia mediaMTP(uint64 id) const;
+	[[nodiscard]] MTPStoryItem storyMTP(uint64 mediaId) const;
 	[[nodiscard]] MTPmessages_AvailableReactions availableReactionsMTP() const;
 	[[nodiscard]] MTPMessageReactions reactionsMTP(
 		const Message &message) const;
@@ -87,6 +88,7 @@ private:
 		bool archive);
 	[[nodiscard]] mtpBuffer forumTopics(PeerId peer);
 	[[nodiscard]] mtpBuffer mediaSearch(PeerId peer, mtpTypeId filter);
+	[[nodiscard]] mtpBuffer globalSearch(const QString &query);
 	[[nodiscard]] mtpBuffer discussion(PeerId peer, MsgId id);
 	[[nodiscard]] mtpBuffer peerDialogs(const std::vector<PeerId> &peers);
 	[[nodiscard]] mtpBuffer history(
@@ -129,7 +131,10 @@ private:
 		PeerId chat,
 		MsgId id,
 		PeerId from,
-		const QString &emoji);
+		const QString &emoji,
+		bool unread);
+	void pushAction(int index);
+	void pushPeer(PeerId id, const ScenarioPeer &changed);
 
 	void runEvents();
 	void startScripts();
@@ -147,6 +152,7 @@ private:
 	std::vector<std::unique_ptr<Chat>> _chats;
 	std::vector<std::unique_ptr<Media>> _media;
 	std::array<uint64, 4> _reactionMedia = {};
+	uint64 _changedPhotos = 0;
 	Main::Session *_session = nullptr;
 	int _mainDc = 2;
 	int _pts = 100;

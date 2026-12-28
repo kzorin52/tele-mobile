@@ -628,6 +628,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 	if (width() < st::msgPadding.left() + st::msgPadding.right() + 1) return;
 
 	_smallGroupPart = false;
+	_paintedShifted = (context.gestureHorizontal.translation != 0);
 
 	ensureDataMediaCreated();
 	if (_data->isVideoMessage()
@@ -2723,8 +2724,15 @@ void Gif::repaintStreamedContent() {
 	} else if (_parent->delegate()->elementAnimationsPaused()
 		&& !activeRoundStreamed()) {
 		return;
+	} else if (_paintedShifted
+		|| (_parent->media() != this)
+		|| _data->isVideoMessage()
+		|| (_parent->delegate()->elementInSelectionMode(
+			_parent).progress > 0.)) {
+		repaint();
+	} else {
+		_parent->repaint(QRect(_parent->mediaTopLeft(), currentSize()));
 	}
-	repaint();
 }
 
 void Gif::streamingReady(::Media::Streaming::Information &&info) {

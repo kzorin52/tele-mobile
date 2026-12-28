@@ -185,6 +185,7 @@ public:
 		bool paused);
 	[[nodiscard]] const BackgroundState &backgroundState(QSize area);
 	void clearBackgroundState();
+	void prepareBackgroundState(QSize area);
 	[[nodiscard]] rpl::producer<> repaintBackgroundRequests() const;
 	void rotateComplexGradientBackground();
 
@@ -199,6 +200,8 @@ private:
 		const CacheBackgroundRequest &request,
 		Fn<void(CacheBackgroundResult&&)> done = nullptr);
 	void setCachedBackground(CacheBackgroundResult &&cached);
+	void prepareBackgroundAsync();
+	void ensureBackgroundAverage();
 	[[nodiscard]] bool readyForBackgroundRotation() const;
 	void generateNextBackgroundRotation();
 
@@ -220,10 +223,14 @@ private:
 	std::unique_ptr<style::palette> _palette;
 	ChatThemeBackground _mutableBackground;
 	std::optional<QColor> _backgroundAverage;
+	bool _backgroundAverageCounted = false;
 	BackgroundState _backgroundState;
 	Animations::Simple _backgroundFade;
 	CacheBackgroundRequest _backgroundCachingRequest;
 	CacheBackgroundRequest _nextCachingRequest;
+	CacheBackgroundRequest _preparingRequest;
+	QSize _preparingArea;
+	bool _backgroundPreparedUnused = false;
 	CacheBackgroundResult _backgroundNext;
 	QSize _cacheBackgroundArea;
 	crl::time _lastBackgroundAreaChangeTime = 0;

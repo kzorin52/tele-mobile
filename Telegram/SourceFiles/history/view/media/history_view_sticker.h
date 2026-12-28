@@ -50,6 +50,7 @@ public:
 		QPainter &p,
 		const PaintContext &context,
 		const QRect &r) override;
+	void paintedAt(QRect rect) override;
 	ClickHandlerPtr link() override;
 
 	[[nodiscard]] bool ready() const;
@@ -60,6 +61,9 @@ public:
 		not_null<DocumentData*> data,
 		const Lottie::ColorReplacements *replacements) override;
 
+	bool drawnComplete() const override {
+		return _drawnComplete;
+	}
 	bool hasHeavyPart() const override;
 	void unloadHeavyPart() override;
 
@@ -105,6 +109,8 @@ private:
 	[[nodiscard]] bool customEmojiPart() const;
 	[[nodiscard]] bool emojiSticker() const;
 	[[nodiscard]] bool webpagePart() const;
+	void repaintFrame();
+	void frameShown(int index, bool paused);
 	void paintAnimationFrame(
 		QPainter &p,
 		const PaintContext &context,
@@ -136,8 +142,10 @@ private:
 	const Lottie::ColorReplacements *_replacements = nullptr;
 	std::unique_ptr<StickerPlayer> _player;
 	mutable std::shared_ptr<Data::DocumentMedia> _dataMedia;
+	bool _drawnComplete = false;
 	ClickHandlerPtr _link;
 	QSize _size;
+	QRect _paintedAt;
 	QImage _lastFrameCached;
 	QString _diceEmoji;
 	int _diceIndex = -1;
