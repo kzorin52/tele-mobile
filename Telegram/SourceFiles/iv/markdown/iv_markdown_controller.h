@@ -82,6 +82,7 @@ private:
 	void createWindow();
 	void createLayerManager();
 	void createPreview();
+	void setupPhoneBack();
 	[[nodiscard]] bool updateExistingPreview(
 		MarkdownArticleContent content,
 		OpenOptions options,
@@ -176,6 +177,7 @@ private:
 	std::vector<HistoryEntry> _history;
 	int _historyIndex = -1;
 	int _shownHistoryIndex = -1;
+	base::flat_map<int, QPixmap> _phonePages;
 
 	rpl::event_stream<Event> _events;
 

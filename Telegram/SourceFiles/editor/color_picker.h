@@ -55,6 +55,8 @@ private:
 	void updateColorButtonColor(const QColor &color, bool animated);
 	[[nodiscard]] QColor colorButtonColor() const;
 	void updatePaletteGeometry();
+	void updatePhonePaletteGeometry();
+	[[nodiscard]] int paletteBarWidth() const;
 	void setPaletteVisible(bool visible);
 	void moveSizeControl(const QSize &size);
 	void updateSizeControlExpanded();

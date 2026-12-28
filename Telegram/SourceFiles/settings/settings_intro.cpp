@@ -73,7 +73,7 @@ object_ptr<Ui::RpWidget> CreateIntroSettings(
 		SetupUpdate(result);
 		Ui::AddSkip(result);
 	}
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		auto wrap = object_ptr<Ui::VerticalLayout>(result);
 		SetupSystemIntegrationContent(
 			window->sessionController(),

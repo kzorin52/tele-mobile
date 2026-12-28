@@ -827,7 +827,7 @@ PhotoEditorControls::PhotoEditorControls(
 
 		_keysLegend->moveToLeft(st::photoEditorKeysButtonLeft, buttonsTop);
 		_keysLegend->setVisible(
-			!Platform::IsIOS()
+			!Platform::IsMobile()
 				&& (current->x() >= _keysLegend->x() + _keysLegend->width()));
 
 		if (_about) {

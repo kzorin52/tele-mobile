@@ -47,6 +47,11 @@
 #include "storage/storage_account.h"
 #include "tele/scripting/tele_script_instance.h"
 #include "tele/scripting/tele_script_package.h"
+#include "lang/lang_keys.h"
+#include "tele/scripting/tele_script_guard.h"
+#include "tele/scripting/tele_script_pause.h"
+#include "base/platform/base_platform_info.h"
+#include "platform/platform_lifecycle.h"
 #include "tele/scripting/tele_script_permissions.h"
 #include "tele/scripting/tele_script_storage.h"
 #include "tele/scripting/tele_script_tl.h"
@@ -84,6 +89,8 @@ constexpr auto kMaxGranted = 256;
 constexpr auto kMaxEntries = quint32(4096);
 constexpr auto kMaxIdLength = 1024;
 constexpr auto kRefreshDelay = crl::time(300);
+constexpr auto kStartGap = crl::time(20);
+const auto kOffReason = u"reason"_q;
 constexpr auto kPollInterval = crl::time(2000);
 constexpr auto kToastMerge = crl::time(5000);
 constexpr auto kMaxPending = 4096;
@@ -91,14 +98,15 @@ constexpr auto kRpcErrorId = std::uint32_t(0x2144ca19U);
 constexpr auto kMaxWatched = 512;
 constexpr auto kMaxPeekSize = qint64(1024 * 1024);
 constexpr auto kMaxStampedFiles = 1024;
-constexpr auto kMaxLogLines = 2000;
-constexpr auto kMaxStructuredLines = 200;
+constexpr auto kMaxLogLines = ::Platform::IsMobile() ? 500 : 2000;
+constexpr auto kMaxStructuredLines = ::Platform::IsMobile() ? 50 : 200;
 constexpr auto kMaxUpdateSize = qint64(1024 * 1024);
 constexpr auto kTransferTimeout = 30 * 1000;
 constexpr auto kUpdatesFirstDelay = crl::time(60 * 1000);
 constexpr auto kUpdatesInterval = crl::time(6 * 60 * 60 * 1000);
 constexpr auto kUpdatesThrottle = crl::time(60 * 1000);
 
+bool AllTurnedOff = false;
 int Sending = 0;
 int Resending = 0;
 
@@ -909,6 +917,8 @@ public:
 	[[nodiscard]] static Host *Find(not_null<Main::Session*> session);
 	[[nodiscard]] static Host *App();
 	static void RefreshAll();
+	static void TurnOffAll();
+	static void RefreshShortcut();
 	[[nodiscard]] bool has(const QString &id) const;
 	[[nodiscard]] std::unique_ptr<Instance> attach(
 		not_null<Instance*> app,
@@ -949,6 +959,7 @@ public:
 		DocumentData *document,
 		PhotoData *photo,
 		std::optional<MsgId> localMessageId);
+	[[nodiscard]] bool holding(PeerId peerId) const;
 	[[nodiscard]] bool interceptsDrops() const;
 	[[nodiscard]] bool rewritesResults(std::string_view method) const;
 	void interceptDrop(
@@ -1049,6 +1060,7 @@ public:
 
 	[[nodiscard]] std::vector<ScriptState> scripts() const;
 	void setEnabled(const QString &id, bool enabled);
+	void whenStarted(const QString &id, Fn<void()> done);
 	void approve(const QString &id);
 	void reload(const QString &id);
 	void evaluate(
@@ -1109,6 +1121,7 @@ private:
 		QStringList declared;
 		Stamps metaStamps;
 		bool approval = false;
+		bool starting = false;
 		crl::time toasted = 0;
 	};
 
@@ -1130,6 +1143,16 @@ private:
 	void poll();
 	void watch(const std::vector<ScriptFile> &files);
 	void start(Entry &entry, bool interactive);
+	void startNow(Entry &entry, bool interactive);
+	void startLater(Entry &entry, bool interactive);
+	void startWaiting();
+	void started(const QString &id);
+	void reset(Entry &entry);
+	void turnOff(const QString &id, const QString &reason);
+	[[nodiscard]] ScriptStorage *offStorage(const QString &id);
+	void turnOffBlamed();
+	void turnOffAll();
+	[[nodiscard]] Entry *find(const QString &id);
 	void notify(const QString &id, const QString &text);
 	void append(
 		const QString &id,
@@ -1144,7 +1167,7 @@ private:
 		QByteArray values);
 	[[nodiscard]] Fn<void(LogLevel, QString, QString, QByteArray)> outputFor(
 		const QString &id);
-	void failed(const QString &id);
+	void failed(const QString &id, TurnedOff why);
 	void prune();
 	[[nodiscard]] Instance *instanceOf(const QString &script) const;
 	void step(
@@ -1192,6 +1215,7 @@ private:
 	[[nodiscard]] quint64 owner() const;
 	void read();
 	void write() const;
+	void shortcutChanged() const;
 
 	Main::Session *const _session = nullptr;
 	MTP::Instance *const _mtp = nullptr;
@@ -1199,6 +1223,9 @@ private:
 	std::vector<Attached> _attached;
 	std::vector<Entry> _entries;
 	base::flat_map<QString, QStringList> _grants;
+	std::deque<std::pair<QString, bool>> _starts;
+	base::flat_map<QString, std::vector<Fn<void()>>> _whenStarted;
+	base::Timer _startTimer;
 	base::flat_set<mtpRequestId> _listened;
 	base::flat_set<mtpRequestId> _held;
 	std::deque<QueuedUpdate> _updates;
@@ -1219,6 +1246,7 @@ Host::Host(Main::Session *session)
 : _session(session)
 , _mtp(session ? &session->mtp() : nullptr)
 , _storage(session)
+, _startTimer([=] { startWaiting(); })
 , _refreshTimer([=] { refresh(); })
 , _pollTimer([=] { poll(); }) {
 	if (_mtp) {
@@ -1229,14 +1257,29 @@ Host::Host(Main::Session *session)
 		AppHost() = this;
 	}
 	read();
+	if constexpr (::Platform::IsMobile()) {
+		turnOffBlamed();
+		shortcutChanged();
+	}
 	Folder().changes.events() | rpl::on_next([=] {
 		refresh();
 	}, _lifetime);
 	refresh();
-	_pollTimer.callEach(kPollInterval);
+	if constexpr (::Platform::IsMobile()) {
+		ScriptsResumed() | rpl::on_next([=] {
+			scheduleRefresh();
+		}, _lifetime);
+	} else {
+		_pollTimer.callEach(kPollInterval);
+	}
 }
 
 Host::~Host() {
+	if constexpr (::Platform::IsMobile()) {
+		if (Core::IsAppLaunched() && !Core::Quitting()) {
+			crl::on_main(&Core::App(), [] { RefreshShortcut(); });
+		}
+	}
 	if (_mtp) {
 		Registry().remove(_mtp);
 	} else if (AppHost() == this) {
@@ -1362,6 +1405,36 @@ void Host::RefreshAll() {
 	Folder().changes.fire({});
 }
 
+void Host::RefreshShortcut() {
+	if constexpr (::Platform::IsMobile()) {
+		const auto app = AppHost();
+		const auto enabled = (app && !app->_grants.empty())
+			|| ranges::any_of(Registry(), [](const auto &pair) {
+				return !pair.second->_grants.empty();
+			});
+		::Platform::SetScriptsOffShortcut(enabled
+			? Lower(u"Turn off scripts"_q)
+			: QString());
+	}
+}
+
+void Host::shortcutChanged() const {
+	if (!_grants.empty()) {
+		RefreshShortcut();
+	} else {
+		crl::on_main([] { RefreshShortcut(); });
+	}
+}
+
+void Host::TurnOffAll() {
+	for (const auto &[mtp, host] : Registry()) {
+		host->turnOffAll();
+	}
+	if (const auto host = AppHost()) {
+		host->turnOffAll();
+	}
+}
+
 QString Host::directory() const {
 	if (!_session) {
 		return cWorkingDir() + u"tdata/"_q;
@@ -1428,6 +1501,7 @@ void Host::read() {
 }
 
 void Host::write() const {
+	shortcutChanged();
 	const auto key = this->key();
 	if (!key) {
 		return;
@@ -1548,14 +1622,16 @@ void Host::refresh() {
 	_entries = std::move(entries);
 	for (auto &entry : _entries) {
 		if (!_grants.contains(entry.file.id)) {
-			entry.instance = nullptr;
-			entry.error = QString();
-			entry.approval = false;
-			entry.requested = QStringList();
+			const auto off = offStorage(entry.file.id);
+			const auto reason = off ? off->find(kOffReason) : nullptr;
+			reset(entry);
+			entry.error = reason ? QString::fromUtf8(*reason) : QString();
 			entry.stamps = Stamps();
 			if (entry.metaStamps.empty() || Changed(entry.metaStamps)) {
 				peek(entry);
 			}
+		} else if (entry.starting) {
+			continue;
 		} else if (Changed(entry.stamps)
 			|| (!entry.instance
 				&& entry.error.isEmpty()
@@ -1567,16 +1643,154 @@ void Host::refresh() {
 			}
 		}
 	}
-	watch(files);
+	if constexpr (!::Platform::IsMobile()) {
+		watch(files);
+	}
 	_changes.fire({});
 }
 
-void Host::start(Entry &entry, bool interactive) {
+Host::Entry *Host::find(const QString &id) {
+	const auto i = ranges::find(_entries, id, [](const Entry &e) {
+		return e.file.id;
+	});
+	return (i != end(_entries)) ? &*i : nullptr;
+}
+
+void Host::reset(Entry &entry) {
 	entry.instance = nullptr;
 	entry.error = QString();
 	entry.approval = false;
+	entry.starting = false;
 	entry.requested = QStringList();
+}
+
+void Host::start(Entry &entry, bool interactive) {
+	if (!_starts.empty() || ScriptTimeWait() > 0) {
+		startLater(entry, interactive);
+	} else {
+		startNow(entry, interactive);
+	}
+}
+
+void Host::startLater(Entry &entry, bool interactive) {
 	const auto id = entry.file.id;
+	reset(entry);
+	entry.starting = true;
+	if (!ranges::contains(_starts, id, &std::pair<QString, bool>::first)) {
+		_starts.emplace_back(id, interactive);
+	}
+	if (!_startTimer.isActive()) {
+		_startTimer.callOnce(ScriptTimeWait());
+	}
+}
+
+void Host::startWaiting() {
+	while (!_starts.empty()) {
+		if (const auto wait = ScriptTimeWait()) {
+			_startTimer.callOnce(wait);
+			return;
+		}
+		const auto [id, interactive] = _starts.front();
+		_starts.pop_front();
+		const auto entry = find(id);
+		if (!entry || !entry->starting) {
+			continue;
+		}
+		startNow(*entry, interactive);
+		_changes.fire({});
+		started(id);
+		if (!_starts.empty()) {
+			_startTimer.callOnce(kStartGap);
+		}
+		return;
+	}
+}
+
+void Host::whenStarted(const QString &id, Fn<void()> done) {
+	const auto entry = find(id);
+	if (entry && entry->starting) {
+		_whenStarted[id].push_back(std::move(done));
+	} else {
+		done();
+	}
+}
+
+void Host::started(const QString &id) {
+	const auto entry = find(id);
+	if (entry && entry->starting) {
+		return;
+	}
+	for (const auto &done : _whenStarted.take(id).value_or(
+			std::vector<Fn<void()>>())) {
+		done();
+	}
+}
+
+void Host::turnOff(const QString &id, const QString &reason) {
+	if (const auto off = offStorage(id)) {
+		[[maybe_unused]] const auto set = off->set(
+			kOffReason,
+			reason.toUtf8());
+	}
+	_grants.remove(id);
+	write();
+}
+
+ScriptStorage *Host::offStorage(const QString &id) {
+	return ::Platform::IsMobile()
+		? _storage.storage(id + u"\n#off"_q).get()
+		: nullptr;
+}
+
+void Host::turnOffBlamed() {
+	auto reasons = std::vector<std::pair<QString, QString>>();
+	for (const auto &[id, granted] : base::duplicate(_grants)) {
+		const auto blame = TakeScriptBlame(ScriptGuardKey(owner(), id));
+		if (AllTurnedOff || blame != ScriptBlame::None) {
+			reasons.emplace_back(id, AllTurnedOff
+				? Lower(u"Turned off from the home screen."_q)
+				: (blame == ScriptBlame::Running)
+				? Lower(u"Turned off, tele closed unexpectedly while "
+					"this script was running."_q)
+				: (blame == ScriptBlame::Starting)
+				? Lower(u"Turned off, tele closed unexpectedly soon after "
+					"this script started."_q)
+				: Lower(u"Turned off, tele closed unexpectedly twice "
+					"in a row. Turn your scripts on one by one."_q));
+		}
+	}
+	for (const auto &[id, reason] : reasons) {
+		turnOff(id, reason);
+		notify(id, Lower(u"Script %1: %2"_q).arg(
+			QFileInfo(id).completeBaseName(),
+			reason));
+	}
+}
+
+void Host::turnOffAll() {
+	const auto reason = Lower(u"Turned off from the home screen."_q);
+	for (const auto &[id, granted] : base::duplicate(_grants)) {
+		turnOff(id, reason);
+		if (const auto entry = find(id)) {
+			reset(*entry);
+			entry->error = reason;
+		}
+	}
+	_changes.fire({});
+}
+
+void Host::startNow(Entry &entry, bool interactive) {
+	reset(entry);
+	const auto id = entry.file.id;
+	const auto guard = ScriptGuardKey(owner(), id);
+	GuardScriptStart(guard);
+	const auto outer = EnterGuardedScript(guard);
+	const auto left = gsl::finally([&] {
+		LeaveGuardedScript(outer);
+		if (!entry.instance) {
+			ForgetScriptStart(guard);
+		}
+	});
 	const auto unmet = TeleRequirementError(
 		PeekScript(entry.file.entry).meta.tele);
 	if (!unmet.isEmpty()) {
@@ -1592,12 +1806,28 @@ void Host::start(Entry &entry, bool interactive) {
 		_storage.storage(id),
 		_storage.storage(id + u"\n#local"_q),
 		outputFor(id),
-		[=] { failed(id); });
+		[=](TurnedOff why) { failed(id, why); });
+	instance->setGuardKey(guard);
 	instance->setChangedCallback(crl::guard(this, [=] {
 		_changes.fire({});
 	}));
 	const auto loaded = instance->load();
 	entry.stamps = Collect(entry.file, instance->files());
+	if (auto waiting = instance->waiting()) {
+		if (entry.name.isEmpty()) {
+			peek(entry);
+		}
+		entry.starting = true;
+		StripLater(std::move(*waiting), crl::guard(this, [=] {
+			const auto entry = find(id);
+			if (entry && entry->starting) {
+				start(*entry, interactive);
+				_changes.fire({});
+				started(id);
+			}
+		}));
+		return;
+	}
 	remember(entry, instance.get());
 	if (loaded) {
 		auto ignored = QString();
@@ -1626,6 +1856,10 @@ void Host::start(Entry &entry, bool interactive) {
 		entry.instance = std::move(instance);
 	} else {
 		entry.error = instance->error();
+		if (::Platform::IsMobile() && instance->overran()) {
+			entry.error = Lower(u"Turned off, it took too long to start."_q);
+			turnOff(id, entry.error);
+		}
 		LOG(("script %1: can't start: %2").arg(id, entry.error));
 		append(id, LogLevel::Fault, u"can't start: "_q + entry.error);
 		notify(id, Lower(u"Script %1: %2"_q).arg(
@@ -1805,7 +2039,7 @@ void Host::notify(const QString &id, const QString &text) {
 	});
 }
 
-void Host::failed(const QString &id) {
+void Host::failed(const QString &id, TurnedOff why) {
 	crl::on_main(this, [=] {
 		const auto i = ranges::find(_entries, id, [](const Entry &e) {
 			return e.file.id;
@@ -1815,11 +2049,18 @@ void Host::failed(const QString &id) {
 		}
 		const auto name = i->instance->name();
 		i->instance = nullptr;
-		i->error = Lower(u"Turned off after failing 5 times in a row."_q);
+		i->error = (why == TurnedOff::Busy)
+			? Lower(u"Turned off, it kept tele busy for too long."_q)
+			: (why == TurnedOff::Windows)
+			? Lower(u"Turned off, it kept opening windows."_q)
+			: Lower(u"Turned off after failing 5 times in a row."_q);
 		i->toasted = 0;
-		_grants.remove(id);
-		write();
-		notify(id, Lower(u"Script %1 kept failing and was turned off."_q
+		turnOff(id, i->error);
+		notify(id, ((why == TurnedOff::Busy)
+			? Lower(u"Script %1 kept tele busy and was turned off."_q)
+			: (why == TurnedOff::Windows)
+			? Lower(u"Script %1 kept opening windows and was turned off."_q)
+			: Lower(u"Script %1 kept failing and was turned off."_q)
 		).arg(name));
 		_changes.fire({});
 	});
@@ -1986,6 +2227,9 @@ void Host::setEnabled(const QString &id, bool enabled) {
 	if (enabled == _grants.contains(id)) {
 		return;
 	}
+	if (const auto off = offStorage(id)) {
+		off->remove(kOffReason);
+	}
 	if (enabled) {
 		_grants.emplace(id, QStringList());
 	} else {
@@ -2000,10 +2244,8 @@ void Host::setEnabled(const QString &id, bool enabled) {
 			i->toasted = 0;
 			start(*i, true);
 		} else {
-			i->instance = nullptr;
-			i->error = QString();
-			i->approval = false;
-			i->requested = QStringList();
+			reset(*i);
+			_whenStarted.remove(id);
 		}
 	}
 	_changes.fire({});
@@ -2524,9 +2766,12 @@ bool Host::holds(not_null<PeerData*> peer, const QString &kind) const {
 	if (Resending > 0 || Secret::IsSecretPeer(peer)) {
 		return false;
 	}
-	const auto i = _sends.find(peer->id);
-	return (i != end(_sends) && !i->second.empty())
-		|| !senders(kind).empty();
+	return holding(peer->id) || !senders(kind).empty();
+}
+
+bool Host::holding(PeerId peerId) const {
+	const auto i = _sends.find(peerId);
+	return (i != end(_sends)) && !i->second.empty();
 }
 
 void Host::hold(PeerId peerId, std::shared_ptr<HeldSend> held) {
@@ -3043,6 +3288,11 @@ bool ChooseScriptCommand(
 		FieldSetter(field));
 }
 
+bool ScriptsHoldSend(not_null<Main::Session*> session, PeerId peerId) {
+	const auto host = Host::Find(session);
+	return host && host->holding(peerId);
+}
+
 bool InterceptSendMessage(
 		not_null<Main::Session*> session,
 		const Api::MessageToSend &message,
@@ -3517,6 +3767,10 @@ void SetupScripts(not_null<Main::Session*> session) {
 }
 
 void StartAppScripts(rpl::lifetime &lifetime) {
+	StartScriptsPause(lifetime);
+	if constexpr (::Platform::IsMobile()) {
+		Lang::Updated() | rpl::on_next(Host::RefreshShortcut, lifetime);
+	}
 	auto &domain = Core::App().domain();
 	domain.activeValue(
 	) | rpl::to_empty | rpl::filter([&domain] {
@@ -3532,6 +3786,15 @@ void FinishAppScripts() {
 	auto &state = AppScriptsState();
 	state.host = nullptr;
 	state.updates = nullptr;
+	FinishScriptGuard();
+}
+
+void TurnOffAllScripts() {
+	LOG(("Scripts: turning all of them off from the home screen."));
+	AllTurnedOff = true;
+	if (Core::IsAppLaunched()) {
+		crl::on_main(&Core::App(), [] { Host::TurnOffAll(); });
+	}
 }
 
 std::unique_ptr<Instance> AttachAppScript(
@@ -3554,7 +3817,9 @@ QString DefaultScriptsFolder() {
 
 QString ScriptsFolder() {
 	const auto &value = Folder().value;
-	return value.isEmpty() ? DefaultScriptsFolder() : WithSlash(value);
+	return (value.isEmpty() || ::Platform::IsMobile())
+		? DefaultScriptsFolder()
+		: WithSlash(value);
 }
 
 void SetScriptsFolder(const QString &path) {
@@ -3656,6 +3921,14 @@ void RescanScripts(not_null<Main::Session*> session) {
 	}
 }
 
+void ScriptFilesChanged() {
+	if constexpr (::Platform::IsMobile()) {
+		crl::on_main([] {
+			Folder().changes.fire({});
+		});
+	}
+}
+
 void ReloadScript(not_null<Main::Session*> session, const QString &id) {
 	if (const auto host = HostFor(session, id)) {
 		host->reload(id);
@@ -3674,6 +3947,15 @@ void EvaluateInScript(
 		host->evaluate(target, code, std::move(done));
 	} else {
 		done(false, Lower(u"Scripts aren't available."_q), {});
+	}
+}
+
+void WhenScriptStarted(
+		not_null<Main::Session*> session,
+		const QString &id,
+		Fn<void()> done) {
+	if (const auto host = HostFor(session, id)) {
+		host->whenStarted(id, std::move(done));
 	}
 }
 

@@ -517,7 +517,7 @@ void AddDocumentActions(
 	}
 	if (!document->filepath(true).isEmpty()) {
 		menu->addAction(
-			(Platform::IsIOS()
+			(Platform::IsMobile()
 				? Tele::Mobile::ShowInFolderText()
 				: Platform::IsMac()
 				? tr::lng_context_show_in_finder(tr::now)
@@ -2252,7 +2252,7 @@ void CopyPostLink(
 		}
 		return channel->hasUsername();
 	}();
-	if (isPublicLink && !videoTimestamp && !Platform::IsIOS()) {
+	if (isPublicLink && !videoTimestamp && !Platform::IsMobile()) {
 		show->showToast({
 			.text = tr::lng_channel_public_link_copied(
 				tr::now, tr::bold

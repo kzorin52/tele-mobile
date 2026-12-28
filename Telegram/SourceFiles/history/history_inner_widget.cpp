@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
 #include "tgw/tgw_touch.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/accessible/ui_accessible_item.h"
 #include "ui/boxes/edit_factcheck_box.h"
 #include "ui/controls/delete_message_context_action.h"
@@ -135,8 +136,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/mobile/mobile_texts.h"
 #include "tele/mobile/touch_input.h"
+#include "tele/mobile/touch_hold.h"
+#include "tele/mobile/touch_select.h"
+#include "tele/mobile/touch_tap.h"
 #include "tele/mobile/touch_text.h"
 #include "tele/tele_sticker_zip.h"
 #include "tele/scripting/tele_script_local.h"
@@ -484,6 +489,8 @@ HistoryInner::HistoryInner(
 	Assert(_theme != nullptr);
 
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	setupTouchSelection();
+	setupTouchTap();
 	setupTouchText();
 
 	refreshAboutView();
@@ -766,10 +773,11 @@ void HistoryInner::setupSwipeReplyAndBack() {
 				int itembottom) {
 			if ((position.y() < itemtop)
 				|| (position.y() > itembottom)
-				|| (!view->data()->isRegular()
-					&& (!view->data()->isEphemeral()
-						|| view->data()->out()))
-				|| view->data()->isService()) {
+				|| (!Ui::PhoneMode()
+					&& ((!view->data()->isRegular()
+						&& (!view->data()->isEphemeral()
+							|| view->data()->out()))
+						|| view->data()->isService()))) {
 				return true;
 			}
 			result = view->canConsumeHorizontalScroll(
@@ -779,6 +787,21 @@ void HistoryInner::setupSwipeReplyAndBack() {
 		});
 		return result;
 	};
+
+	Tele::Mobile::RegisterHorizontal(this, [=](
+			Tele::Mobile::DragRequest request) {
+		using Use = Tele::Mobile::HorizontalUse;
+		if (canConsumeHorizontalScroll(
+				mapFromGlobal(request.global),
+				request.toRight ? 1 : -1)) {
+			return Use::Center;
+		}
+		mouseActionUpdate(request.global);
+		return dynamic_cast<VoiceSeekClickHandler*>(
+			ClickHandler::getActive().get())
+			? Use::Center
+			: Use::None;
+	});
 
 	auto init = [=, show = _controller->uiShow()](
 			Ui::Controls::SwipeHandlerInitData data) {
@@ -846,6 +869,7 @@ void HistoryInner::setupSwipeReplyAndBack() {
 			const auto viewItemId = view->data()->fullId();
 			const auto itemId = item->fullId();
 			result.msgBareId = viewItemId.msg.bare;
+			Ui::Controls::ApplyPhoneReplySwipe(result, view->data()->out());
 			result.callback = [=] {
 				const auto still = show->session().data().message(viewItemId);
 				auto selected = still
@@ -2171,6 +2195,8 @@ void HistoryInner::onTouchScrollTimer() {
 			_touchTime += elapsed;
 		}
 		touchDeaccelerate(elapsed);
+	} else {
+		_touchScrollTimer.cancel();
 	}
 }
 
@@ -2208,6 +2234,116 @@ void HistoryInner::touchDeaccelerate(int32 elapsed) {
 		: std::min(0, y + elapsed));
 }
 
+void HistoryInner::setupTouchTap() {
+	_touchTap = std::make_unique<Tele::Mobile::MessageTap>([=](QPoint global) {
+		const auto bridge = Tgw::TouchBridge();
+		const auto weak = base::make_weak(this);
+		const auto delayed = !_touchInProgress && _touchTapDelayed;
+		mouseActionStart(global, Qt::LeftButton, true);
+		const auto dismiss = Tele::Mobile::Enabled()
+			&& !ClickHandler::getPressed();
+		mouseActionFinish(global, Qt::LeftButton, true);
+		if (dismiss) {
+			Tele::Mobile::DismissInput();
+		}
+		if (weak && delayed) {
+			Ui::SendTouchLeave(this);
+		}
+	}, [=](QPoint global) {
+		const auto bridge = Tgw::TouchBridge();
+		if (const auto view = Element::Moused()) {
+			mouseActionCancel();
+			performQuickAction(view);
+		}
+	});
+}
+
+HistoryView::Element *HistoryInner::touchedView(int y) {
+	auto result = (Element*)nullptr;
+	enumerateItems<EnumItemsDirection::BottomToTop>([&](
+			not_null<Element*> view,
+			int itemtop,
+			int itembottom) {
+		if (y >= itemtop && y < itembottom) {
+			result = view;
+			return false;
+		}
+		return true;
+	});
+	return result;
+}
+
+void HistoryInner::setupTouchSelection() {
+	_touchSelection = std::make_unique<Tele::Mobile::TouchSelection>(
+		Tele::Mobile::TouchSelection::Args{
+		.list = this,
+		.itemAt = [=](int y) {
+			const auto view = touchedView(y);
+			return view ? view->data().get() : nullptr;
+		},
+		.selected = [=](not_null<HistoryItem*> item) {
+			return isSelectedAsGroup(&_selected, item);
+		},
+		.toggle = [=](not_null<HistoryItem*> item, bool selected) {
+			const auto action = selected
+				? SelectAction::Select
+				: SelectAction::Deselect;
+			changeSelectionAsGroup(&_selected, item, action);
+			_widget->updateTopBarSelection();
+			update();
+		},
+		.resolve = [=](FullMsgId id) {
+			return session().data().message(id);
+		},
+	});
+}
+
+void HistoryInner::updateTouchSelection() {
+	if (!_touchSelection->active()) {
+		return;
+	}
+	_touchSelection->update(_touchPos, _visibleAreaTop, _visibleAreaBottom);
+	const auto zone = Tele::Mobile::TouchSelection::ScrollZone();
+	_selectScroll.checkDeltaScroll(
+		mapFromGlobal(_touchPos),
+		_visibleAreaTop + zone,
+		_visibleAreaBottom - zone);
+}
+
+void HistoryInner::pressTouched() {
+	if (!Tele::Mobile::Enabled()) {
+		return;
+	}
+	const auto point = mapFromGlobal(_touchPos);
+	if (const auto view = touchedView(point.y())) {
+		const auto itemId = view->data()->fullId();
+		const auto repaint = crl::guard(this, [=] {
+			if (const auto item = session().data().message(itemId)) {
+				if (const auto view = viewByItem(item)) {
+					repaintItem(view);
+				}
+			}
+		});
+		Tele::Mobile::PressHold(
+			view,
+			view->innerGeometry().width(),
+			repaint);
+	}
+}
+
+void HistoryInner::touchTapped(QPoint global) {
+	if (Tele::Mobile::Enabled()) {
+		mouseActionUpdate(global);
+	}
+	const auto view = Element::Moused();
+	_touchTapDelayed = view
+		&& !inSelectionMode().inSelectionMode
+		&& !_emptyPainter
+		&& !hasSelectedText()
+		&& Tele::Mobile::WaitsForSecondTap(view, ClickHandler::getActive());
+	_touchTap->end(global, _touchTapDelayed);
+}
+
 bool HistoryInner::startTouchSeek() {
 	const auto delta = _touchPos - _touchStart;
 	if (!Tele::Mobile::Enabled()
@@ -2242,6 +2378,10 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		_touchMaybeSelecting = false;
 		mouseActionCancel();
 		_widgetTouch->cancel();
+		_touchTap->cancel();
+		if (_touchSelection->finish()) {
+			_selectScroll.cancel();
+		}
 		_touchElastic.finish(true);
 		return;
 	}
@@ -2277,11 +2417,13 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 			_touchScroll = false;
 			if (!_widgetTouch->begin(_touchPos)) {
 				_touchMaybeSelecting = true;
-				_touchSelectTimer.callOnce(QApplication::startDragTime());
+				_touchSelectTimer.callOnce(Tele::Mobile::HoldTime());
+				pressTouched();
 			}
 		}
 		_touchSelect = _touchSeek = false;
 		_touchStart = _touchPrevPos = _touchPos;
+		_touchTap->begin(_touchPos);
 	} break;
 
 	case QEvent::TouchUpdate: {
@@ -2291,6 +2433,8 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		const auto widget = _widgetTouch->update(_touchPos);
 		if (widget == false) {
 			return;
+		} else if (_touchSelection->active()) {
+			updateTouchSelection();
 		} else if (_touchSelect || _touchSeek) {
 			mouseActionUpdate(_touchPos);
 		} else if (!_touchScroll
@@ -2298,6 +2442,10 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 				>= QApplication::startDragDistance())) {
 			_touchSelectTimer.cancel();
 			if (startTouchSeek()) {
+				return;
+			} else if (inSelectionMode().inSelectionMode
+				&& _touchSelection->start(_touchStart, _touchPos)) {
+				updateTouchSelection();
 				return;
 			}
 			_touchMaybeSelecting = false;
@@ -2329,7 +2477,9 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		auto weak = base::make_weak(this);
 		const auto widget = _widgetTouch->end(_touchPos);
 		_touchScroll = widget.value_or(_touchScroll);
-		if (base::take(_touchSeek)) {
+		if (_touchSelection->finish()) {
+			_selectScroll.cancel();
+		} else if (base::take(_touchSeek)) {
 			mouseActionFinish(_touchPos, Qt::LeftButton, true);
 		} else if (_touchSelect) {
 			if (notMoved || _touchMaybeSelecting.current()) {
@@ -2366,13 +2516,7 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 				_touchPrevPosValid = false;
 			}
 		} else if (notMoved && !widget) { // One short tap is like left mouse click.
-			mouseActionStart(_touchPos, Qt::LeftButton, true);
-			const auto dismiss = Tele::Mobile::Enabled()
-				&& !ClickHandler::getPressed();
-			mouseActionFinish(_touchPos, Qt::LeftButton, true);
-			if (dismiss) {
-				Tele::Mobile::DismissInput();
-			}
+			touchTapped(_touchPos);
 		}
 		if (weak) {
 			_touchSelectTimer.cancel();
@@ -3031,16 +3175,20 @@ void HistoryInner::mouseDoubleClickEvent(QMouseEvent *e) {
 		&& e->button() == Qt::LeftButton) {
 		if (const auto view = Element::Moused()) {
 			mouseActionCancel();
-			switch (HistoryView::CurrentQuickAction()) {
-			case HistoryView::DoubleClickQuickAction::Reply: {
-				_widget->replyToMessage(view->data());
-			} break;
-			case HistoryView::DoubleClickQuickAction::React: {
-				toggleFavoriteReaction(view);
-			} break;
-			default: break;
-			}
+			performQuickAction(view);
 		}
+	}
+}
+
+void HistoryInner::performQuickAction(not_null<Element*> view) {
+	switch (HistoryView::CurrentQuickAction()) {
+	case HistoryView::DoubleClickQuickAction::Reply: {
+		_widget->replyToMessage(view->data());
+	} break;
+	case HistoryView::DoubleClickQuickAction::React: {
+		toggleFavoriteReaction(view);
+	} break;
+	default: break;
 	}
 }
 
@@ -3436,7 +3584,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}
 		}
 		if (!document->filepath(true).isEmpty()) {
-			_menu->addAction(Platform::IsIOS() ? Tele::Mobile::ShowInFolderText() : Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
+			_menu->addAction(Platform::IsMobile() ? Tele::Mobile::ShowInFolderText() : Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
 				showContextInFolder(document);
 			}, &st::menuIconShowInFolder);
 		}
@@ -5018,6 +5166,7 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	_visibleAreaBottom = bottom;
 	markReadMetricsStale();
 	const auto visibleAreaHeight = bottom - top;
+	updateTouchSelection();
 
 	// if history has pending resize events we should not update scrollTopItem
 	if (hasPendingResizedItems()) {

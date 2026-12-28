@@ -487,6 +487,41 @@ void ForceRefreshDictionaries(
 	}));
 }
 
+void StartSystemLanguages(rpl::lifetime &lifetime) {
+	const auto settings = &Core::App().settings();
+	const auto update = [=] {
+		Platform::Spellchecker::UpdateLanguages(
+			settings->spellcheckerEnabled()
+				? settings->dictionariesEnabled()
+				: std::vector<int>());
+	};
+	update();
+	if (settings->dictionariesEnabled().empty()) {
+		auto languages = std::vector<int>();
+		for (const auto &name : QLocale::system().uiLanguages()) {
+			const auto locale = QLocale(name);
+			for (const auto id : {
+					LanguageFromLocale(locale),
+					int(locale.language()) }) {
+				if (IsSystemDictionary(id)) {
+					if (!ranges::contains(languages, id)) {
+						languages.push_back(id);
+					}
+					break;
+				}
+			}
+		}
+		if (!languages.empty()) {
+			settings->setDictionariesEnabled(std::move(languages));
+			Core::App().saveSettingsDelayed();
+		}
+	}
+	rpl::merge(
+		settings->dictionariesEnabledChanges() | rpl::to_empty,
+		settings->spellcheckerEnabledChanges() | rpl::to_empty
+	) | rpl::on_next(update, lifetime);
+}
+
 void AddExceptions() {
 	const auto exceptions = ranges::views::all(
 		kExceptions
@@ -571,7 +606,9 @@ std::vector<Dict> DictionariesFromSystem() {
 }
 
 void RefreshDictionariesManifest(not_null<Main::Session*> session) {
-	StartManifestRefresh(session);
+	if (!OnlySystemDictionaries()) {
+		StartManifestRefresh(session);
+	}
 }
 
 int64 GetDownloadSize(int id) {
@@ -641,6 +678,10 @@ bool IsSystemDictionary(int langId) {
 		SystemDictionaryId);
 }
 
+bool OnlySystemDictionaries() {
+	return Platform::IsMobile();
+}
+
 bool DictionaryExists(int langId) {
 	return DictionaryDownloaded(langId) || IsSystemDictionary(langId);
 }
@@ -662,7 +703,8 @@ bool RemoveDictionary(int langId) {
 
 rpl::producer<QString> ButtonManageDictsState(
 		not_null<Main::Session*> session) {
-	if (Platform::Spellchecker::IsSystemSpellchecker()) {
+	if (Platform::Spellchecker::IsSystemSpellchecker()
+		&& !OnlySystemDictionaries()) {
 		return rpl::single(QString());
 	}
 	const auto computeString = [=] {
@@ -748,6 +790,9 @@ void Start(not_null<Main::Session*> session) {
 	MigrateDictionaryIds();
 
 	if (Platform::Spellchecker::IsSystemSpellchecker()) {
+		if (OnlySystemDictionaries()) {
+			StartSystemLanguages(lifetime);
+		}
 		Spellchecker::SupportedScriptsChanged()
 		| rpl::take(1)
 		| rpl::on_next(AddExceptions, lifetime);

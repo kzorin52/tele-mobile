@@ -11,7 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/options.h"
 #include "logs.h"
 
-#if !defined Q_OS_WIN && !defined Q_OS_DARWIN
+#if !defined Q_OS_WIN && !defined Q_OS_DARWIN && !defined Q_OS_ANDROID
 #include "base/platform/linux/base_linux_library.h"
 #include <deque>
 #endif // !Q_OS_WIN && !Q_OS_DARWIN
@@ -31,7 +31,7 @@ extern "C" {
 #include <libavutil/display.h>
 } // extern "C"
 
-#if !defined Q_OS_WIN && !defined Q_OS_DARWIN
+#if !defined Q_OS_WIN && !defined Q_OS_DARWIN && !defined Q_OS_ANDROID
 extern "C" {
 void _libvdpau_so_tramp_resolve_all(void) __attribute__((weak));
 void _libva_drm_so_tramp_resolve_all(void) __attribute__((weak));
@@ -166,7 +166,7 @@ void PremultiplyLine(uchar *dst, const uchar *src, int intsCount) {
 #endif // !DESKTOP_APP_DISABLE_PRIVATE_QT_API && QT_STATIC
 }
 
-#if !defined Q_OS_WIN && !defined Q_OS_DARWIN
+#if !defined Q_OS_WIN && !defined Q_OS_DARWIN && !defined Q_OS_ANDROID
 [[nodiscard]] auto CheckHwLibs() {
 	auto list = std::deque{
 		AV_PIX_FMT_CUDA,
@@ -206,7 +206,9 @@ void PremultiplyLine(uchar *dst, const uchar *src, int intsCount) {
 		AV_PIX_FMT_VIDEOTOOLBOX,
 #endif // Q_OS_WIN || Q_OS_DARWIN
 	};
-#else // Q_OS_WIN || Q_OS_DARWIN
+#elif defined Q_OS_ANDROID // Q_OS_WIN || Q_OS_DARWIN
+	static const auto list = std::array<AVPixelFormat, 0>();
+#else // Q_OS_WIN || Q_OS_DARWIN || Q_OS_ANDROID
 	static const auto list = CheckHwLibs();
 #endif // !Q_OS_WIN && !Q_OS_DARWIN
 	return list;

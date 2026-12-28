@@ -30,6 +30,7 @@ struct SwipeHandlerFinishData {
 	bool keepRatioWithinRange = false;
 	bool provideReachOutRatio = false;
 	bool updateBeforeFinish = false;
+	bool rubberBand = false;
 };
 
 struct SwipeHandoff {
@@ -55,6 +56,8 @@ struct SwipeHandlerArgs {
 };
 
 void SetupSwipeHandler(SwipeHandlerArgs &&args);
+
+void ApplyPhoneReplySwipe(SwipeHandlerFinishData &data, bool out);
 
 [[nodiscard]] SwipeBackResult SetupSwipeBack(
 	not_null<Ui::RpWidget*> widget,

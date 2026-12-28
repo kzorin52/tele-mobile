@@ -445,6 +445,9 @@ public:
 		Api::SendOptions options);
 
 	void cancelLocalItem(not_null<HistoryItem*> item);
+	[[nodiscard]] bool sendingAlbums() const {
+		return !_sendingAlbums.empty();
+	}
 
 	void sendShortcutMessages(
 		not_null<PeerData*> peer,

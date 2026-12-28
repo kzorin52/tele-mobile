@@ -153,6 +153,10 @@ public:
 	virtual void botRefusedVulnerableWebView() = 0;
 	virtual void botClose() = 0;
 
+	virtual bool botDeviceCommand(
+		const QString &command,
+		const QJsonObject &args,
+		Fn<void(QString event, QJsonObject data)> reply) = 0;
 	virtual void botClientEvent(
 		const QString &name,
 		const QJsonObject &data) = 0;
@@ -337,7 +341,10 @@ private:
 
 	using EventData = std::variant<QString, QJsonObject>;
 	void postEvent(const QString &event);
-	void postEvent(const QString &event, EventData data);
+	void postEvent(
+		const QString &event,
+		EventData data,
+		bool initialOriginOnly = false);
 
 	[[nodiscard]] bool allowOpenLink();
 	[[nodiscard]] bool allowClipboardQuery() const;

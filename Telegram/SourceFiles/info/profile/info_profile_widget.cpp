@@ -291,6 +291,13 @@ void Widget::updateTabsStripFloatGeometry() {
 		strip->height());
 }
 
+bool Widget::swipesToPreviousTab(QPoint global) {
+	return swipeTabsFinishData({
+		.cursorPosition = _inner->mapFromGlobal(global),
+		.direction = Qt::RightToLeft,
+	}).callback != nullptr;
+}
+
 auto Widget::swipeTabsFinishData(Ui::Controls::SwipeHandlerInitData data)
 -> Ui::Controls::SwipeHandlerFinishData {
 	const auto host = _inner->tabsHost();

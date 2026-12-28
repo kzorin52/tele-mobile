@@ -9,6 +9,23 @@ function(telegram_add_apple_swift_runtime target_name)
         return()
     endif()
 
+    if (DESKTOP_APP_IOS)
+        execute_process(
+            COMMAND xcrun --find swiftc
+            OUTPUT_VARIABLE swift_compiler
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        get_filename_component(swift_bin_dir "${swift_compiler}" DIRECTORY)
+        target_link_options(${target_name}
+        PRIVATE
+            "-L${CMAKE_OSX_SYSROOT}/usr/lib/swift"
+            "-L${swift_bin_dir}/../lib/swift/${ios_platform_name}"
+            "-Wl,-rpath,/usr/lib/swift"
+        )
+        return()
+    endif()
+
     set(swift_compiler "")
     if (CMAKE_Swift_COMPILER)
         set(swift_compiler "${CMAKE_Swift_COMPILER}")

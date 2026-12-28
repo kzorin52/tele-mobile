@@ -73,6 +73,10 @@ class List;
 struct Content;
 } // namespace Dialogs::Stories
 
+namespace Tele::Mobile {
+struct Drag;
+} // namespace Tele::Mobile
+
 namespace Dialogs {
 
 extern const char kOptionForumHideChatsList[];
@@ -231,6 +235,8 @@ private:
 	void setupStories();
 	void setupAddStory();
 	void setupSwipeBack();
+	void setupPhoneDrags();
+	[[nodiscard]] Tele::Mobile::Drag dragToFilter(bool next);
 	void setupTopBarSuggestions();
 #ifdef _DEBUG
 	void setupTopBarSuggestionTestHotkeys();
@@ -368,6 +374,8 @@ private:
 	std::unique_ptr<HistoryView::ContactStatus> _forumReportBar;
 
 	base::unique_qptr<Ui::RpWidget> _chatFilters;
+	std::vector<QPixmap> _phonePages;
+	QPixmap _phoneSearchPage;
 
 	base::unique_qptr<Ui::SlideWrap<Ui::RpWidget>> _topBarSuggestion;
 	base::unique_qptr<Ui::RpWidget> _topBarSuggestionPlaceholder;

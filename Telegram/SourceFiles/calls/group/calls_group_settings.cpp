@@ -314,6 +314,7 @@ void SettingsBox(
 		Ui::AddSkip(layout);
 	}
 
+#ifndef DESKTOP_APP_MOBILE
 	auto playbackIdWithFallback = Webrtc::DeviceIdValueWithFallback(
 		Core::App().settings().callPlaybackDeviceIdValue(),
 		Core::App().settings().playbackDeviceIdValue());
@@ -332,8 +333,10 @@ void SettingsBox(
 			&st::groupCallCheckbox,
 			&st::groupCallRadio));
 	});
+#endif // !DESKTOP_APP_MOBILE
 
 	if (!rtmp) {
+#ifndef DESKTOP_APP_MOBILE
 		auto captureIdWithFallback = Webrtc::DeviceIdValueWithFallback(
 			Core::App().settings().callCaptureDeviceIdValue(),
 			Core::App().settings().captureDeviceIdValue());
@@ -365,6 +368,7 @@ void SettingsBox(
 				state->micTester->getAndResetLevel(),
 				kMicTestAnimationDuration);
 		});
+#endif // !DESKTOP_APP_MOBILE
 
 		Ui::AddSkip(layout);
 		//Ui::AddDivider(layout);
@@ -852,7 +856,7 @@ void SettingsBox(
 		});
 	}
 
-	if (!rtmp) {
+	if (!rtmp && !Platform::IsMobile()) {
 		box->setShowFinishedCallback([=] {
 			// Means we finished showing the box.
 			crl::on_main(box, [=] {

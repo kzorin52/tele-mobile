@@ -1,10 +1,12 @@
 #include "tele/scripting/tele_script_websocket.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/random.h"
 #include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "tele/scripting/tele_script_instance.h"
 #include "tele/scripting/tele_script_native.h"
+#include "tele/scripting/tele_script_pause.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QTimer>
@@ -22,6 +24,7 @@ constexpr auto kConnectTimeout = crl::time(30000);
 constexpr auto kCloseTimeout = crl::time(5000);
 constexpr auto kMaxMessage = qint64(64) * 1024 * 1024;
 constexpr auto kMaxHead = 64 * 1024;
+constexpr auto kPhoneReadBuffer = qint64(1024 * 1024);
 constexpr auto kMaxReason = 123;
 constexpr auto kAcceptGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -184,6 +187,7 @@ private:
 	bool _upgraded = false;
 	bool _closeSent = false;
 	bool _done = false;
+	rpl::lifetime _resumed;
 
 };
 
@@ -251,6 +255,12 @@ void Socket::start() {
 	QObject::connect(_socket, &QIODevice::readyRead, context, [=] {
 		read();
 	});
+	if constexpr (::Platform::IsMobile()) {
+		_socket->setReadBufferSize(kPhoneReadBuffer);
+		ScriptsResumed() | rpl::on_next([=] {
+			crl::on_main(this, [=] { read(); });
+		}, _resumed);
+	}
 	QObject::connect(
 		_socket,
 		&QAbstractSocket::errorOccurred,
@@ -310,7 +320,7 @@ void Socket::handshake() {
 }
 
 void Socket::read() {
-	if (_done || !_socket) {
+	if (_done || !_socket || ScriptsPaused()) {
 		return;
 	}
 	_incoming.append(_socket->readAll());
@@ -688,7 +698,7 @@ void Socket::finish(
 }
 
 void Socket::emitEvent(Fn<JSValue(JSContext*)> payload) {
-	CallKept(_instance, _callback, std::move(payload), u"WebSocket"_q);
+	PostKept(_instance, _callback, std::move(payload), u"WebSocket"_q);
 }
 
 bool Socket::send(const QByteArray &data, bool text) {

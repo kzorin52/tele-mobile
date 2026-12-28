@@ -159,6 +159,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/item_text_options.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "webrtc/webrtc_environment.h"
 #include "window/window_adaptive.h"
@@ -6242,6 +6243,9 @@ void ComposeControls::updateOuterGeometry(QRect rect) {
 		_tabbedPanel->moveBottomRight(bottom, rect.x() + rect.width());
 	}
 	if (_attachBotsMenu) {
+		if (Ui::PhoneMode()) {
+			_attachBotsMenu->setMaxHeight(std::max(bottom, 1));
+		}
 		_attachBotsMenu->moveToLeft(0, bottom - _attachBotsMenu->height());
 	}
 	if (_aiTooltipManager) {

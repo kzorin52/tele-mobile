@@ -11,7 +11,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/layers/layer_manager.h"
 #include "ui/layers/show.h"
 #include "ui/platform/ui_platform_window_title.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "ui/platform/ui_platform_window_insets.h"
+#endif // DESKTOP_APP_MOBILE
 #include "ui/widgets/rp_window.h"
+#include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_calls.h"
 
@@ -85,7 +90,13 @@ Show::operator bool() const {
 
 } // namespace
 
-Window::Window()
+Window::Window(Inside inside)
+#ifdef DESKTOP_APP_MOBILE
+: _safeArea((inside == Inside::SafeArea)
+	? std::make_unique<Ui::RpWidget>(_window.widget())
+	: nullptr)
+, _layerBg(std::make_unique<Ui::LayerManager>(_window.widget()))
+#else // DESKTOP_APP_MOBILE
 : _layerBg(std::make_unique<Ui::LayerManager>(widget()))
 #ifndef Q_OS_MACOS
 , _controls(Ui::Platform::SetupSeparateTitleControls(
@@ -94,7 +105,26 @@ Window::Window()
 	[=](bool maximized) { _maximizeRequests.fire_copy(maximized); },
 	_controlsTop.value()))
 #endif // !Q_OS_MACOS
+#endif // DESKTOP_APP_MOBILE
 {
+#ifdef DESKTOP_APP_MOBILE
+	if (const auto raw = _safeArea.get()) {
+		const auto body = _window.widget();
+		raw->show();
+		rpl::combine(
+			body->sizeValue(),
+			insetsValue(),
+			Ui::Platform::KeyboardHeightValue()
+		) | rpl::on_next([=](QSize size, QMargins insets, int keyboard) {
+			insets.setBottom(std::max(insets.bottom(), keyboard));
+			raw->setGeometry(
+				QRect(QPoint(), size).marginsRemoved(insets));
+		}, raw->lifetime());
+		body->paintRequest() | rpl::on_next([=](QRect clip) {
+			QPainter(body).fillRect(clip, st::groupCallBg);
+		}, raw->lifetime());
+	}
+#endif // DESKTOP_APP_MOBILE
 	_layerBg->setStyleOverrides(&st::groupCallBox, &st::groupCallLayerBox);
 	_layerBg->setHideByBackgroundClick(true);
 }
@@ -110,60 +140,73 @@ not_null<Ui::RpWindow*> Window::window() const {
 }
 
 not_null<Ui::RpWidget*> Window::widget() const {
+#ifdef DESKTOP_APP_MOBILE
+	if (const auto raw = _safeArea.get()) {
+		return raw;
+	}
+#endif // DESKTOP_APP_MOBILE
 	return _window.widget();
 }
 
+rpl::producer<QMargins> Window::insetsValue() const {
+#ifdef DESKTOP_APP_MOBILE
+	return Ui::Platform::SafeAreaInsetsValue(window());
+#else // DESKTOP_APP_MOBILE
+	return rpl::single(QMargins());
+#endif // DESKTOP_APP_MOBILE
+}
+
 void Window::raiseControls() {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	_controls->wrap.raise();
-#endif // !Q_OS_MACOS
+#endif // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 }
 
 void Window::setControlsStyle(const style::WindowTitle &st) {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	_controls->controls.setStyle(st);
-#endif // Q_OS_MACOS
+#endif // Q_OS_MACOS || DESKTOP_APP_MOBILE
 }
 
 void Window::setControlsShown(float64 shown) {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	_controlsTop = anim::interpolate(-_controls->wrap.height(), 0, shown);
-#endif // Q_OS_MACOS
+#endif // Q_OS_MACOS || DESKTOP_APP_MOBILE
 }
 
 Ui::RpWidget *Window::controlsWrap() const {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	return &_controls->wrap;
-#else // Q_OS_MACOS
+#else // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 	return nullptr;
-#endif // Q_OS_MACOS
+#endif // Q_OS_MACOS || DESKTOP_APP_MOBILE
 }
 
 QRect Window::controlsGeometry() const {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	return _controls->controls.geometry();
-#else // Q_OS_MACOS
+#else // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 	return QRect();
-#endif // Q_OS_MACOS
+#endif // Q_OS_MACOS || DESKTOP_APP_MOBILE
 }
 
 auto Window::controlsLayoutChanges() const
 -> rpl::producer<Ui::Platform::TitleLayout> {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	return _controls->controls.layout().changes();
-#else // Q_OS_MACOS
+#else // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 	return rpl::never<Ui::Platform::TitleLayout>();
-#endif // Q_OS_MACOS
+#endif // Q_OS_MACOS || DESKTOP_APP_MOBILE
 }
 
 bool Window::controlsHasHitTest(QPoint widgetPoint) const {
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	using Result = Ui::Platform::HitTestResult;
 	const auto windowPoint = widget()->mapTo(window(), widgetPoint);
 	return (_controls->controls.hitTest(windowPoint) != Result::None);
-#else // Q_OS_MACOS
+#else // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 	return false;
-#endif // Q_OS_MACOS
+#endif // Q_OS_MACOS || DESKTOP_APP_MOBILE
 }
 
 rpl::producer<bool> Window::maximizeRequests() const {
@@ -239,8 +282,9 @@ void Window::showBox(
 		Ui::LayerOptions options,
 		anim::type animated) {
 	_showingLayer.fire({});
-	if (window()->width() < st::groupCallWidth
-		|| window()->height() < st::groupCallWidth) {
+	if (!Ui::PhoneMode()
+		&& (window()->width() < st::groupCallWidth
+			|| window()->height() < st::groupCallWidth)) {
 		window()->resize(
 			std::max(window()->width(), st::groupCallWidth),
 			std::max(window()->height(), st::groupCallWidth));
@@ -253,8 +297,9 @@ void Window::showLayer(
 		Ui::LayerOptions options,
 		anim::type animated) {
 	_showingLayer.fire({});
-	if (window()->width() < st::groupCallWidth
-		|| window()->height() < st::groupCallWidth) {
+	if (!Ui::PhoneMode()
+		&& (window()->width() < st::groupCallWidth
+			|| window()->height() < st::groupCallWidth)) {
 		window()->resize(
 			std::max(window()->width(), st::groupCallWidth),
 			std::max(window()->height(), st::groupCallWidth));

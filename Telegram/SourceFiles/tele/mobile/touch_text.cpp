@@ -6,6 +6,8 @@
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_element.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
+#include "tele/mobile/touch_hold.h"
 #include "tele/mobile/mobile_texts.h"
 #include "tele/tele_lowercase.h"
 #include "ui/effects/ripple_animation.h"
@@ -209,9 +211,11 @@ void ShowHoldMenu(
 		list->mapFromGlobal(global),
 		global);
 	show(&e);
+	ReleaseHold();
 	const auto now = QApplication::activePopupWidget();
 	if (now && now != was) {
 		base::Platform::Haptic();
+		DragIntoPopup(now, global);
 	}
 }
 
@@ -337,6 +341,9 @@ void TextSelector::setupHandle(Handle &handle, bool start) {
 	const auto state = &handle;
 	raw->setAttribute(Qt::WA_NoMousePropagation);
 	Ui::HandleTouchAsMouse(raw);
+	RegisterHorizontal(raw, [](DragRequest) {
+		return HorizontalUse::Everywhere;
+	});
 	raw->paintRequest() | rpl::on_next([=] {
 		auto p = QPainter(raw);
 		auto hq = PainterHighQualityEnabler(p);

@@ -3,6 +3,7 @@
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "mainwindow.h"
+#include "platform/platform_app_icon.h"
 #include "tele/tele_build.h"
 #include "tele/tele_options.h"
 #include "tray.h"
@@ -15,7 +16,7 @@
 
 #ifdef Q_OS_WIN
 #include "platform/win/tray_win.h"
-#elif !defined Q_OS_MAC // Q_OS_WIN
+#elif !defined Q_OS_MAC && !defined DESKTOP_APP_MOBILE // Q_OS_WIN
 #include "platform/linux/specific_linux.h"
 #endif // Q_OS_WIN || !Q_OS_MAC
 
@@ -205,12 +206,19 @@ void Apply() {
 	if (!Core::IsAppLaunched()) {
 		return;
 	}
+#ifdef DESKTOP_APP_MOBILE
+	const auto preset = ParseIconPreset(AppIcon());
+	const auto name = preset ? preset->light : QString();
+	if (Platform::CurrentAppIconName() != name) {
+		Platform::SetAppIconName(name);
+	}
+#endif // DESKTOP_APP_MOBILE
 	Core::App().refreshApplicationIcon();
 	Core::App().enumerateWindows([](not_null<Window::Controller*> window) {
 		window->widget()->updateWindowIcon();
 	});
 	Core::App().tray().updateIconCounters();
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
+#if !defined Q_OS_WIN && !defined Q_OS_MAC && !defined DESKTOP_APP_MOBILE
 	Platform::WriteLauncherIcon();
 #endif // !Q_OS_WIN && !Q_OS_MAC
 }

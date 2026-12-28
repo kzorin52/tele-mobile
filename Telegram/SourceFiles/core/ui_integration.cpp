@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_copy_links.h"
 #include "tele/tele_invisible.h"
 #include "tele/tele_links.h"
+#include "tele/tele_lowercase.h"
 #include "tele/tele_options.h"
 #include "styles/style_chat_helpers.h"
 
@@ -660,6 +661,10 @@ QString UiIntegration::phraseFormattingSpoiler() {
 
 QString UiIntegration::phraseFormattingDate() {
 	return tr::lng_menu_formatting_date(tr::now);
+}
+
+QString UiIntegration::phraseContextSelect() {
+	return tr::lng_context_select_msg(tr::now);
 }
 
 QString UiIntegration::phraseButtonOk() {

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_unlock.h"
 
 #include "base/openssl_help.h"
+#include "base/platform/base_platform_info.h"
 #include "base/weak_qptr.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -21,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "settings/settings_common.h"
 #include "storage/storage_domain.h"
+#include "tele/tele_lowercase.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/button_busy.h"
 #include "ui/layers/generic_box.h"
@@ -30,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
+#include "wallet/wallet_device_mobile.h"
 #include "wallet/wallet_key_protection.h"
 #include "wallet/wallet_session.h"
 
@@ -55,6 +58,14 @@ constexpr auto kProblemToastDuration = 8 * crl::time(1000);
 	const auto reading = vault.reading();
 	return (reading.state == KeyringReading::State::Read)
 		&& (reading.keyring.wrap.kind == VaultKind::Open);
+}
+
+[[nodiscard]] QString RememberText() {
+	if constexpr (Platform::IsMobile()) {
+		return RememberKeyText();
+	} else {
+		return tr::lng_wallet_passcode_remember(tr::now);
+	}
 }
 
 [[nodiscard]] QString CurrentValue(rpl::producer<QString> producer) {
@@ -142,7 +153,7 @@ void HardwareUnlockBox(
 		: box->addRow(
 			object_ptr<Ui::Checkbox>(
 				box,
-				tr::lng_wallet_passcode_remember(tr::now),
+				RememberText(),
 				true,
 				st::defaultBoxCheckbox),
 			st::walletPasscodeCheckboxMargin);
@@ -184,10 +195,22 @@ void HardwareUnlockBox(
 		case ProtectionError::AuthenticationFailed:
 			toast(tr::lng_wallet_protection_hardware_failed);
 			return;
+		case ProtectionError::DeviceLockOff:
+			show->showToast(
+				Tele::Lower(u"Turn on the screen lock in your phone's "
+					"settings, then try again."_q),
+				kProblemToastDuration);
+			return;
 		case ProtectionError::Unavailable:
 		case ProtectionError::Corrupt:
 			session.wallet().setVaultKeyUnusable(true);
-			toast(tr::lng_wallet_protection_hardware_unavailable);
+			if constexpr (Platform::IsMobile()) {
+				show->showToast(
+					KeyUnavailableText(CurrentValue(provider->label())),
+					kProblemToastDuration);
+			} else {
+				toast(tr::lng_wallet_protection_hardware_unavailable);
+			}
 			report(nullptr);
 			return;
 		case ProtectionError::Absent:
@@ -737,7 +760,7 @@ void WalletPasscodeBox(
 		? box->addRow(
 			object_ptr<Ui::Checkbox>(
 				box,
-				tr::lng_wallet_passcode_remember(tr::now),
+				RememberText(),
 				true,
 				st::defaultBoxCheckbox),
 			st::walletPasscodeCheckboxMargin)

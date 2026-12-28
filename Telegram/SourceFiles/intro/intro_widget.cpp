@@ -39,6 +39,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/fade_wrap.h"
 #include "ui/ui_utility.h"
 #include "tele/mobile/mobile_intro.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/mobile/mobile_window.h"
 #include "window/section_widget.h"
 #include "window/window_connecting_widget.h"
@@ -169,8 +171,19 @@ Widget::Widget(
 		.scroll = &_phoneScroll,
 		.top = [=] { return getStep()->y() + getStep()->contentTop(); },
 		.relayout = [=] { resizeEvent(nullptr); },
-		.hasBack = [=] { return getStep()->hasBack(); },
-		.back = [=] { backRequested(); },
+	});
+	Tele::Mobile::RegisterBack(this, [=](Tele::Mobile::DragRequest) {
+		return getStep()->hasBack()
+			? std::make_optional(Tele::Mobile::BackStep{
+				.under = [=] {
+					return (_phonePages.size() == _stepHistory.size() - 1
+						&& !_phonePages.empty())
+						? _phonePages.back()
+						: QPixmap();
+				},
+				.commit = [=] { backRequested(); },
+			})
+			: std::nullopt;
 	});
 
 	cSetPasswordRecovered(false);
@@ -386,6 +399,14 @@ void Widget::historyMove(StackAction action, Animate animate) {
 		return;
 	}
 
+	const auto phone = Tele::Mobile::Enabled();
+	const auto toggling = phone ? anim::type::instant : anim::type::normal;
+	const auto page = Tele::Mobile::CapturePage(this);
+	if (phone && action == StackAction::Forward) {
+		_phonePages.push_back(page);
+	} else if (!_phonePages.empty() && action == StackAction::Back) {
+		_phonePages.pop_back();
+	}
 	auto wasStep = getStep((action == StackAction::Back) ? 0 : 1);
 	if (action == StackAction::Back) {
 		_stepHistory.pop_back();
@@ -402,8 +423,10 @@ void Widget::historyMove(StackAction action, Animate animate) {
 	}
 	setupStep();
 
-	getStep()->prepareShowAnimated(wasStep);
-	if (wasStep->hasCover() != getStep()->hasCover()) {
+	if (!phone) {
+		getStep()->prepareShowAnimated(wasStep);
+	}
+	if (!phone && wasStep->hasCover() != getStep()->hasCover()) {
 		_nextTopFrom = wasStep->contentTop() + st::introNextTop;
 		_controlsTopFrom = wasStep->hasCover() ? st::introCoverHeight : 0;
 		_coverShownAnimation.start(
@@ -421,26 +444,45 @@ void Widget::historyMove(StackAction action, Animate animate) {
 	if (action == StackAction::Back || action == StackAction::Replace) {
 		delete base::take(wasStep);
 	}
-	_back->toggle(getStep()->hasBack(), anim::type::normal);
+	_back->toggle(getStep()->hasBack(), toggling);
 
 	auto stepHasCover = getStep()->hasCover();
-	_settings->toggle(!stepHasCover, anim::type::normal);
+	_settings->toggle(!stepHasCover, toggling);
 	if (_testModeLabel) {
-		_testModeLabel->toggle(!stepHasCover, anim::type::normal);
+		_testModeLabel->toggle(!stepHasCover, toggling);
 	}
 	if (_update) {
-		_update->toggle(!stepHasCover, anim::type::normal);
+		_update->toggle(!stepHasCover, toggling);
 	}
 	setupNextButton();
-	if (_resetAccount) _resetAccount->show(anim::type::normal);
-	if (_terms) _terms->show(anim::type::normal);
+	if (_resetAccount) _resetAccount->show(toggling);
+	if (_terms) _terms->show(toggling);
+	if (phone) {
+		getStep()->showFast();
+		_next->finishAnimating();
+		_nextShownAnimation.stop();
+		if (_changeLanguage) {
+			_changeLanguage->finishAnimating();
+		}
+		updateControlsGeometry();
+		fixOrder();
+		Tele::Mobile::SlidePage(
+			this,
+			((animate == Animate::Back)
+				? Window::SlideDirection::FromLeft
+				: Window::SlideDirection::FromRight),
+			page);
+		return;
+	}
 	getStep()->showAnimated(animate);
 	fixOrder();
 }
 
 void Widget::hideAndDestroy(object_ptr<Ui::FadeWrap<Ui::RpWidget>> widget) {
 	const auto weak = base::make_weak(widget.data());
-	widget->hide(anim::type::normal);
+	widget->hide(Tele::Mobile::Enabled()
+		? anim::type::instant
+		: anim::type::normal);
 	widget->shownValue(
 	) | rpl::on_next([=](bool shown) {
 		if (!shown && weak) {

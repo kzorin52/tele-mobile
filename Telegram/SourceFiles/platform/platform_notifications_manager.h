@@ -32,8 +32,8 @@ void Create(Window::Notifications::System *system);
 #include "platform/win/notifications_manager_win.h"
 #elif defined Q_OS_MACOS // Q_OS_MACOS
 #include "platform/mac/notifications_manager_mac.h"
-#elif defined Q_OS_IOS // Q_OS_WIN || Q_OS_MACOS
-#include "platform/ios/notifications_manager_ios.h"
-#else // Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#elif defined DESKTOP_APP_MOBILE // Q_OS_WIN || Q_OS_MACOS
+#include "platform/mobile/notifications_manager_mobile.h"
+#else // Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE
 #include "platform/linux/notifications_manager_linux.h"
-#endif // else for Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#endif // else for Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE

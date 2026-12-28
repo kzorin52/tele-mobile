@@ -39,19 +39,22 @@ inline constexpr auto kVaultOpenSecretSize = 32;
 inline constexpr auto kVaultRetention = 15 * 60 * crl::time(1000);
 
 // Kinds from kFirstReservedVaultKind up are reserved for the hardware
-// providers. TouchId and WindowsHello are the two this build defines. macOS
+// providers: TouchId, WindowsHello and the phones' DeviceLock. macOS
 // registers the TouchId provider from platform/mac/wallet_protection_mac.mm:
 // the Secure Enclave key blob together with the ECIES-sealed wrap key ride
 // in the wrap's openSecret. Windows registers the WindowsHello provider from
 // platform/win/wallet_protection_win.cpp: the Hello credential id and the
 // signed challenge ride in the wrap's openSecret, and the wrap key is HKDF
-// over the credential's signature. A reserved kind this build does not
+// over the credential's signature. Phones register the DeviceLock provider
+// from wallet/wallet_device_mobile.cpp: the openSecret is the opaque payload
+// of platform/platform_wallet_keys.h. A reserved kind this build does not
 // define reads as Unsupported.
 enum class VaultKind : quint32 {
 	Passcode = 1,
 	Open = 2,
 	TouchId = 3,
 	WindowsHello = 4,
+	DeviceLock = 5,
 };
 
 inline constexpr auto kFirstReservedVaultKind = quint32(3);

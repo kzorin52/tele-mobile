@@ -119,8 +119,8 @@ private:
 #include "platform/win/overlay_widget_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WIN
 #include "platform/mac/overlay_widget_mac.h"
-#elif defined Q_OS_IOS // Q_OS_WIN || Q_OS_MACOS
-#include "platform/ios/overlay_widget_ios.h"
-#else // Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#elif defined DESKTOP_APP_MOBILE // Q_OS_WIN || Q_OS_MACOS
+#include "platform/mobile/overlay_widget_mobile.h"
+#else // Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE
 #include "platform/linux/overlay_widget_linux.h"
-#endif // else for Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#endif // else for Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE

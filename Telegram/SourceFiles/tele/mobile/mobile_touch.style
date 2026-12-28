@@ -1,8 +1,15 @@
 using "ui/basic.style";
 
 mobileTouchTarget: 44px;
+mobileViewerHide: 4000;
 mobileVoiceCancelSlide: 110px;
+mobileVoiceLockSlide: 100px;
+mobileVoiceLockRelease: 55px;
+mobileSendBoxSkip: 335px;
+mobileSendBoxSkipCompact: 265px;
+mobileEditorColor: 26px;
 mobileKeyboardMinimum: 120px;
+mobileFieldSkip: 8px;
 mobileTextHandleBall: 12px;
 mobileTextHandleLine: 2px;
 mobileTextBarPadding: 14px;

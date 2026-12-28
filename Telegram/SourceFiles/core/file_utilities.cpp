@@ -237,11 +237,11 @@ void Launch(const QString &filepath, LaunchMode mode) {
 void ShowInFolder(const QString &filepath) {
 	crl::on_main([=] {
 		Ui::PreventDelayedActivation();
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::File::ShowInFolder(filepath);
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 		base::Platform::ShowInFolder(filepath);
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	});
 }
 
@@ -261,16 +261,15 @@ QString DefaultDownloadPath(not_null<Main::Session*> session) {
 	if (!Core::App().canReadDefaultDownloadPath()) {
 		return session->local().tempDirectory();
 	}
-	if constexpr (Platform::IsIOS()) {
-		return QStandardPaths::writableLocation(
-			QStandardPaths::DocumentsLocation)
-			+ u"/Downloads/"_q;
-	}
+#ifdef DESKTOP_APP_MOBILE
+	return Platform::FileDialog::DownloadsFolder();
+#else // DESKTOP_APP_MOBILE
 	return QStandardPaths::writableLocation(
 		QStandardPaths::DownloadLocation)
 		+ '/'
 		+ DefaultDownloadPathFolder(session)
 		+ '/';
+#endif // DESKTOP_APP_MOBILE
 }
 
 namespace internal {
@@ -307,9 +306,9 @@ void GetOpenPath(
 		Fn<void(OpenResult &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::FileDialog::Open(parent, filter, false, callback, failed);
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 		if (Tele::GetOpenPathSheet(parent, caption, filter, callback, failed)) {
 			return;
 		}
@@ -337,7 +336,7 @@ void GetOpenPath(
 		} else if (failed) {
 			failed();
 		}
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	});
 }
 
@@ -348,9 +347,9 @@ void GetOpenPaths(
 		Fn<void(OpenResult &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::FileDialog::Open(parent, filter, true, callback, failed);
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 		if (Tele::GetOpenPathsSheet(parent, caption, filter, callback, failed)) {
 			return;
 		}
@@ -374,7 +373,7 @@ void GetOpenPaths(
 		} else if (failed) {
 			failed();
 		}
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	});
 }
 
@@ -397,9 +396,9 @@ void GetWritePath(
 		}
 		auto file = QString();
 		if (filedialogGetSaveFile(parent, file, caption, filter, initialPath)) {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 			Platform::File::TrackExport(file);
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 			if (callback) {
 				callback(std::move(file));
 			}
@@ -416,11 +415,11 @@ void GetFolder(
 		Fn<void(QString &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		if (callback) {
 			callback(Platform::FileDialog::DownloadsFolder());
 		}
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 		if (Tele::GetFolderSheet(
 				parent,
 				caption,
@@ -447,7 +446,7 @@ void GetFolder(
 		} else if (failed) {
 			failed();
 		}
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	});
 }
 

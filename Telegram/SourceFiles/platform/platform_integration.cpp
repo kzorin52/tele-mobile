@@ -11,11 +11,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/win/integration_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WINRT || Q_OS_WIN
 #include "platform/mac/integration_mac.h"
-#elif defined Q_OS_IOS // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
-#include "platform/ios/integration_ios.h"
-#else // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#elif defined DESKTOP_APP_MOBILE // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#include "platform/mobile/integration_mobile.h"
+#else // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE
 #include "platform/linux/integration_linux.h"
-#endif // else Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#endif // else Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE
 
 namespace Platform {
 namespace {

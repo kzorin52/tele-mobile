@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h" // SendMenu::FillSendMenu
 #include "mtproto/mtproto_config.h"
 #include "storage/storage_account.h" // Account::writeSavedGifs
+#include "tele/mobile/mobile_mode.h"
 #include "ui/controls/tabbed_search.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/buttons.h"
@@ -884,7 +885,7 @@ Data::FileOrigin GifsListWidget::inlineItemFileOrigin() {
 }
 
 void GifsListWidget::afterShown() {
-	if (_search) {
+	if (_search && !Tele::Mobile::Enabled()) {
 		_search->stealFocus();
 	}
 }

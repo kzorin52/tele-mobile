@@ -1,5 +1,10 @@
 #include "tele/scripting/tele_script_quick.h"
 
+#include "history/history_item.h"
+#include "tele/mobile/mobile_mode.h"
+#include "ui/widgets/popup_menu.h"
+#include "styles/style_menu_icons.h"
+
 namespace Tele::Scripting {
 namespace {
 
@@ -62,6 +67,23 @@ std::vector<QuickAction> ScriptQuickActions(not_null<HistoryItem*> item) {
 
 rpl::producer<> ScriptQuickActionsChanges() {
 	return Changes().events();
+}
+
+void AppendQuickActions(
+		not_null<Ui::PopupMenu*> menu,
+		not_null<HistoryItem*> item) {
+	if (!Mobile::Enabled()) {
+		return;
+	}
+	const auto id = item->fullId();
+	for (const auto &action : ScriptQuickActions(item)) {
+		const auto text = action.tooltip.isEmpty()
+			? action.emoji
+			: (action.emoji + ' ' + action.tooltip);
+		menu->addAction(text, [=, callback = action.callback] {
+			callback(id);
+		}, &st::menuIconExperimental);
+	}
 }
 
 } // namespace Tele::Scripting

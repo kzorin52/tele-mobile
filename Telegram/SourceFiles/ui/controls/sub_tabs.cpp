@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/effects/animation_value_f.h"
 #include "ui/painter.h"
+#include "ui/style/style_core_scale.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_basic.h"
@@ -19,6 +21,32 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QApplication>
 
 namespace Ui {
+namespace {
+
+constexpr auto kPhoneHeight = 44;
+
+[[nodiscard]] int PhoneSkip() {
+	const auto height = st::giftBoxTabsMargin.top()
+		+ st::giftBoxTabPadding.top()
+		+ st::giftBoxTabStyle.font->height
+		+ st::giftBoxTabPadding.bottom()
+		+ st::giftBoxTabsMargin.bottom();
+	return PhoneMode()
+		? std::max((style::ConvertScale(kPhoneHeight) - height + 1) / 2, 0)
+		: 0;
+}
+
+[[nodiscard]] QMargins HitMargins() {
+	if (!PhoneMode()) {
+		return {};
+	}
+	const auto &margin = st::giftBoxTabsMargin;
+	const auto side = st::giftBoxTabSkip / 2;
+	const auto skip = PhoneSkip();
+	return { side, margin.top() + skip, side, margin.bottom() + skip };
+}
+
+} // namespace
 
 SubTabs::SubTabs(
 	QWidget *parent,
@@ -41,7 +69,7 @@ void SubTabs::setTabs(
 		std::vector<Tab> tabs,
 		Text::MarkedContext context) {
 	auto x = st::giftBoxTabsMargin.left();
-	auto y = st::giftBoxTabsMargin.top();
+	auto y = st::giftBoxTabsMargin.top() + PhoneSkip();
 
 	setSelected(-1);
 	_buttons.resize(tabs.size());
@@ -196,7 +224,8 @@ int SubTabs::resizeGetHeight(int newWidth) {
 		? 0
 		: (st::giftBoxTabsMargin.top()
 			+ _buttons.back().geometry.height()
-			+ st::giftBoxTabsMargin.bottom());
+			+ st::giftBoxTabsMargin.bottom()
+			+ 2 * PhoneSkip());
 }
 
 bool SubTabs::eventHook(QEvent *e) {
@@ -246,8 +275,9 @@ void SubTabs::mouseMoveEvent(QMouseEvent *e) {
 	}
 	auto selected = -1;
 	const auto position = e->pos() + scroll();
+	const auto hit = HitMargins();
 	for (auto i = 0, c = int(_buttons.size()); i != c; ++i) {
-		if (_buttons[i].geometry.contains(position)) {
+		if (_buttons[i].geometry.marginsAdded(hit).contains(position)) {
 			selected = i;
 			break;
 		}

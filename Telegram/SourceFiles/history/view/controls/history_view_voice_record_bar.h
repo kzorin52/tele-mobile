@@ -128,9 +128,6 @@ public:
 	[[nodiscard]] bool isTTLButtonShown() const;
 	[[nodiscard]] Speech::Recognizer *recognizer() const;
 
-protected:
-	void paintEvent(QPaintEvent *e) override;
-
 private:
 	enum class StopType {
 		Cancel,
@@ -152,6 +149,7 @@ private:
 	void updateLockGeometry();
 	void updateTTLGeometry(TTLAnimationType type, float64 progress);
 
+	void paintContent(QRect clip);
 	void recordUpdated(quint16 level, int samples);
 	void checkTipRequired();
 
@@ -262,6 +260,7 @@ private:
 	bool _recordingTipRefused = false;
 	bool _slideCancelled = false;
 	int _slide = 0;
+	QPoint _pressPoint;
 	bool _lockFromBottom = false;
 
 	std::unique_ptr<Ui::RoundVideoRecorder> _videoRecorder;

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(cd "$(dirname "$0")" && pwd)/env.sh"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+source "$root/Telegram/build/ios/env.sh"
 
-patches="$TELE_IOS_TREE/Telegram/ThirdParty/patches"
-ios_patches="$TELE_IOS_TREE/Telegram/build/ios/qt_patches"
+patches="$root/Telegram/ThirdParty/patches"
+ios_patches="$root/Telegram/build/ios/qt_patches"
 qt_src="$TELE_IOS_SRC/qt_$QT"
 marks="$TELE_IOS_LIBS/marks"
 builds="$TELE_IOS_ROOT/build/qt"

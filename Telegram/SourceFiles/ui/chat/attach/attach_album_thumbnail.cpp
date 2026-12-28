@@ -67,8 +67,9 @@ AlbumThumbnail::AlbumThumbnail(
 	moveToLayout(layout);
 
 	using Option = Images::Option;
-	const auto previewWidth = _fullPreview.width();
-	const auto previewHeight = _fullPreview.height();
+	const auto previewSize = AttachPreviewFit(_fullPreview.size());
+	const auto previewWidth = previewSize.width();
+	const auto previewHeight = previewSize.height();
 	const auto imageWidth = std::max(
 		previewWidth / style::DevicePixelRatio(),
 		st::minPhotoSize);
@@ -99,14 +100,14 @@ AlbumThumbnail::AlbumThumbnail(
 			.outer = { layoutSt.thumbSize, layoutSt.thumbSize },
 		}));
 
-	const auto availableFileWidth = st::sendMediaPreviewSize
+	const auto availableFileWidth = AttachPreviewWidth()
 		- layoutSt.thumbSize
 		- layoutSt.thumbSkip
 		// Right buttons.
 		- st::sendBoxAlbumGroupButtonFile.width * 2
 		- st::sendBoxAlbumGroupEditInternalSkip * 2
 		- st::sendBoxAlbumGroupSkipRight;
-	const auto availableCaptionWidth = st::sendMediaPreviewSize
+	const auto availableCaptionWidth = AttachPreviewWidth()
 		- st::sendBoxAlbumGroupButtonFile.width * 2
 		- st::sendBoxAlbumGroupEditInternalSkip * 2
 		- st::sendBoxAlbumGroupSkipRight;
@@ -563,13 +564,13 @@ void AlbumThumbnail::paintPhoto(
 	}
 	const auto &pixmap = _spoiler ? _photoBlurred : _photo;
 	const auto rect = QRect(
-		left + (st::sendMediaPreviewSize - size.width()) / 2,
+		left + (AttachPreviewWidth() - size.width()) / 2,
 		top,
 		pixmap.width() / pixmap.devicePixelRatio(),
 		pixmap.height() / pixmap.devicePixelRatio());
 	Ui::DrawPixmapLeft(
 		p,
-		left + (st::sendMediaPreviewSize - size.width()) / 2,
+		left + (AttachPreviewWidth() - size.width()) / 2,
 		top,
 		outerWidth,
 		pixmap);
@@ -590,7 +591,7 @@ void AlbumThumbnail::paintPhoto(
 
 	_lastRectOfButtons = paintButtons(
 		p,
-		QRect(left, top, st::sendMediaPreviewSize, size.height()),
+		QRect(left, top, AttachPreviewWidth(), size.height()),
 		0);
 
 	_lastRectOfModify = QRect(topLeft, size);

@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "wallet/wallet_engine.h"
 
-#include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "gram/api/gram_api_request.h"
 #include "main/main_account.h"
@@ -1451,9 +1450,6 @@ void Engine::Execute(
 void Engine::Enqueue(
 		std::unique_ptr<Worker> &worker,
 		FnMut<void()> task) {
-	if (Platform::IsIOS()) {
-		return;
-	}
 	if (!worker) {
 		worker = std::make_unique<Worker>();
 		worker->thread = std::thread([pointer = worker.get()] {

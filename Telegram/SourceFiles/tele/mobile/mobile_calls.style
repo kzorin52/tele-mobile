@@ -1,0 +1,38 @@
+using "ui/basic.style";
+using "ui/widgets/widgets.style";
+using "calls/calls.style";
+
+mobileCallSpeakerOff: CallButton(callMicrophoneMute) {
+	button: IconButton(callButton) {
+		icon: icon {{ "calls/call_speaker", callIconFg }};
+		ripple: RippleAnimation(defaultRippleAnimation) {
+			color: callMuteRipple;
+		}
+	}
+}
+mobileCallSpeakerOn: CallButton(callMicrophoneUnmute) {
+	button: IconButton(callButton) {
+		icon: icon {{ "calls/call_speaker", callIconFgActive }};
+		ripple: RippleAnimation(defaultRippleAnimation) {
+			color: callIconActiveRipple;
+		}
+	}
+}
+mobileCallFlip: CallButton(callMicrophoneMute) {
+	button: IconButton(callButton) {
+		icon: icon {{ "calls/call_flip_camera", callIconFg }};
+		ripple: RippleAnimation(defaultRippleAnimation) {
+			color: callMuteRipple;
+		}
+	}
+}
+mobileCallBubbleSize: size(120px, 170px);
+mobileCallBack: IconButton(callPinOnTop) {
+	width: 44px;
+	height: 44px;
+	icon: icon {{ "calls/call_minimize", callNameFg }};
+	iconOver: icon {{ "calls/call_minimize", callNameFg }};
+	iconPosition: point(10px, 10px);
+	rippleAreaPosition: point(4px, 4px);
+	rippleAreaSize: 36px;
+}

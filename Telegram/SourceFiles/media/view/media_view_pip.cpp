@@ -33,10 +33,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 #include "ui/widgets/shadow.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
 
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/mobile/video_pip_mobile.h"
+#include "platform/platform_audio_session.h"
+#endif // DESKTOP_APP_MOBILE
+
+#include "styles/style_info.h"
 #include "styles/style_media_view.h"
+#include "styles/style_mobile_touch.h"
 #include "styles/style_widgets.h"
 #include "styles/style_window.h"
 
@@ -50,12 +58,19 @@ namespace {
 
 constexpr auto kPipLoaderPriority = 2;
 constexpr auto kMsInSecond = 1000;
+constexpr auto kTouchControlsHideDelay = 3 * crl::time(1000);
+
+[[nodiscard]] QRect AvailableGeometry(not_null<const QScreen*> screen) {
+	return Platform::IsMobile()
+		? screen->geometry().marginsRemoved(Ui::PhoneInsets())
+		: screen->availableGeometry();
+}
 
 [[nodiscard]] QRect ScreenFromPosition(QPoint point) {
 	const auto screen = QGuiApplication::screenAt(point);
 	const auto use = screen ? screen : QGuiApplication::primaryScreen();
 	return use
-		? use->availableGeometry()
+		? AvailableGeometry(use)
 		: QRect(0, 0, st::windowDefaultWidth, st::windowDefaultHeight);
 }
 
@@ -392,6 +407,15 @@ void PipPanel::init() {
 		handleScreenChanged(screen);
 	}, rp()->lifetime());
 
+	if (Platform::IsMobile()) {
+		Ui::PhoneInsetsValue(
+		) | rpl::skip(1) | rpl::on_next([=] {
+			if (!_dragState && !widget()->isHidden()) {
+				snapToSide();
+			}
+		}, rp()->lifetime());
+	}
+
 	if (Platform::IsWayland()) {
 		rp()->sizeValue(
 		) | rpl::skip(1) | rpl::on_next([=](QSize size) {
@@ -426,7 +450,7 @@ void PipPanel::setPosition(Position position) {
 	if (!position.screen.isEmpty()) {
 		for (const auto screen : QApplication::screens()) {
 			if (screen->geometry() == position.screen) {
-				setPositionOnScreen(position, screen->availableGeometry());
+				setPositionOnScreen(position, AvailableGeometry(screen));
 				return;
 			}
 		}
@@ -473,7 +497,7 @@ PipPanel::Position PipPanel::countPosition() const {
 	auto result = Position();
 	result.screen = screen->geometry();
 	result.geometry = widget()->geometry().marginsRemoved(_padding);
-	const auto available = screen->availableGeometry();
+	const auto available = AvailableGeometry(screen);
 	const auto skip = st::pipBorderSkip;
 	const auto left = result.geometry.x();
 	const auto right = left + result.geometry.width();
@@ -517,7 +541,13 @@ void PipPanel::setPositionDefault() {
 	position.snapped = RectPart::Top | RectPart::Left;
 	position.screen = parentScreen->geometry();
 	position.geometry = QRect(0, 0, st::pipDefaultSize, st::pipDefaultSize);
-	setPositionOnScreen(position, parentScreen->availableGeometry());
+	if (Platform::IsMobile()) {
+		position.snapped = RectPart::Right;
+		position.geometry.moveTop(AvailableGeometry(parentScreen).y()
+			+ st::topBarHeight
+			+ st::pipBorderSkip);
+	}
+	setPositionOnScreen(position, AvailableGeometry(parentScreen));
 }
 
 void PipPanel::setPositionOnScreen(Position position, QRect available) {
@@ -635,7 +665,7 @@ void PipPanel::handleWaylandResize(QSize size) {
 }
 
 void PipPanel::handleScreenChanged(not_null<QScreen*> screen) {
-	const auto screenGeometry = screen->availableGeometry();
+	const auto screenGeometry = AvailableGeometry(screen);
 	const auto minimalSize = _ratio.scaled(
 		st::pipMinimalSize,
 		st::pipMinimalSize,
@@ -669,9 +699,10 @@ void PipPanel::handleMouseRelease(QPoint position, Qt::MouseButton button) {
 
 void PipPanel::updateOverState(QPoint point) {
 	const auto size = st::pipResizeArea;
+	const auto extra = Platform::IsMobile() ? size : 0;
 	const auto ignore = _attached | _snapped;
 	const auto count = [&](RectPart side, int padding) {
-		return (ignore & side) ? 0 : padding ? padding : size;
+		return (ignore & side) ? 0 : (padding ? padding : size) + extra;
 	};
 	const auto left = count(RectPart::Left, _padding.left());
 	const auto top = count(RectPart::Top, _padding.top());
@@ -774,7 +805,7 @@ void PipPanel::processDrag(QPoint point) {
 	const auto screen = (dragPart == RectPart::Center)
 		? ScreenFromPosition(point)
 		: myScreen()
-		? myScreen()->availableGeometry()
+		? AvailableGeometry(myScreen())
 		: QRect();
 	if (screen.isEmpty()) {
 		return;
@@ -815,7 +846,33 @@ void PipPanel::processDrag(QPoint point) {
 	}
 }
 
+void PipPanel::snapToSide() {
+	const auto screen = myScreen();
+	if (!screen) {
+		return;
+	}
+	const auto skip = st::pipBorderSkip;
+	const auto available = AvailableGeometry(screen).marginsRemoved(
+		{ skip, skip, skip, skip });
+	const auto inner = widget()->geometry().marginsRemoved(_padding);
+	const auto left = (inner.center().x() < available.center().x());
+	moveAnimated({
+		(left
+			? available.x()
+			: (available.x() + available.width() - inner.width())),
+		std::max(
+			std::min(
+				inner.y(),
+				available.y() + available.height() - inner.height()),
+			available.y()),
+	});
+}
+
 void PipPanel::finishDrag(QPoint point) {
+	if (Platform::IsMobile()) {
+		snapToSide();
+		return;
+	}
 	const auto screen = ScreenFromPosition(point);
 	const auto inner = widget()->geometry().marginsRemoved(_padding);
 	const auto position = widget()->pos();
@@ -925,6 +982,7 @@ Pip::Pip(
 , _chosenQuality(chosenQuality)
 , _context(context)
 , _quality(quality)
+, _screenshotProtected(screenshotProtected)
 , _instance(
 	std::in_place,
 	std::move(shared),
@@ -937,6 +995,7 @@ Pip::Pip(
 , _playbackProgress(std::make_unique<PlaybackProgress>())
 , _dataMedia(_data->createMediaView())
 , _rotation(data->owner().mediaRotation().get(data))
+, _touchControlsTimer([=] { hideTouchControls(); })
 , _closeAndContinue(std::move(closeAndContinue))
 , _destroy(std::move(destroy)) {
 	setupPanel(screenshotProtected);
@@ -950,6 +1009,25 @@ Pip::Pip(
 	) | rpl::on_next([=] {
 		_destroy();
 	}, _panel.rp()->lifetime());
+
+#ifdef DESKTOP_APP_MOBILE
+	using Interruption = Platform::AudioSession::Interruption;
+	Platform::AudioSession::Interruptions(
+	) | rpl::filter([=] {
+		return !_data->isSilentVideo();
+	}) | rpl::on_next([=](Interruption interruption) {
+		if (interruption == Interruption::Began) {
+			if (_showPause) {
+				_resumeOnCallEnd = true;
+				playbackPauseResume();
+			}
+		} else if (base::take(_resumeOnCallEnd)
+			&& interruption == Interruption::Resume
+			&& !_showPause) {
+			playbackPauseResume();
+		}
+	}, _panel.rp()->lifetime());
+#endif // DESKTOP_APP_MOBILE
 
 	if (_context) {
 		_data->owner().itemRemoved(
@@ -1030,6 +1108,9 @@ void Pip::handleClose() {
 }
 
 void Pip::handleLeave() {
+	if (Platform::IsMobile()) {
+		return;
+	}
 	setOverState(OverState::None);
 }
 
@@ -1040,7 +1121,9 @@ void Pip::handleMouseMove(QPoint position) {
 			_panel.handleMouseMove(position);
 		}
 	});
-	setOverState(computeState(position));
+	if (!Platform::IsMobile() || (_pressed && _touchControlsWereShown)) {
+		setOverState(computeState(position));
+	}
 	seekUpdate(position);
 	volumeControllerUpdate(position);
 }
@@ -1112,6 +1195,13 @@ void Pip::handleMousePress(QPoint position, Qt::MouseButton button) {
 	if (button != Qt::LeftButton) {
 		return;
 	}
+	if (Platform::IsMobile()) {
+		_touchControlsWereShown = (_over != OverState::None);
+		_touchControlsTimer.cancel();
+		setOverState(_touchControlsWereShown
+			? computeState(position)
+			: OverState::Other);
+	}
 	_pressed = _over;
 	if (_over == OverState::Playback || _over == OverState::VolumeController) {
 		_panel.setDragDisabled(true);
@@ -1135,6 +1225,22 @@ void Pip::handleMouseRelease(QPoint position, Qt::MouseButton button) {
 	volumeControllerUpdate(position);
 
 	const auto pressed = base::take(_pressed);
+	if (Platform::IsMobile()) {
+		const auto hide = _touchControlsWereShown
+			&& !_panel.dragging()
+			&& (_over == OverState::Other)
+			&& !_play.area.contains(position);
+		if (hide || !_touchControlsWereShown) {
+			_lastHandledPress = std::nullopt;
+			if (hide) {
+				setOverState(OverState::None);
+			} else {
+				scheduleTouchControlsHide();
+			}
+			return;
+		}
+		scheduleTouchControlsHide();
+	}
 	if (pressed && *pressed == OverState::Playback) {
 		_panel.setDragDisabled(false);
 		seekFinish(_playbackProgress->value());
@@ -1154,7 +1260,27 @@ void Pip::handleMouseRelease(QPoint position, Qt::MouseButton button) {
 	}
 }
 
+void Pip::scheduleTouchControlsHide() {
+	_touchControlsTimer.callOnce(kTouchControlsHideDelay);
+}
+
+void Pip::hideTouchControls() {
+	if (_pressed) {
+		return;
+	} else if (!_showPause) {
+		scheduleTouchControlsHide();
+	} else {
+		setOverState(OverState::None);
+	}
+}
+
 void Pip::handleDoubleClick(Qt::MouseButton button) {
+	if (Platform::IsMobile()) {
+		if (_over == OverState::Other) {
+			_closeAndContinue();
+		}
+		return;
+	}
 	if (_over != OverState::Other
 		|| !_lastHandledPress
 		|| *_lastHandledPress != _over) {
@@ -1241,7 +1367,9 @@ void Pip::setupButtons() {
 	) | rpl::map([=] {
 		return _panel.inner();
 	}) | rpl::on_next([=](QRect rect) {
-		const auto skip = st::pipControlSkip;
+		const auto skip = Platform::IsMobile()
+			? ((st::mobileTouchTarget - st::pipCloseIcon.width()) / 2)
+			: st::pipControlSkip;
 		_close.area = QRect(
 			rect.x(),
 			rect.y(),
@@ -1301,6 +1429,9 @@ void Pip::setupButtons() {
 			rect.y() + (rect.height() - st::pipPlayIcon.height()) / 2,
 			st::pipPlayIcon.width(),
 			st::pipPlayIcon.height());
+		const auto playMargin = st::pipPlayIcon.width() / 2;
+		_play.area = _play.icon.marginsAdded(
+			{ playMargin, playMargin, playMargin, playMargin });
 		const auto volumeArea = _volumeController.area;
 		_volumeController.icon = (volumeArea.width() > 2 * volumeSkip
 			&& volumeArea.height() > 2 * volumeSkip)
@@ -1316,6 +1447,10 @@ void Pip::setupButtons() {
 			playbackHeight);
 		_playback.icon = _playback.area.marginsRemoved(
 			{ playbackSkip, playbackSkip, playbackSkip, playbackSkip });
+		if (Platform::IsMobile()) {
+			_playback.area.setTop(
+				_playback.area.top() - st::pipPlaybackFont->height);
+		}
 	}, _panel.rp()->lifetime());
 
 	_playbackProgress->setValueChangedCallback([=](
@@ -1357,6 +1492,21 @@ void Pip::setupStreaming() {
 	}, [=](Streaming::Error &&error) {
 		handleStreamingError(std::move(error));
 	}, _instance->lifetime());
+
+#ifdef DESKTOP_APP_MOBILE
+	_systemPip = std::make_unique<Platform::VideoPip>(
+		Platform::VideoPipDescriptor{
+			.window = _panel.widget(),
+			.shared = _instance->shared(),
+			.rotation = _rotation,
+			.screenshotProtected = _screenshotProtected,
+			.playPause = [=] { playbackPauseResume(); },
+			.seek = [=](crl::time position) {
+				restartAtSeekPosition(position);
+			},
+		});
+#endif // DESKTOP_APP_MOBILE
+
 	updatePlaybackState();
 }
 
@@ -1663,6 +1813,12 @@ void Pip::handleStreamingUpdate(Streaming::Update &&update) {
 }
 
 void Pip::updatePlaybackState() {
+#ifdef DESKTOP_APP_MOBILE
+	if (_systemPip) {
+		_systemPip->refresh();
+	}
+#endif // DESKTOP_APP_MOBILE
+
 	const auto state = _instance->player().prepareLegacyState();
 	updatePlayPauseResumeState(state);
 	if (state.position == kTimeUnknown

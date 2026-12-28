@@ -244,6 +244,7 @@ public:
 	void finishRating();
 
 	void applyUserConfirmation();
+	void ringInApp();
 	void answer();
 	void hangup(
 		Data::GroupCall *migrateCall = nullptr,

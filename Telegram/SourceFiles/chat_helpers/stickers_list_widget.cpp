@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h" // SendMenu::FillSendMenu
 #include "settings/sections/settings_stickers.h"
 #include "storage/storage_account.h"
+#include "tele/mobile/mobile_mode.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/tabbed_search.h"
 #include "ui/effects/animations.h"
@@ -4446,7 +4447,7 @@ void StickersListWidget::showMegagroupSet(ChannelData *megagroup) {
 }
 
 void StickersListWidget::afterShown() {
-	if (_search) {
+	if (_search && !Tele::Mobile::Enabled()) {
 		_search->stealFocus();
 	}
 	QTimer::singleShot(kWeatherSlideDelay, this, [=] {

@@ -41,7 +41,7 @@ base::options::toggle OptionHighDpiDownscale({
 		" (another approach, likely better quality).",
 	.scope = [] {
 		return !Platform::IsMac()
-			&& !Platform::IsIOS()
+			&& !Platform::IsMobile()
 			&& QLibraryInfo::version() >= QVersionNumber(6, 8);
 	},
 	.restartRequired = true,
@@ -478,7 +478,7 @@ void Launcher::writeInstallBetaVersionsSetting() {
 }
 
 bool Launcher::checkPortableVersionFolder() {
-	return Platform::IsIOS() || CheckPortableVersionFolder();
+	return Platform::IsMobile() || CheckPortableVersionFolder();
 }
 
 QStringList Launcher::readArguments(int argc, char *argv[]) const {
@@ -663,7 +663,7 @@ void Launcher::processArguments() {
 	gStartToSettings = parseResult.contains("-tosettings");
 	gStartInTray = parseResult.contains("-startintray");
 	gQuit = parseResult.contains("-quit");
-	_customWorkingDir = Platform::IsIOS()
+	_customWorkingDir = Platform::IsMobile()
 		? QString()
 		: parseResult.value("-workdir", {}).join(QString());
 	if (!_customWorkingDir.isEmpty()) {

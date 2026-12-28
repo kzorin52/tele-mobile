@@ -2350,7 +2350,7 @@ void ComposeAiBox(not_null<Ui::GenericBox*> box, ComposeAiBoxArgs &&args) {
 				panel.tabs,
 				st::popupMenuWithIcons);
 			const auto toneCopy = *found;
-			if (!Platform::IsIOS() && !toneCopy.slug.isEmpty()) {
+			if (!Platform::IsMobile() && !toneCopy.slug.isEmpty()) {
 				const auto shortcutText = Api::AiApplyShortcutText();
 				if (shortcutText.isEmpty()) {
 					const auto resolve = ChatHelpers::ResolveWindowDefault();

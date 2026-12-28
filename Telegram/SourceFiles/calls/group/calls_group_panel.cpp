@@ -58,6 +58,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/rp_window.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/integration.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "tele/mobile/calls_mobile.h"
+#include "tele/tele_lowercase.h"
+#include "styles/style_mobile_calls.h"
+#endif // DESKTOP_APP_MOBILE
 #include "ui/painter.h"
 #include "ui/round_rect.h"
 #include "webrtc/webrtc_audio_input_tester.h"
@@ -195,7 +200,9 @@ Panel::Panel(not_null<GroupCall*> call)
 Panel::Panel(not_null<GroupCall*> call, ConferencePanelMigration info)
 : _call(call)
 , _peer(call->peer())
-, _window(info.window ? info.window : std::make_shared<Window>())
+, _window(info.window
+	? info.window
+	: std::make_shared<Window>(Window::Inside::SafeArea))
 , _viewport(
 	std::make_unique<Viewport>(
 		widget(),
@@ -243,6 +250,9 @@ Panel::Panel(not_null<GroupCall*> call, ConferencePanelMigration info)
 	return result;
 })
 , _hideControlsTimer([=] { toggleWideControls(false); }) {
+	if constexpr (Platform::IsMobile()) {
+		_membersColumnShown = false;
+	}
 	_viewport->widget()->hide();
 	if (!_viewport->requireARGB32()) {
 		_call->setNotRequireARGB32();
@@ -294,6 +304,10 @@ std::shared_ptr<ChatHelpers::Show> Panel::uiShow() {
 }
 
 void Panel::minimize() {
+	if constexpr (Platform::IsMobile()) {
+		window()->hide();
+		return;
+	}
 	window()->setWindowState(window()->windowState() | Qt::WindowMinimized);
 }
 
@@ -778,7 +792,8 @@ void Panel::refreshVideoButtons(std::optional<bool> overrideWideMode) {
 		_screenShare->setClickedCallback([=] {
 			const auto narrow = (mode() == PanelMode::Default);
 			// the wide row keeps the chooser while sharing
-			if (narrow && _call->isSharingScreen()) {
+			if ((narrow || Platform::IsMobile())
+				&& _call->isSharingScreen()) {
 				_call->toggleScreenSharing(std::nullopt);
 			} else {
 				chooseShareScreenSource();
@@ -1090,7 +1105,9 @@ void Panel::setupMembers() {
 
 	_call->videoEndpointLargeValue(
 	) | rpl::on_next([=](const VideoEndpoint &large) {
-		if (large && mode() != PanelMode::Wide) {
+		if constexpr (Platform::IsMobile()) {
+			updateMode();
+		} else if (large && mode() != PanelMode::Wide) {
 			enlargeVideo();
 		}
 		_viewport->showLarge(large);
@@ -1312,6 +1329,9 @@ void Panel::setupVideo(not_null<Viewport*> viewport) {
 }
 
 void Panel::toggleWideControls(bool shown) {
+	if (Platform::IsMobile() && !_call->rtmp()) {
+		shown = true;
+	}
 	if (_showWideControls == shown) {
 		return;
 	}
@@ -1452,7 +1472,7 @@ std::vector<not_null<Ui::IconButton*>> Panel::titleButtons() const {
 	auto result = std::vector<not_null<Ui::IconButton*>>();
 	// Ordered from the system buttons outward; the placement walk relies on it.
 	const auto buttons = {
-		_pinOnTop.data(),
+		(Platform::IsMobile() ? nullptr : _pinOnTop.data()),
 		_titleColumn.data(),
 		_titleMenu.data()
 	};
@@ -1469,6 +1489,14 @@ QRect Panel::titleButtonRect(not_null<Ui::IconButton*> button) const {
 }
 
 void Panel::createPinOnTop() {
+#ifdef DESKTOP_APP_MOBILE
+	_pinOnTop.create(widget(), st::mobileCallBack);
+	_pinOnTop->show();
+	_pinOnTop->setAccessibleName(Tele::Lower(u"Back to chats"_q));
+	_pinOnTop->setClickedCallback([=] { minimize(); });
+	updateControlsGeometry();
+	return;
+#endif // DESKTOP_APP_MOBILE
 	const auto wrap = _window->controlsWrap();
 	_pinOnTop.create(
 		wrap ? wrap : widget().get(),
@@ -1614,7 +1642,9 @@ void Panel::setupFullScreenBehavior() {
 		if (fullScreenOrMaximized) {
 			_viewport->rp()->events(
 			) | rpl::filter([](not_null<QEvent*> event) {
-				return (event->type() == QEvent::MouseMove);
+				return (event->type() == QEvent::MouseMove)
+					|| (Platform::IsMobile()
+						&& event->type() == QEvent::MouseButtonPress);
 			}) | rpl::on_next([=] {
 				_hideControlsTimer.callOnce(kHideControlsTimeout);
 				toggleWideControls(true);
@@ -1671,6 +1701,10 @@ void Panel::chooseShareScreenSource() {
 	const auto choose = [=] {
 		const auto env = &Core::App().mediaDevices();
 		if (!env->desktopCaptureAllowed()) {
+#ifdef DESKTOP_APP_MOBILE
+			uiShow()->showToast(
+				Tele::Lower(u"Screen sharing isn't available right now."_q));
+#endif // DESKTOP_APP_MOBILE
 			screenSharingPrivacyRequest();
 		} else if (const auto source = env->uniqueDesktopCaptureSource()) {
 			if (_call->isSharingScreen()) {
@@ -1686,7 +1720,9 @@ void Panel::chooseShareScreenSource() {
 				chooseSourceAccepted(*source, false);
 			}
 		} else {
+#ifndef DESKTOP_APP_MOBILE
 			Ui::DesktopCapture::ChooseSource(this);
+#endif // !DESKTOP_APP_MOBILE
 		}
 	};
 	const auto screencastFromPeer = [&]() -> PeerData* {
@@ -1752,6 +1788,16 @@ void Panel::showMainMenu() {
 		_call,
 		[=] { chooseJoinAs(); },
 		[=](auto box) { uiShow()->showBox(std::move(box)); });
+#ifdef DESKTOP_APP_MOBILE
+	_menu->addAction(Tele::Lower(u"Audio output"_q), [=] {
+		Tele::Mobile::ShowCallRoutes(widget(), st::groupCallPopupMenu);
+	});
+	if (_call->isSharingCamera()) {
+		_menu->addAction(Tele::Lower(u"Switch camera"_q), [] {
+			Tele::Mobile::SwitchCallCamera();
+		});
+	}
+#endif // DESKTOP_APP_MOBILE
 	if (_menu->empty()) {
 		_wideMenuShown = false;
 		_menu.destroy();
@@ -1978,7 +2024,13 @@ QRect Panel::computeTitleRect() const {
 		? st::groupCallNarrowSkip
 		: st::groupCallTitleLeftMac;
 	return QRect(left, 0, width - remove - left, 28);
-#else // Q_OS_MACOS
+#elif defined DESKTOP_APP_MOBILE // Q_OS_MACOS
+	const auto left = _pinOnTop ? _pinOnTop->width() : 0;
+	const auto height = _pinOnTop
+		? _pinOnTop->height()
+		: st::groupCallMembersTop;
+	return QRect(left, 0, width - remove - left, height);
+#else // Q_OS_MACOS || DESKTOP_APP_MOBILE
 	const auto controls = _window->controlsGeometry();
 	const auto onTheLeft = (controls.center().x() < width / 2);
 	auto band = controls;
@@ -1989,7 +2041,7 @@ QRect Panel::computeTitleRect() const {
 	return onTheLeft
 		? QRect(right, 0, width - right - remove, band.height())
 		: QRect(remove, 0, band.x() - skip - remove, band.height());
-#endif // !Q_OS_MACOS
+#endif // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 }
 
 bool Panel::updateMode() {
@@ -1998,7 +2050,8 @@ bool Panel::updateMode() {
 	}
 	const auto wide = _call->rtmp()
 		|| (_call->hasVideoWithFrames()
-			&& (widget()->width() >= st::groupCallWideModeWidthMin));
+			&& (widget()->width() >= st::groupCallWideModeWidthMin
+				|| (Platform::IsMobile() && _call->videoEndpointLarge())));
 	const auto mode = wide ? PanelMode::Wide : PanelMode::Default;
 	if (_mode.current() == mode) {
 		return false;
@@ -2373,6 +2426,8 @@ void Panel::showStickedTooltip() {
 		&& !MicrophonePermissionUndecided()) {
 		if (_stickedTooltipClose) {
 			// Showing already.
+			return;
+		} else if (Platform::IsMobile()) {
 			return;
 		} else if (!_micLevelTester) {
 			// Check if there is incoming sound.
@@ -2888,9 +2943,11 @@ void Panel::updateMembersGeometry() {
 		const auto membersWidthAvailable = widget()->width()
 			- st::groupCallMembersMargin.left()
 			- st::groupCallMembersMargin.right();
-		const auto membersWidthMin = st::groupCallWidth
-			- st::groupCallMembersMargin.left()
-			- st::groupCallMembersMargin.right();
+		const auto membersWidthMin = std::min(
+			(st::groupCallWidth
+				- st::groupCallMembersMargin.left()
+				- st::groupCallMembersMargin.right()),
+			membersWidthAvailable);
 		const auto membersWidth = std::clamp(
 			membersWidthAvailable,
 			membersWidthMin,

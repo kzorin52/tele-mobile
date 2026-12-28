@@ -23,9 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "base/platform/base_platform_info.h"
 
-#ifndef Q_OS_IOS
 #include <ksandbox.h>
-#endif // !Q_OS_IOS
 #include <zlib.h>
 
 namespace MTP {
@@ -102,15 +100,13 @@ using namespace details;
 		return u" Mac App Store"_q;
 #elif defined OS_WIN_STORE // OS_MAC_STORE
 		return u" Microsoft Store"_q;
-#elif defined Q_OS_IOS // OS_MAC_STORE || OS_WIN_STORE
-		return QString();
-#else // OS_MAC_STORE || OS_WIN_STORE || Q_OS_IOS
+#else // OS_MAC_STORE || OS_WIN_STORE
 		return KSandbox::isFlatpak()
 			? u" Flatpak"_q
 			: KSandbox::isSnap()
 			? u" Snap"_q
 			: QString();
-#endif // OS_MAC_STORE || OS_WIN_STORE || Q_OS_IOS
+#endif // OS_MAC_STORE || OS_WIN_STORE
 	})();
 }
 

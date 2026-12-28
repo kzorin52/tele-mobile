@@ -24,6 +24,8 @@ struct PasscodeWrap;
 struct KeyData;
 struct WalletEngineValue;
 
+[[nodiscard]] bool LocalKeyUnreadable(const QString &dataName);
+
 // The memory-hard step of a passcode check or change, cut out of Domain as a
 // value so that it can run on a worker. It holds copies only - the wrap the
 // typed bytes have to open (the live passcode wrap, the legacy blob, or a

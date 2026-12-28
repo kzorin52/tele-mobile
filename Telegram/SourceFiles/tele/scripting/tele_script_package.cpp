@@ -1,5 +1,6 @@
 #include "tele/scripting/tele_script_package.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/random.h"
 #include "base/zlib_help.h"
 #include "tele/scripting/tele_script_hooks.h"
@@ -363,6 +364,9 @@ QString InstallScriptPackage(
 			QDir().rename(trashed.isEmpty() ? backup : trashed, target);
 		}
 		return abort();
+	}
+	if constexpr (::Platform::IsMobile()) {
+		QDir(backup).removeRecursively();
 	}
 	return QString();
 }

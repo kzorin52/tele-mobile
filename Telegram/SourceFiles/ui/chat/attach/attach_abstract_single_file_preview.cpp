@@ -5,6 +5,7 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
+#include "ui/chat/attach/attach_prepare.h"
 #include "ui/chat/attach/attach_abstract_single_file_preview.h"
 
 #include "ui/image/image_prepare.h"
@@ -268,14 +269,14 @@ void AbstractSingleFilePreview::updateTextWidthFor(Data &data) {
 		: (_type == AttachControls::Type::Full)
 		? 2
 		: 0;
-	const auto availableFileWidth = st::sendMediaPreviewSize
+	const auto availableFileWidth = AttachPreviewWidth()
 		- st.thumbSize
 		- st.thumbSkip
 		// Right buttons.
 		- _st.files.buttonFile.width * buttonsCount
 		- st::sendBoxAlbumGroupEditInternalSkip * buttonsCount
 		- st::sendBoxAlbumGroupSkipRight;
-	const auto availableCaptionWidth = st::sendMediaPreviewSize
+	const auto availableCaptionWidth = AttachPreviewWidth()
 		- _st.files.buttonFile.width * buttonsCount
 		- st::sendBoxAlbumGroupEditInternalSkip * buttonsCount
 		- st::sendBoxAlbumGroupSkipRight;

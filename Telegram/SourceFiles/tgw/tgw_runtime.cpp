@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_runtime.h"
 
 #include "base/event_filter.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt_signal_producer.h"
 #include "core/application.h"
 #include "data/data_changes.h"
@@ -80,6 +81,7 @@ struct MessageMemory {
 namespace {
 
 constexpr auto kMaxAlive = 8;
+constexpr auto kMaxAliveMobile = 4;
 constexpr auto kMaxCrashes = 2;
 constexpr auto kMaxNotes = 100;
 constexpr auto kMaxNoteLength = kMaxLogLine + 16;
@@ -1607,9 +1609,9 @@ void Runtime::ScheduleStarts() {
 	ranges::sort(queue, ranges::less(), [](not_null<Runtime*> runtime) {
 		return runtime->_queueSerial;
 	});
-	const auto capacity = std::max(
-		kMaxAlive,
-		visibleOwned + int(queue.size()));
+	const auto capacity = Platform::IsMobile()
+		? kMaxAliveMobile
+		: std::max(kMaxAlive, visibleOwned + int(queue.size()));
 	auto occupied = registry.reserved + waiting;
 	auto left = int(queue.size());
 	for (const auto &runtime : queue) {

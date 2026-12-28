@@ -298,6 +298,9 @@ std::optional<QColor> SystemAccentColor() {
 		return std::nullopt;
 	}
 #endif // Qt < 6.0.0
+	if constexpr (Platform::IsIOS()) {
+		return std::nullopt;
+	}
 	const auto accent = QPalette().color(QPalette::Highlight);
 	return accent.isValid() ? std::make_optional(accent) : std::nullopt;
 }

@@ -310,6 +310,7 @@ struct VaultRecordShape {
 	case VaultKind::Open:
 	case VaultKind::TouchId:
 	case VaultKind::WindowsHello:
+	case VaultKind::DeviceLock:
 		return true;
 	}
 	return false;
@@ -333,6 +334,7 @@ struct VaultRecordShape {
 		return kdfEmpty && wrap.openSecret.size() == kVaultOpenSecretSize;
 	case VaultKind::TouchId:
 	case VaultKind::WindowsHello:
+	case VaultKind::DeviceLock:
 		// The payload belongs to the native provider: only it can validate
 		// its credential or encrypted key blob. Keeping that check at the
 		// provider boundary preserves its typed Corrupt result, which makes

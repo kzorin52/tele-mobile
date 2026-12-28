@@ -26,14 +26,18 @@ source "$here/env.sh"
 tree="$(cd "$here/../../.." && pwd)"
 out="$TELE_IOS_ROOT/out"
 host_build="$TELE_IOS_ROOT/build/host"
+host_tools="$tree/Telegram/build/mobile/host_tools"
 app_build="$TELE_IOS_ROOT/build/$sdk"
 host_qt="$TELE_IOS_LIBS/host/local/Qt-$QT"
+if ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$host_tools" "$host_build/CMakeCache.txt" 2>/dev/null; then
+	rm -rf "$host_build"
+fi
 mkdir -p "$out" "$host_build" "$app_build"
 
 (
 	tele_ios_target host
 	if [[ -n "$configure" || ! -f "$host_build/build.ninja" ]]; then
-		cmake -S "$here/host_tools" -B "$host_build" -G Ninja \
+		cmake -S "$host_tools" -B "$host_build" -G Ninja \
 			-DCMAKE_BUILD_TYPE=Release \
 			-DCMAKE_OSX_SYSROOT="$SDKROOT" \
 			-DCMAKE_OSX_ARCHITECTURES=arm64 \
@@ -90,6 +94,7 @@ if [[ "$sdk" == iphoneos ]]; then
 	rm -f "$stage/tele.ipa"
 	(cd "$stage" && zip -qry tele.ipa Payload)
 	mv -f "$stage/tele.ipa" "$out/tele.ipa"
+	cp "$tree/Telegram/Telegram-iOS.entitlements" "$out/tele.entitlements"
 	echo "$out/tele.ipa"
 else
 	echo "$app"

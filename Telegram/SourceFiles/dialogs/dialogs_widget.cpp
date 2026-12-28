@@ -93,6 +93,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
 #include "ui/ui_phone_mode.h"
+#include "ui/widgets/discrete_sliders.h"
 #include "ui/ui_utility.h"
 #include "window/window_columns.h"
 #include "window/window_connecting_widget.h"
@@ -101,6 +102,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/tele_calls.h"
 #include "tele/tele_sticker_zip.h"
 #include "tele/tele_save_selected.h"
@@ -752,7 +754,118 @@ Widget::Widget(
 #endif // _DEBUG
 }
 
+void Widget::setupPhoneDrags() {
+	using namespace Tele::Mobile;
+	RegisterBack(this, [=](DragRequest) -> std::optional<BackStep> {
+		const auto id = controller()->windowId();
+		const auto step = [=](Fn<void()> commit) {
+			return BackStep{
+				.under = [=] {
+					return _phonePages.empty()
+						? QPixmap()
+						: _phonePages.back();
+				},
+				.commit = std::move(commit),
+			};
+		};
+		if (_childListShown.current()) {
+			return std::nullopt;
+		} else if (_searchState.inChat) {
+			return BackStep{
+				.under = [=] { return _phoneSearchPage; },
+				.commit = [=] {
+					cancelSearch({
+						.forceFullCancel = true,
+						.jumpBackToSearchedChat = true,
+					});
+				},
+			};
+		} else if (_searchHasFocus || _suggestions) {
+			return std::nullopt;
+		} else if (_openedForum && !id.forum()) {
+			return step([=] { controller()->closeForum(); });
+		} else if (_openedFolder && !id.folder()) {
+			return step([=] { controller()->closeFolder(); });
+		} else if (controller()->openedCommunity().current()
+			&& !id.community()) {
+			return step([=] { controller()->closeCommunity(); });
+		}
+		return std::nullopt;
+	});
+	RegisterDrag(this, [=](DragRequest request) -> std::optional<Drag> {
+		if (_childListShown.current()
+			|| _searchState.inChat
+			|| _searchHasFocus
+			|| _suggestions
+			|| _openedForum
+			|| _openedFolder
+			|| controller()->openedCommunity().current()) {
+			return std::nullopt;
+		}
+		const auto next = !request.toRight;
+		using namespace Window;
+		if (!CheckAndJumpToNearChatsFilter(controller(), next, false)) {
+			return next ? std::nullopt : DragMenu(this, true);
+		} else if (next && (Core::App().settings().quickDialogAction()
+				!= Ui::QuickDialogAction::Disabled)) {
+			return std::nullopt;
+		}
+		return dragToFilter(next);
+	});
+}
+
+[[nodiscard]] Ui::DiscreteSlider *FindTabs(not_null<QWidget*> inside) {
+	for (const auto widget : inside->findChildren<QWidget*>()) {
+		if (const auto result = dynamic_cast<Ui::DiscreteSlider*>(widget)) {
+			return result;
+		}
+	}
+	return nullptr;
+}
+
+Tele::Mobile::Drag Widget::dragToFilter(bool next) {
+	const auto was = controller()->activeChatsFilterCurrent();
+	const auto scrollTop = _scroll->scrollTop();
+	auto current = grabForChatsFilterSlide();
+	const auto tabs = QPointer<Ui::DiscreteSlider>(_chatFilters
+		? FindTabs(_chatFilters.get())
+		: nullptr);
+	const auto from = tabs ? tabs->activeSection() : 0;
+	{
+		const auto guard = Tele::Mobile::WithoutMotion();
+		Window::CheckAndJumpToNearChatsFilter(controller(), next, true);
+	}
+	auto other = grabForChatsFilterSlide();
+	const auto till = tabs ? tabs->activeSection() : 0;
+	const auto highlight = [=](float64 progress) {
+		if (tabs) {
+			tabs->slideActive(from, till, progress);
+		}
+	};
+	highlight(0.);
+	return Tele::Mobile::StartDrag(_scroll.data(), {
+		.under = next ? current : other,
+		.over = next ? other : current,
+		.kind = Tele::Mobile::MotionKind::Tabs,
+		.progress = highlight,
+	}, next, crl::guard(this, [=](bool committed) {
+		const auto finish = gsl::finally([&] {
+			if (tabs) {
+				tabs->stopSliding();
+			}
+		});
+		if (!committed) {
+			const auto guard = Tele::Mobile::WithoutMotion();
+			controller()->setActiveChatsFilter(was);
+			_scroll->scrollToY(scrollTop);
+		}
+	}));
+}
+
 void Widget::setupSwipeBack() {
+	if (Tele::Mobile::Enabled()) {
+		setupPhoneDrags();
+	}
 	const auto isMainList = [=] {
 		const auto current = controller()->activeChatsFilterCurrent();
 		const auto &chatsFilters = session().data().chatsFilters();
@@ -889,15 +1002,6 @@ void Widget::setupSwipeBack() {
 			});
 		}
 		if (isRightToLeft && isMainList()) {
-			if (Tele::Mobile::Enabled() && _searchState.inChat) {
-				return Ui::Controls::DefaultSwipeBackHandlerFinishData([=] {
-					_swipeBackData = {};
-					cancelSearch({
-						.forceFullCancel = true,
-						.jumpBackToSearchedChat = true,
-					});
-				});
-			}
 			_swipeBackIconMirrored = true;
 			return Ui::Controls::DefaultSwipeBackHandlerFinishData([=] {
 				_swipeBackIconMirrored = false;
@@ -2344,7 +2448,7 @@ void Widget::changeOpenedSubsection(
 		FnMut<void()> change,
 		bool fromRight,
 		anim::type animated) {
-	if (isHidden()) {
+	if (isHidden() || Tele::Mobile::WithoutMotion::Active()) {
 		animated = anim::type::instant;
 	}
 	_chatsFilterSlideCanvas = nullptr;
@@ -2356,7 +2460,16 @@ void Widget::changeOpenedSubsection(
 		if (_connecting) {
 			_connecting->setForceHidden(true);
 		}
-		oldContentCache = grabForFolderSlideAnimation();
+		oldContentCache = Tele::Mobile::Enabled()
+			? Tele::Mobile::CapturePage(this)
+			: grabForFolderSlideAnimation();
+	}
+	if (Tele::Mobile::Enabled()) {
+		if (fromRight) {
+			_phonePages.push_back(oldContentCache);
+		} else if (!_phonePages.empty()) {
+			_phonePages.pop_back();
+		}
 	}
 	//_scroll->verticalScrollBar()->setMinimum(0);
 	_showAnimation = nullptr;
@@ -2367,7 +2480,12 @@ void Widget::changeOpenedSubsection(
 	updateControlsVisibility(true);
 	_peerSearch.clear();
 	_api.request(base::take(_topicSearchRequest)).cancel();
-	if (animated == anim::type::normal) {
+	if (animated == anim::type::normal && Tele::Mobile::Enabled()) {
+		if (_connecting) {
+			_connecting->setForceHidden(false);
+		}
+		Tele::Mobile::SlidePage(this, showDirection, oldContentCache);
+	} else if (animated == anim::type::normal) {
 		if (_connecting) {
 			_connecting->setForceHidden(true);
 		}
@@ -2629,6 +2747,7 @@ void Widget::switchToChatsFilter(FilterId id) {
 	_chatsFilterForTopBarSuggestion = id;
 	const auto animated = (was != id)
 		&& !isHidden()
+		&& !Tele::Mobile::WithoutMotion::Active()
 		&& !_showAnimation
 		&& (_chatsFilterSwipeSwitch
 			|| (_chatFilters && !_chatFilters->isHidden()));
@@ -2650,6 +2769,14 @@ void Widget::switchToChatsFilter(FilterId id) {
 	auto wasCache = grabForChatsFilterSlide();
 	_inner->switchToFilter(id);
 	if (_inner->filterId() == was) {
+		return;
+	}
+	if (Tele::Mobile::Enabled()) {
+		Tele::Mobile::SlideTabs(
+			_scroll.data(),
+			!slideLeft,
+			std::move(wasCache),
+			grabForChatsFilterSlide());
 		return;
 	}
 	startChatsFilterSlide(
@@ -3026,6 +3153,14 @@ void Widget::showAnimated(
 
 	auto oldContentCache = params.oldContentCache;
 	showFast();
+	if (Tele::Mobile::Enabled()) {
+		_phoneSearchPage = _searchState.inChat
+			? oldContentCache
+			: QPixmap();
+		slideFinished();
+		Tele::Mobile::SlidePage(this, direction, oldContentCache);
+		return;
+	}
 	auto newContentCache = Ui::GrabWidget(this);
 
 	if (_updateTelegram) {
@@ -4275,8 +4410,13 @@ void Widget::openChildList(
 		not_null<Data::Forum*> forum,
 		const Window::SectionShow &params) {
 	auto slide = Window::SectionSlideParams();
+	const auto phone = Tele::Mobile::Enabled();
 	const auto animated = !_childList
+		&& !phone
 		&& (params.animated == anim::type::normal);
+	const auto page = (phone && !_childList)
+		? Tele::Mobile::CapturePage(this)
+		: QPixmap();
 	if (animated) {
 		destroyChildListCanvas();
 		slide.oldContentCache = Ui::GrabWidget(
@@ -4295,6 +4435,9 @@ void Widget::openChildList(
 			controller(),
 			Layout::Child);
 		_childList->showForum(forum, copy);
+		if (phone) {
+			_childList->_phonePages = { page };
+		}
 		_childListPeerId = forum->peer()->id;
 		controller()->setSearchInChat(_searchState.inChat);
 	}
@@ -4333,10 +4476,24 @@ void Widget::openChildList(
 		setInnerFocus();
 	}
 	updateForceDisplayWide();
+	if (phone && params.animated == anim::type::normal) {
+		Tele::Mobile::SlidePage(
+			this,
+			Window::SlideDirection::FromRight,
+			page);
+	}
 }
 
 void Widget::closeChildList(anim::type animated) {
 	if (!_childList) {
+		return;
+	} else if (Tele::Mobile::Enabled() && animated == anim::type::normal) {
+		const auto page = Tele::Mobile::CapturePage(this);
+		closeChildList(anim::type::instant);
+		Tele::Mobile::SlidePage(
+			this,
+			Window::SlideDirection::FromLeft,
+			page);
 		return;
 	}
 	const auto geometry = _childList->geometry();

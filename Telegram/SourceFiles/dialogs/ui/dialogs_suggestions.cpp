@@ -10,7 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_participants.h"
 #include "api/api_peer_search.h"
 #include "apiwrap.h"
-#include "base/platform/base_platform_info.h"
 #include "base/qt/qt_key_modifiers.h"
 #include "base/event_filter.h"
 #include "base/unixtime.h"
@@ -3231,9 +3230,6 @@ std::vector<Suggestions::Key> Suggestions::TabKeysFor(
 	};
 	if (Core::App().downloadManager().empty()) {
 		result.erase(ranges::find(result, Key{ Tab::Downloads }));
-	}
-	if (Platform::IsIOS()) {
-		result.erase(ranges::find(result, Key{ Tab::Apps }));
 	}
 	return result;
 }

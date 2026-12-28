@@ -1612,7 +1612,7 @@ void ListWidget::showContextMenu(
 						File::ShowInFolder(filepath);
 					});
 				_contextMenu->addAction(
-					(Platform::IsIOS()
+					(Platform::IsMobile()
 						? Tele::Mobile::ShowInFolderText()
 						: Platform::IsMac()
 						? tr::lng_context_show_in_finder(tr::now)

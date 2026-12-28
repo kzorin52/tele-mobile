@@ -2,7 +2,6 @@ export TELE_IOS_ROOT="${TELE_IOS_ROOT:-$HOME/tele-ios}"
 export TELE_IOS_SRC="$TELE_IOS_ROOT/src"
 export TELE_IOS_LIBS="$TELE_IOS_ROOT/libs"
 export TELE_IOS_LOGS="$TELE_IOS_ROOT/logs"
-export TELE_IOS_TREE="$TELE_IOS_ROOT/tdesktop"
 export TELE_IOS_MIN=18.0
 export QT=6.12.1
 export JOBS="$(sysctl -n hw.ncpu)"

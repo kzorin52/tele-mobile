@@ -4,16 +4,37 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>dev.tele.refresh</string>
+	</array>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>tele</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>File</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>@output_name@</string>
 	<key>CFBundleIcons</key>
 	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>@ios_alternate_icons@</dict>
 		<key>CFBundlePrimaryIcon</key>
 		<dict>
 			<key>CFBundleIconFiles</key>
@@ -28,6 +49,12 @@
 	<string>@bundle_identifier_plist@</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+		<string>uk</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>@output_name@</string>
 	<key>CFBundlePackageType</key>
@@ -49,6 +76,9 @@
 			<array>
 				<string>tg</string>
 				<string>tonsite</string>
+				<string>ton</string>
+				<string>tc</string>
+				<string>tele</string>
 			</array>
 		</dict>
 	</array>
@@ -67,24 +97,46 @@
 	<key>MinimumOSVersion</key>
 	<string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Tele uses the camera so that you can take photos and record videos to send.</string>
+	<string>Tele uses the camera so that you can take photos, record videos to send and scan QR codes, and for mini apps that you allow.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Tele uses Face ID to unlock the app when you lock it with a passcode.</string>
+	<string>Tele uses Face ID to unlock the app, to confirm spending from your wallet and for mini apps that you allow.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tele uses the local network to reach a proxy server that runs in your network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Tele uses your location so that you can send it to your chats.</string>
+	<string>Tele uses your location so that you can send it to your chats and share it with mini apps that you allow.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Tele uses the microphone so that you can record voice and video messages.</string>
+	<string>Tele uses the microphone so that you can record voice and video messages, and for mini apps that you allow.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Tele saves photos and videos from your chats to your library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Tele uses your library so that you can send photos and videos.</string>
 	<key>QtRunLoopIntegrationStackSize</key>
 	<integer>8388608</integer>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>square.and.pencil</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New message</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>tg://contacts</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>magnifyingglass</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>tg://chats/search</string>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
+		<string>remote-notification</string>
+		<string>voip</string>
 	</array>
 	<key>UIDeviceFamily</key>
 	<array>

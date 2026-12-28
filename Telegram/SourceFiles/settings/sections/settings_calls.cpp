@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
 #include "speech/speech_catalog.h"
+#include "tele/mobile/mobile_camera.h"
 #include "tgcalls/VideoCaptureInterface.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/single_choice_box.h"
@@ -351,8 +352,10 @@ void BuildCameraSection(SectionBuilder &builder) {
 	}
 
 	builder.addSkip();
-	builder.addDivider();
-	builder.addSkip();
+	if (!::Platform::IsMobile()) {
+		builder.addDivider();
+		builder.addSkip();
+	}
 	builder.addSubsectionTitle({
 		.id = u"calls/camera"_q,
 		.title = tr::lng_settings_call_camera(),
@@ -376,8 +379,12 @@ void BuildOtherSection(SectionBuilder &builder) {
 	const auto session = builder.session();
 
 	builder.addSkip();
-	builder.addDivider();
-	builder.addSkip();
+	if (!::Platform::IsMobile()
+		|| !Core::App().mediaDevices().defaultId(
+			Webrtc::DeviceType::Camera).isEmpty()) {
+		builder.addDivider();
+		builder.addSkip();
+	}
 	builder.addSubsectionTitle({
 		.id = u"calls/other"_q,
 		.title = tr::lng_settings_call_section_other(),
@@ -410,10 +417,6 @@ void BuildOtherSection(SectionBuilder &builder) {
 		}
 	}
 
-	if (::Platform::IsIOS()) {
-		builder.addSkip();
-		return;
-	}
 	const auto api = &session->api();
 	const auto authorizations = &api->authorizations();
 	authorizations->reload();
@@ -437,6 +440,10 @@ void BuildOtherSection(SectionBuilder &builder) {
 		}, acceptCalls->lifetime());
 	}
 
+	if (::Platform::IsMobile()) {
+		builder.addSkip();
+		return;
+	}
 	builder.addButton({
 		.id = u"calls/system-prefs"_q,
 		.title = tr::lng_settings_call_open_system_prefs(),
@@ -459,7 +466,8 @@ void BuildOtherSection(SectionBuilder &builder) {
 void BuildCallsSectionContent(
 		SectionBuilder &builder,
 		not_null<rpl::variable<bool>*> testingMicrophone) {
-	if (::Platform::IsIOS()) {
+	if (::Platform::IsMobile()) {
+		BuildCameraSection(builder);
 		BuildOtherSection(builder);
 		return;
 	}
@@ -687,7 +695,7 @@ Calls::Calls(
 	controller->session().api().authorizations().reload();
 
 	setupContent();
-	if (!::Platform::IsIOS()) {
+	if (!::Platform::IsMobile()) {
 		requestPermissionAndStartTestingMicrophone();
 	}
 }
@@ -695,8 +703,8 @@ Calls::Calls(
 Calls::~Calls() = default;
 
 rpl::producer<QString> Calls::title() {
-	return ::Platform::IsIOS()
-		? tr::lng_settings_transcription()
+	return ::Platform::IsMobile()
+		? tr::lng_settings_section_call_settings()
 		: tr::lng_settings_section_devices();
 }
 
@@ -776,7 +784,9 @@ const auto kMeta = BuildHelper(
 	{
 		.id = Calls::Id(),
 		.parentId = MainId(),
-		.title = &tr::lng_settings_section_devices,
+		.title = ::Platform::IsMobile()
+			? &tr::lng_settings_section_call_settings
+			: &tr::lng_settings_section_devices,
 		.icon = &st::menuIconUnmute,
 	},
 	BuildOtherSection);
@@ -806,6 +816,7 @@ Webrtc::VideoTrack *AddCameraSubsection(
 
 	const auto deviceId = lifetime.make_state<rpl::variable<QString>>(
 		Core::App().settings().cameraDeviceId());
+	Tele::Mobile::CameraChosen(deviceId->current());
 	auto resolvedId = rpl::deferred([=] {
 		return DeviceIdOrDefault(deviceId->value());
 	});
@@ -819,6 +830,7 @@ Webrtc::VideoTrack *AddCameraSubsection(
 			rpl::duplicate(resolvedId),
 			[=](const QString &id) {
 				*deviceId = id;
+				Tele::Mobile::CameraChosen(id);
 				if (saveToSettings) {
 					Core::App().settings().setCameraDeviceId(id);
 					Core::App().saveSettingsDelayed();
@@ -834,6 +846,9 @@ Webrtc::VideoTrack *AddCameraSubsection(
 	const auto bubble = lifetime.make_state<::Calls::VideoBubble>(
 		bubbleWrap,
 		track);
+	deviceId->value() | rpl::on_next([=] {
+		bubble->setMirrored(Tele::Mobile::CameraMirrored());
+	}, bubbleWrap->lifetime());
 	const auto padding = st::settingsButtonNoIcon.padding.left();
 	const auto top = st::boxRoundShadow.extend.top();
 	const auto bottom = st::boxRoundShadow.extend.bottom();

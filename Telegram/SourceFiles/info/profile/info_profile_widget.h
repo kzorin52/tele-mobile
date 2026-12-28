@@ -91,6 +91,7 @@ public:
 		not_null<Memento*> memento);
 
 	void setInnerFocus() override;
+	bool swipesToPreviousTab(QPoint global) override;
 	void enableBackButton() override;
 	void showFinished() override;
 	void checkBeforeCloseByEscape(Fn<void()> close) override;

@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/platform/base_platform_file_utilities.h"
-#include "base/platform/base_platform_info.h"
 #include "base/unixtime.h"
 #include "boxes/abstract_box.h" // Ui::show().
 #include "calls/group/calls_choose_join_as.h"
@@ -41,8 +40,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/dedicated_file_loader.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtproto_dh_utils.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "tele/mobile/calls_mobile.h"
+#endif // DESKTOP_APP_MOBILE
 #include "platform/platform_specific.h"
-#include "tele/tele_calls.h"
 #include "ui/boxes/confirm_box.h"
 
 #include <tgcalls/VideoCaptureInterface.h>
@@ -84,9 +85,6 @@ using GroupCallSound = GroupCall::Delegate::GroupCallSound;
 }
 
 [[nodiscard]] bool VoipModelsUsable() {
-	if (Platform::IsIOS()) {
-		return false;
-	}
 	static const auto result = [] {
 		const auto version = QString::fromLatin1(opus_get_version_string());
 		// The models are DRED weights, other versions use another format.
@@ -255,6 +253,10 @@ Instance::Instance()
 		requestVoipModels(session);
 	}
 }) {
+#ifdef DESKTOP_APP_MOBILE
+	Tele::Mobile::SetupCalls(this);
+#endif // DESKTOP_APP_MOBILE
+
 	Core::App().domain().activeSessionValue(
 	) | rpl::on_next([=](Main::Session *session) {
 		if (session && !_voipModelsTimer.isActive()) {
@@ -275,8 +277,7 @@ Instance::~Instance() {
 void Instance::startOutgoingCall(
 		not_null<UserData*> user,
 		StartOutgoingCallArgs args) {
-	if (Tele::CallsUnavailable()
-		|| activateCurrentCall()
+	if (activateCurrentCall()
 		|| (!args.isConfirmed && activateUnconfirmedCall(user))) {
 		return;
 	}
@@ -304,9 +305,6 @@ void Instance::startOrJoinGroupCall(
 		std::shared_ptr<Ui::Show> show,
 		not_null<PeerData*> peer,
 		StartGroupCallArgs args) {
-	if (Tele::CallsUnavailable()) {
-		return;
-	}
 	const auto start = [=](StartGroupCallArgs args) {
 		using JoinConfirm = Calls::StartGroupCallArgs::JoinConfirm;
 		const auto existing = peer->groupCall();
@@ -341,9 +339,6 @@ void Instance::startOrJoinGroupCall(
 void Instance::startOrJoinConferenceCall(StartConferenceInfo args) {
 	Expects(args.call || args.show);
 
-	if (Tele::CallsUnavailable()) {
-		return;
-	}
 	const auto migrationInfo = (args.migrating
 		&& args.call
 		&& _currentCallPanel)
@@ -466,9 +461,6 @@ void Instance::confirmLeaveCurrent(
 void Instance::showStartWithRtmp(
 		std::shared_ptr<Ui::Show> show,
 		not_null<PeerData*> peer) {
-	if (Tele::CallsUnavailable()) {
-		return;
-	}
 	_startWithRtmp->start(peer, show, [=](Group::JoinInfo info) {
 		confirmLeaveCurrent(show, peer, {}, [=](auto) {
 			_startWithRtmp->close();
@@ -899,6 +891,9 @@ FnMut<void()> Instance::addAsyncWaiter() {
 
 void Instance::registerVideoStream(not_null<GroupCall*> call) {
 	_streams[&call->peer()->session()].push_back(call);
+#ifdef DESKTOP_APP_MOBILE
+	Tele::Mobile::SetupGroupCallAudio(call);
+#endif // DESKTOP_APP_MOBILE
 }
 
 bool Instance::isSharingScreen() const {
@@ -921,9 +916,6 @@ bool Instance::isQuitPrevent() {
 void Instance::handleCallUpdate(
 		not_null<Main::Session*> session,
 		const MTPPhoneCall &call) {
-	if (Platform::IsIOS()) {
-		return;
-	}
 	if (call.type() == mtpc_phoneCallRequested) {
 		auto &phoneCall = call.c_phoneCallRequested();
 		auto user = session->data().userLoaded(phoneCall.vadmin_id());
@@ -964,10 +956,21 @@ void Instance::handleCallUpdate(
 			createCall(user, Call::Type::Incoming, { phoneCall.is_video() });
 			_currentCall->handleUpdate(call);
 		}
+#ifdef DESKTOP_APP_MOBILE
+		if (!_currentCall || _currentCall->id() != phoneCall.vid().v) {
+			Tele::Mobile::CallUpdateSkipped(phoneCall.vid().v);
+		}
+#endif // DESKTOP_APP_MOBILE
 	} else if (!_currentCall
 		|| (&_currentCall->user()->session() != session)
 		|| !_currentCall->handleUpdate(call)) {
 		DEBUG_LOG(("API Warning: unexpected phone call update %1").arg(call.type()));
+#ifdef DESKTOP_APP_MOBILE
+		if (call.type() == mtpc_phoneCallDiscarded) {
+			Tele::Mobile::CallUpdateSkipped(
+				call.c_phoneCallDiscarded().vid().v);
+		}
+#endif // DESKTOP_APP_MOBILE
 	}
 }
 
@@ -1407,9 +1410,6 @@ void Instance::declineOutgoingConferenceInvite(
 void Instance::showConferenceInvite(
 		not_null<UserData*> user,
 		MsgId conferenceInviteMsgId) {
-	if (Platform::IsIOS()) {
-		return;
-	}
 	const auto item = user->owner().message(user, conferenceInviteMsgId);
 	const auto media = item ? item->media() : nullptr;
 	const auto call = media ? media->call() : nullptr;

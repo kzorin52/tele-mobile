@@ -376,14 +376,18 @@ void Console::handleScripts(const QString &event, const QJsonObject &message) {
 		const auto enabled = message.value(u"enabled"_q).toBool();
 		SetScriptEnabled(_session, id, enabled);
 		if (enabled) {
-			const auto scripts = Scripts(_session);
-			const auto i = ranges::find(scripts, id, &ScriptState::id);
-			if (i != end(scripts) && i->approval) {
-				if (const auto window = _session->tryResolveWindow()) {
+			const auto session = _session;
+			WhenScriptStarted(session, id, crl::guard(session, [=] {
+				const auto scripts = Scripts(session);
+				const auto i = ranges::find(scripts, id, &ScriptState::id);
+				const auto window = (i != end(scripts) && i->approval)
+					? session->tryResolveWindow()
+					: nullptr;
+				if (window) {
 					window->window().activate();
-					ShowScriptApproval(window->uiShow(), _session, id);
+					ShowScriptApproval(window->uiShow(), session, id);
 				}
-			}
+			}));
 		}
 	} else if (event == u"script-reload"_q) {
 		ReloadScript(_session, id);

@@ -45,6 +45,8 @@ public:
 	void setActiveSection(int index);
 	void setActiveSectionFast(int index);
 	void finishAnimating();
+	void slideActive(int from, int to, float64 progress);
+	void stopSliding();
 	void selectSection(int index);
 
 	[[nodiscard]] rpl::producer<int> sectionActivated() const {
@@ -53,6 +55,17 @@ public:
 
 	[[nodiscard]] int sectionsCount() const;
 	[[nodiscard]] int lookupSectionLeft(int index) const;
+
+	QAccessible::Role accessibilityRole() override;
+	QAccessible::Role accessibilityChildRole() const override;
+	int accessibilityChildCount() const override;
+	QString accessibilityChildName(int index) const override;
+	QAccessible::State accessibilityChildState(int index) const override;
+	QRect accessibilityChildRect(int index) const override;
+	bool accessibilityChildSupportsActions(int index) const override;
+	quintptr accessibilityChildIdentity(int index) const override;
+	int accessibilityChildIndexByIdentity(quintptr identity) const override;
+	void accessibilityChildActivate(quintptr identity) override;
 
 protected:
 	void timerEvent(QTimerEvent *e) override;
@@ -81,6 +94,8 @@ protected:
 	};
 
 	[[nodiscard]] Range getFinalActiveRange() const;
+	[[nodiscard]] Range activeRangeFor(int index) const;
+	[[nodiscard]] float64 activeShare(int index) const;
 	[[nodiscard]] Range getCurrentActiveRange() const;
 
 	[[nodiscard]] int getSectionsCount() const {
@@ -125,6 +140,13 @@ private:
 	int _selected = 0;
 	Ui::Animations::Simple _a_left;
 	Ui::Animations::Simple _a_width;
+
+	struct Sliding {
+		int from = 0;
+		int to = 0;
+		float64 progress = 0.;
+	};
+	std::optional<Sliding> _sliding;
 
 	int _timerId = -1;
 	crl::time _callbackAfterMs = 0;

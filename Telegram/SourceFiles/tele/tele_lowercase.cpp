@@ -1,6 +1,7 @@
 #include "tele/tele_lowercase.h"
 
 #include "lang/lang_tag.h"
+#include "tele/mobile/mobile_texts.h"
 #include "tele/tele_options.h"
 #include "tele/tele_translations.h"
 
@@ -43,7 +44,7 @@ namespace {
 } // namespace
 
 QString Lower(QString text) {
-	return LowerOnly(Translate(text));
+	return LowerOnly(Translate(Mobile::PhoneText(text)));
 }
 
 QString LowerOnly(QString text) {

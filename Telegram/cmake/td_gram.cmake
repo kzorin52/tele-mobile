@@ -38,7 +38,7 @@ PUBLIC
     desktop-app::lib_base
 )
 
-if (DESKTOP_APP_IOS)
+if (DESKTOP_APP_MOBILE)
     return()
 endif()
 

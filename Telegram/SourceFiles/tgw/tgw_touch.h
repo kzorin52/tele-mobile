@@ -38,6 +38,12 @@ public:
 
 };
 
+struct WidgetTouchPage {
+	Fn<RendererCore*()> core;
+	Fn<QPointF(QPoint global)> css;
+	Fn<QPointF(QPoint global)> lead;
+};
+
 struct WidgetTouchArgs {
 	not_null<QWidget*> list;
 	Fn<HistoryView::Element*(QPoint point)> viewAt;
@@ -46,6 +52,7 @@ struct WidgetTouchArgs {
 	Fn<void(not_null<QContextMenuEvent*> e)> menu;
 	Fn<void()> resetSpeed;
 	Fn<void()> dropTouch;
+	WidgetTouchPage page;
 };
 
 class WidgetTouch final : public base::has_weak_ptr {
@@ -93,6 +100,13 @@ private:
 	};
 
 	[[nodiscard]] bool handoff(not_null<QTouchEvent*> e);
+	[[nodiscard]] bool press(
+		HistoryView::HtmlWidget *widget,
+		RendererCore *core,
+		QPoint global);
+	[[nodiscard]] bool shown() const;
+	[[nodiscard]] bool claimsSwipe() const;
+	[[nodiscard]] Move moveAt(QPoint global) const;
 	[[nodiscard]] RendererCore *held() const;
 	[[nodiscard]] QPoint mediaPoint(
 		not_null<HistoryView::HtmlWidget*> widget,
@@ -121,6 +135,7 @@ private:
 	const Fn<void(not_null<QContextMenuEvent*>)> _menu;
 	const Fn<void()> _resetSpeed;
 	const Fn<void()> _dropTouch;
+	const WidgetTouchPage _page;
 	twidget::GestureArbiter _arbiter;
 	base::Timer _holdTimer;
 	base::weak_ptr<HistoryView::HtmlWidget> _widget;
@@ -141,6 +156,7 @@ private:
 	MenuState _menuState = MenuState::Refused;
 	bool _released = false;
 	bool _claiming : 1 = false;
+	bool _claimedSwipe : 1 = false;
 	bool _menuPending : 1 = false;
 	bool _menuReplay : 1 = false;
 	bool _menuAhead : 1 = false;

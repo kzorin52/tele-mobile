@@ -176,6 +176,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "support/support_preload.h"
 #include "tgw/tgw_scroll.h"
 #include "ui/boxes/confirm_box.h"
+#include "tele/mobile/mobile_motion.h"
 #include "tele/scripting/tele_script_buttons.h"
 #include "tele/scripting/tele_script_chatui.h"
 #include "tele/scripting/tele_script_compose.h"
@@ -208,6 +209,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_silent.h"
 #include "tele/tele_sticker_captions.h"
 #include "tele/mobile/mobile_shell.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/tele_username_aliases.h"
 #include "tele/tele_options.h"
 #include "tele/tele_save_selected.h"
@@ -252,6 +255,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/screen_reader_mode.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "webrtc/webrtc_environment.h"
 #include "window/notifications_manager.h"
@@ -2252,8 +2256,8 @@ void HistoryWidget::animatedScrollToY(
 		[=] { scrollToAnimationCallback(itemId, relativeTo); },
 		relativeFrom,
 		relativeTo,
-		st::slideDuration,
-		anim::sineInOut);
+		Tele::Mobile::ListScrollDuration(st::slideDuration),
+		(Tele::Mobile::Enabled() ? anim::easeOutQuint : anim::sineInOut));
 }
 
 void HistoryWidget::scrollToAnimationCallback(
@@ -6885,6 +6889,16 @@ void HistoryWidget::showAnimated(
 	_preserveScrollTop = false;
 	_stickerToast = nullptr;
 
+	if (Tele::Mobile::Enabled() && !fromBottom) {
+		showFinished();
+		Tele::Mobile::SlidePage(
+			this,
+			direction,
+			params.oldContentCache,
+			crl::guard(this, [=] { return !_firstLoadRequest; }));
+		activate();
+		return;
+	}
 	auto newContentCache = Ui::GrabWidget(this);
 
 	hideChildWidgets();
@@ -8298,6 +8312,9 @@ void HistoryWidget::moveFieldControls() {
 		_tabbedPanel->moveBottomRight(buttonsBottom, width());
 	}
 	if (_attachBotsMenu) {
+		if (Ui::PhoneMode()) {
+			_attachBotsMenu->setMaxHeight(std::max(buttonsBottom, 1));
+		}
 		_attachBotsMenu->moveToLeft(
 			0,
 			buttonsBottom - _attachBotsMenu->height());
@@ -9577,7 +9594,10 @@ void HistoryWidget::startItemRevealAnimations() {
 							[=] { revealItemsCallback(); },
 							0.,
 							1.,
-							reveal ? reveal->duration : st::itemRevealDuration,
+							(reveal
+								? reveal->duration
+								: Tele::Mobile::ListRevealDuration(
+									st::itemRevealDuration)),
 							reveal ? anim::linear : anim::easeOutCirc);
 						if (item->out() || _history->peer->isSelf()) {
 							_list->theme()->rotateComplexGradientBackground();

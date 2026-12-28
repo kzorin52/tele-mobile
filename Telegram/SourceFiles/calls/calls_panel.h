@@ -136,6 +136,7 @@ private:
 	void initGeometry();
 
 	[[nodiscard]] bool handleClose() const;
+	[[nodiscard]] bool cameraMirrored() const;
 
 	void requestControlsHidden(bool hidden);
 	void controlsShownForce(bool shown);
@@ -166,6 +167,10 @@ private:
 	[[nodiscard]] QRect hangupCircleRect() const;
 	[[nodiscard]] QRect rateCloseRect() const;
 	void createPinOnTop();
+#ifdef DESKTOP_APP_MOBILE
+	void createMobileButtons();
+	void updateMobileButtonsGeometry();
+#endif // DESKTOP_APP_MOBILE
 	[[nodiscard]] QRect pinOnTopRect() const;
 	void toggleFullScreen(bool fullscreen);
 	void createRemoteAudioMute();
@@ -188,6 +193,7 @@ private:
 	std::unique_ptr<Incoming> _incoming;
 
 	QSize _incomingFrameSize;
+	QMargins _insets;
 
 	rpl::lifetime _callLifetime;
 
@@ -208,6 +214,10 @@ private:
 	Ui::CallButton *_audioDeviceToggle = nullptr;
 	base::unique_qptr<Ui::FadeWrap<Ui::CallButton>> _addPeople;
 	base::unique_qptr<Ui::IconButton> _pinOnTop;
+#ifdef DESKTOP_APP_MOBILE
+	base::unique_qptr<Ui::CallButton> _audioRoute;
+	base::unique_qptr<Ui::CallButton> _flipCamera;
+#endif // DESKTOP_APP_MOBILE
 	object_ptr<Ui::ImportantTooltip> _buttonTooltip = { nullptr };
 	QPointer<Ui::CallButton> _buttonTooltipFor;
 	bool _buttonLabelsShown = true;

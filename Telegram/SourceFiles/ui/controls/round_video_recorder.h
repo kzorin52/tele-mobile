@@ -83,6 +83,10 @@ public:
 	using Error = Media::Capture::Error;
 	[[nodiscard]] rpl::producer<Update, Error> updated();
 
+	void setMirrored(bool mirrored);
+	[[nodiscard]] rpl::producer<bool> capturingValue() const;
+	[[nodiscard]] rpl::lifetime &lifetime();
+
 private:
 	class Private;
 	struct PreviewFrame {
@@ -113,6 +117,7 @@ private:
 	Ui::Animations::Simple _fadeAnimation;
 	Ui::Animations::Simple _fadeContentAnimation;
 	rpl::event_stream<QImage> _placeholderUpdates;
+	rpl::variable<bool> _capturing = false;
 
 	std::shared_ptr<Ui::DynamicImage> _silentPreview;
 	std::shared_ptr<Ui::DynamicImage> _soundedPreview;
@@ -130,6 +135,7 @@ private:
 	int _progressStroke = 0;
 	int _extent = 0;
 	int _skipFrames = 0;
+	bool _mirrored = true;
 	bool _progressReceived = false;
 	bool _visible = false;
 	bool _paused = false;

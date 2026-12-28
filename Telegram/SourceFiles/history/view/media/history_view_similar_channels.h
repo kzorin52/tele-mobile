@@ -55,6 +55,7 @@ public:
 	bool hasHeavyPart() const override;
 
 	bool consumeHorizontalScroll(QPoint position, int delta) override;
+	[[nodiscard]] bool canScroll(int delta) const;
 
 private:
 	struct Channel {

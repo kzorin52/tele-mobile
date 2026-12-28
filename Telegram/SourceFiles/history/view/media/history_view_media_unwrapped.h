@@ -99,6 +99,9 @@ public:
 		return true;
 	}
 	bool dragItemByHandler(const ClickHandlerPtr &p) const override;
+	[[nodiscard]] bool ownsLink(const ClickHandlerPtr &p) const {
+		return p && (_content->link() == p);
+	}
 
 	DocumentData *getDocument() const override {
 		return _content->document();

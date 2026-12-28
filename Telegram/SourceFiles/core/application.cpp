@@ -131,19 +131,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_window_corners.h"
 #include "tele/scripting/tele_script_hooks.h"
 #include "tele/mobile/touch_input.h"
-#ifdef Q_OS_IOS
-#include "platform/ios/lifecycle_ios.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/platform_lifecycle.h"
 #include "platform/platform_file_utilities.h"
-#endif // Q_OS_IOS
+#include "tele/mobile/webview_setup_mobile.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
 
-#ifndef Q_OS_IOS
 #include <ksandbox.h>
-#endif // !Q_OS_IOS
 
 namespace Core {
 namespace {
@@ -396,9 +395,10 @@ void Application::run() {
 	Media::Player::start(_audio.get());
 	Media::Encode::ClearStaleTempFiles();
 	Storage::ClearStaleArchiveFiles();
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+	Tele::Mobile::SetupWebviews();
 	Platform::File::Start();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	Webview::ClearStaleTemporaryStorage();
 	Tele::StartUpdater();
 	Tele::StartChangelog();
@@ -497,9 +497,9 @@ void Application::run() {
 			handleAppActivated();
 		}
 	}, _lifetime);
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	Platform::StartLifecycle(_lifetime);
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 
 	DEBUG_LOG(("Application Info: window created..."));
 
@@ -757,7 +757,7 @@ void Application::activate() {
 auto Application::prepareEmojiSourceImages()
 -> std::shared_ptr<Ui::Emoji::UniversalImages> {
 	const auto &images = Ui::Emoji::SourceImages();
-	if (settings().largeEmoji() && !Platform::IsIOS()) {
+	if (settings().largeEmoji() && !Platform::IsMobile()) {
 		return images;
 	}
 	Ui::Emoji::ClearSourceImages(images);
@@ -953,15 +953,11 @@ void Application::saveSettings() {
 }
 
 bool Application::canReadDefaultDownloadPath() const {
-#ifdef Q_OS_IOS
-	return true;
-#else // Q_OS_IOS
 	return KSandbox::isInside()
 		? base::CanReadDirectory(
 			QStandardPaths::writableLocation(
 				QStandardPaths::DownloadLocation))
 		: true;
-#endif // Q_OS_IOS
 }
 
 bool Application::canSaveFileWithoutAskingForPath() const {
@@ -1022,7 +1018,7 @@ void Application::proxyRotationSettingsChanged() {
 void Application::checkProxyRotation(
 		not_null<Main::Account*> account,
 		int32 state) {
-	if (Platform::IsIOS()
+	if (Platform::IsMobile()
 		&& QGuiApplication::applicationState() == Qt::ApplicationSuspended) {
 		return;
 	}
@@ -2362,7 +2358,7 @@ Application &App() {
 }
 
 void Quit(QuitReason reason) {
-   if (Quitting() || Platform::IsIOS()) {
+   if (Quitting() || Platform::IsMobile()) {
 	   return;
    } else if (IsAppLaunched() && App().preventsQuit(reason)) {
 	   return;
@@ -2385,9 +2381,9 @@ void SetLaunchState(LaunchState state) {
 }
 
 void Restart() {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
    Platform::ExplainRestart();
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
    const auto updateReady = !UpdaterDisabled()
 	   && (UpdateChecker().state() == UpdateChecker::State::Ready);
    if (updateReady) {
@@ -2397,7 +2393,7 @@ void Restart() {
 	   cSetRestartingToSettings(true);
    }
    Quit();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 }
 
 } // namespace Core

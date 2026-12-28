@@ -67,6 +67,8 @@
 #include "data/data_user.h"
 #include "main/main_session.h"
 #include "base/call_delayed.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/text/format_values.h"
 #include "tele/tele_flood_wait.h"
 #include "tele/tele_online_notify.h"
 #include "ui/basic_click_handlers.h"
@@ -89,6 +91,8 @@
 #include "tele/scripting/tele_script_buttons.h"
 #include "tele/scripting/tele_script_compose.h"
 #include "tele/scripting/tele_script_fs.h"
+#include "tele/scripting/tele_script_pause.h"
+#include "base/platform/base_platform_info.h"
 #include "tele/tele_notices.h"
 #include "ui/toast/toast.h"
 #include "window/window_session_controller.h"
@@ -119,6 +123,7 @@ namespace {
 
 constexpr auto kWakeBeat = crl::time(5000);
 constexpr auto kWakeGap = crl::time(30000);
+constexpr auto kStartBudget = crl::time(500);
 constexpr auto kSetupBudget = crl::time(2000);
 constexpr auto kMiddlewareBudget = crl::time(10000);
 constexpr auto kUpdateBudget = crl::time(2000);
@@ -127,13 +132,21 @@ constexpr auto kSlowestBytesPerMs = int64(50);
 constexpr auto kSendBudget = crl::time(60000);
 constexpr auto kCommandBudget = crl::time(60000);
 constexpr auto kListenerBudget = crl::time(200);
-constexpr auto kCleanupBudget = crl::time(500);
+constexpr auto kCleanupBudget = crl::time(
+	::Platform::IsMobile() ? 200 : 500);
+constexpr auto kStopBudget = crl::time(400);
 constexpr auto kRpcErrorId = std::uint32_t(0x2144ca19U);
 constexpr auto kMaxFailures = 5;
 constexpr auto kChannelShift = std::int64_t(1000000000000);
 constexpr auto kMaxKeyLength = 256;
 constexpr auto kFloodSleep = 10;
-constexpr auto kReplBudget = crl::time(5000);
+constexpr auto kReplBudget = crl::time(
+	::Platform::IsMobile() ? 1000 : 5000);
+constexpr auto kWindowsTime = crl::time(30000);
+constexpr auto kMaxWindows = 8;
+constexpr auto kMaxShownName = 80;
+constexpr auto kLogTime = crl::time(10000);
+constexpr auto kMaxLogged = 64 * 1024;
 constexpr auto kScriptNotificationId = MsgId(SpecialMsgIdShift + 1025);
 
 enum StorageAction {
@@ -493,6 +506,37 @@ void UnreferenceAction(int menu, const QString &key, const QString &text) {
 	return ++id;
 }
 
+JSValue ThrowTooManyWindows(JSContext *ctx) {
+	return ThrowTeleError(
+		ctx,
+		"quota-exceeded",
+		u"the script opens too many windows"_q);
+}
+
+void ConfirmScriptSave(
+		std::shared_ptr<Ui::Show> show,
+		const QString &script,
+		const QString &name,
+		int64 size,
+		Fn<void()> save,
+		Fn<void()> cancel) {
+	show->show(Ui::MakeConfirmBox({
+		.text = Lower(u"Script %1 wants to save a file: %2, %3."_q).arg(
+			script,
+			name.isEmpty() ? Lower(u"no name"_q) : name.left(kMaxShownName),
+			Ui::FormatSizeText(size)),
+		.confirmed = [=](Fn<void()> close) {
+			close();
+			save();
+		},
+		.cancelled = [=](Fn<void()> close) {
+			close();
+			cancel();
+		},
+		.confirmText = Lower(u"Save"_q),
+	}));
+}
+
 } // namespace
 
 Instance::Instance(
@@ -501,7 +545,7 @@ Instance::Instance(
 	not_null<ScriptStorage*> storage,
 	not_null<ScriptStorage*> localStorage,
 	Fn<void(LogLevel, QString, QString, QByteArray)> output,
-	Fn<void()> failed)
+	Fn<void(TurnedOff)> failed)
 : _session(session)
 , _file(std::move(file))
 , _output(std::move(output))
@@ -514,6 +558,9 @@ Instance::Instance(
 	if (session) {
 		_api.emplace(&session->mtp());
 	}
+	ScriptsResumed() | rpl::on_next([=] {
+		resume();
+	}, _resumedLifetime);
 }
 
 Instance::~Instance() {
@@ -525,6 +572,14 @@ Instance::~Instance() {
 
 bool Instance::app() const {
 	return !_session;
+}
+
+void Instance::setGuardKey(uint64 key) {
+	_guardKey = key;
+}
+
+std::optional<StripRequest> Instance::waiting() const {
+	return _engine ? _engine->waiting() : std::nullopt;
 }
 
 void Instance::setDetach(Fn<void()> detach) {
@@ -549,12 +604,13 @@ std::unique_ptr<Instance> Instance::makeAccountView(
 }
 
 bool Instance::attach(not_null<Instance*> app) {
+	_app = base::make_weak(app.get());
 	_engine = std::make_unique<Engine>(
 		app->_engine.get(),
 		[=](LogLevel level, QString text, QByteArray values) {
 			log(level, std::move(text), std::move(values));
 		});
-	_engine->setOwner(this);
+	startEngine();
 	const auto ctx = _engine->ctx();
 	_unwrap = JS_Eval(
 		ctx,
@@ -794,6 +850,10 @@ QString Instance::name() const {
 	return _name;
 }
 
+bool Instance::overran() const {
+	return _engine && _engine->overran();
+}
+
 QString Instance::error() const {
 	return _error;
 }
@@ -807,6 +867,20 @@ HookTimings Instance::timings() const {
 }
 
 void Instance::log(LogLevel level, QString text, QByteArray values) {
+	if constexpr (::Platform::IsMobile()) {
+		const auto now = crl::now();
+		if (now - _loggedFrom > kLogTime) {
+			_loggedFrom = now;
+			_logged = 0;
+		} else if (_logged > kMaxLogged) {
+			return;
+		}
+		_logged += int(text.size()) + 1;
+		if (_logged > kMaxLogged) {
+			text = u"logs too much, skipping some of its lines"_q;
+			values = QByteArray();
+		}
+	}
 	LOG(("%1").arg(u"script %1: %2"_q.arg(_name, text)));
 	if (_output) {
 		_output(level, _name, text, std::move(values));
@@ -820,7 +894,7 @@ bool Instance::load() {
 		[=](LogLevel level, QString text, QByteArray values) {
 			log(level, std::move(text), std::move(values));
 		});
-	_engine->setOwner(this);
+	startEngine();
 	const auto ctx = _engine->ctx();
 	_unwrap = JS_Eval(
 		ctx,
@@ -835,6 +909,10 @@ bool Instance::load() {
 		return false;
 	}
 	auto failure = QString();
+	_engine->setGuardKey(_guardKey);
+	if constexpr (::Platform::IsMobile()) {
+		_engine->limitStart(kStartBudget);
+	}
 	_definition = _engine->load(failure);
 	if (!failure.isEmpty()) {
 		_error = failure;
@@ -949,7 +1027,7 @@ void Instance::startScratch() {
 		[=](LogLevel level, QString text, QByteArray values) {
 			log(level, std::move(text), std::move(values));
 		});
-	_engine->setOwner(this);
+	startEngine();
 	const auto ctx = _engine->ctx();
 	_unwrap = JS_Eval(
 		ctx,
@@ -1091,6 +1169,11 @@ bool Instance::run() {
 		_engine->rejected(result, JS_UNDEFINED, true);
 	}
 	_engine->flushRejections();
+	if (::Platform::IsMobile() && _engine->overran()) {
+		JS_FreeValue(ctx, result);
+		_error = u"took too long and was stopped"_q;
+		return false;
+	}
 	if (JS_IsPromise(result)) {
 		const auto state = JS_PromiseState(ctx, result);
 		if (state == JS_PROMISE_PENDING) {
@@ -1113,6 +1196,14 @@ bool Instance::run() {
 		JS_FreeValue(ctx, result);
 	}
 	_started = true;
+	if constexpr (::Platform::IsMobile()) {
+		_engine->finishStart();
+		_engine->setOverloadHandler([=] {
+			turnOff(
+				TurnedOff::Busy,
+				u"kept tele busy for too long, turning it off"_q);
+		});
+	}
 	log(LogLevel::Info, u"started"_q);
 	return true;
 }
@@ -1142,7 +1233,13 @@ void Instance::stop() {
 			JS_FreeValue(ctx, value);
 		}
 	}
-	if (JS_IsFunction(ctx, _cleanup)) {
+	const auto till = ::Platform::IsMobile()
+		? (crl::now() + kStopBudget)
+		: crl::time();
+	const auto allowed = [&] {
+		return !_engine->interrupted() && (!till || crl::now() < till);
+	};
+	if (JS_IsFunction(ctx, _cleanup) && allowed()) {
 		auto result = _engine->call(
 			_cleanup,
 			JS_UNDEFINED,
@@ -1159,6 +1256,9 @@ void Instance::stop() {
 		}
 	}
 	for (const auto fn : unloads) {
+		if (!allowed()) {
+			break;
+		}
 		auto result = _engine->call(
 			fn,
 			JS_UNDEFINED,
@@ -1226,14 +1326,20 @@ void Instance::stop() {
 	for (const auto &[id, owner] : base::take(_colorOwners)) {
 		RemoveScriptColors(owner.get());
 	}
+#ifndef DESKTOP_APP_MOBILE
 	for (const auto &[key, process] : base::take(_processes)) {
 		if (process) {
 			process->kill();
 			process->deleteLater();
 		}
 	}
+#endif // !DESKTOP_APP_MOBILE
 	_connectionLifetime.destroy();
 	_wakeTimer = nullptr;
+	_deferred.clear();
+	for (const auto &postponed : base::take(_postponed)) {
+		JS_FreeValue(ctx, postponed.value);
+	}
 	for (auto &[key, call] : base::take(_calls)) {
 		JS_FreeValue(ctx, call.resolve);
 		JS_FreeValue(ctx, call.reject);
@@ -1275,15 +1381,45 @@ JSValue Instance::invoke(
 }
 
 void Instance::countFailure() {
-	if (++_failures >= kMaxFailures && _started) {
-		_started = false;
-		log(
-			LogLevel::Fault,
+	if (++_failures >= kMaxFailures) {
+		turnOff(
+			TurnedOff::Failures,
 			u"failed %1 times in a row, turning it off"_q.arg(kMaxFailures));
-		if (_failed) {
-			_failed();
-		}
 	}
+}
+
+void Instance::turnOff(TurnedOff why, const QString &reason) {
+	if (!_started) {
+		return;
+	}
+	_started = false;
+	log(LogLevel::Fault, reason);
+	if (why != TurnedOff::Failures) {
+		_engine->interrupt();
+	}
+	if (_failed) {
+		_failed(why);
+	}
+}
+
+bool Instance::allowWindow() {
+	if constexpr (!::Platform::IsMobile()) {
+		return true;
+	}
+	const auto now = crl::now();
+	_opened.erase(
+		ranges::remove_if(_opened, [&](crl::time when) {
+			return now - when > kWindowsTime;
+		}),
+		end(_opened));
+	if (int(_opened.size()) < kMaxWindows) {
+		_opened.push_back(now);
+		return true;
+	}
+	turnOff(
+		TurnedOff::Windows,
+		u"kept opening windows, turning it off"_q);
+	return false;
 }
 
 void Instance::fault(const QString &where, const QString &text) {
@@ -2112,6 +2248,9 @@ bool Instance::hasRegistration(int id) const {
 
 JSValue Instance::then(JSValue promise, JSCFunctionMagic *function, int key) {
 	const auto ctx = _engine->ctx();
+	if (ScriptsPaused()) {
+		crl::on_main(this, [=] { resumeFamily(); });
+	}
 	auto method = JS_GetPropertyStr(ctx, promise, "then");
 	JSValue handlers[] = {
 		JS_NewCFunctionMagic(
@@ -2621,8 +2760,23 @@ void Instance::callKept(
 	clickRegistration(id, std::move(payload), where);
 }
 
+void Instance::postKept(
+		int id,
+		Fn<JSValue(JSContext*)> payload,
+		const QString &where) {
+	if (ScriptsPaused() || !_deferred.empty()) {
+		_deferred.push_back([=] { callKept(id, payload, where); });
+	} else {
+		callKept(id, std::move(payload), where);
+	}
+}
+
 void Instance::forgetKept(int id) {
-	forget(id);
+	if (_deferred.empty()) {
+		forget(id);
+	} else {
+		_deferred.push_back([=] { forget(id); });
+	}
 }
 
 std::pair<int, JSValue> Instance::newPromise() {
@@ -3246,6 +3400,9 @@ JSValue Instance::TgDialog(
 			return JS_ThrowTypeError(ctx, "tg.ui.chooser needs items");
 		}
 	}
+	if (!instance->allowWindow()) {
+		return ThrowTooManyWindows(ctx);
+	}
 	auto created = instance->newPromise();
 	const auto key = created.first;
 	if (!key) {
@@ -3399,6 +3556,9 @@ JSValue Instance::NativePage(
 				ctx,
 				"unsupported",
 				u"tg.ui.openPage: this account has no window"_q);
+		}
+		if (!instance->allowWindow()) {
+			return ThrowTooManyWindows(ctx);
 		}
 		instance->openPage(id, window->uiShow());
 	} break;
@@ -5109,6 +5269,8 @@ JSValue Instance::NativeApp(
 				ctx,
 				"unsupported",
 				u"this account has no window"_q);
+		} else if (!instance->allowWindow()) {
+			return ThrowTooManyWindows(ctx);
 		}
 		auto created = instance->newPromise();
 		const auto key = created.first;
@@ -5130,7 +5292,7 @@ JSValue Instance::NativeApp(
 			const auto name = object
 				? StringProperty(ctx, options, "name")
 				: QString();
-			crl::on_main(weak, [=] {
+			const auto save = [=] {
 				FileDialog::GetWritePath(parent, caption, filter, name, [=](
 						QString &&path) {
 					const auto strong = weak.get();
@@ -5151,6 +5313,21 @@ JSValue Instance::NativeApp(
 					}
 					strong->settle(key, true, NewString(ctx, path));
 				}, cancel);
+			};
+			const auto show = window->uiShow();
+			const auto script = instance->_name;
+			crl::on_main(weak, [=] {
+				if constexpr (::Platform::IsMobile()) {
+					ConfirmScriptSave(
+						show,
+						script,
+						name,
+						bytes.size(),
+						save,
+						cancel);
+				} else {
+					save();
+				}
 			});
 		} else {
 			const auto multiple = object
@@ -5161,6 +5338,20 @@ JSValue Instance::NativeApp(
 					return;
 				}
 				const auto ctx = strong->_engine->ctx();
+				if constexpr (::Platform::IsMobile()) {
+					auto size = qint64(result.remoteContent.size());
+					for (const auto &path : result.paths) {
+						size += QFileInfo(path).size();
+					}
+					if (size > kReadLimit) {
+						strong->settle(key, false, MakeTeleError(
+							ctx,
+							"quota-exceeded",
+							u"tg.ui.openFile: over %1 MB"_q.arg(
+								kReadLimit / (1024 * 1024))));
+						return;
+					}
+				}
 				auto list = JS_NewArray(ctx);
 				auto index = std::uint32_t();
 				const auto add = [&](
@@ -6009,6 +6200,9 @@ void Instance::watchWake() {
 }
 
 void Instance::checkWake() {
+	if (ScriptsPaused()) {
+		return;
+	}
 	const auto now = QDateTime::currentMSecsSinceEpoch();
 	const auto slept = now - _lastBeat - kWakeBeat;
 	_lastBeat = now;
@@ -6191,7 +6385,9 @@ void Instance::syncSurfaces() {
 				.script = _file.id,
 				.session = session,
 			};
-			((registration.key == u"tray"_q) ? tray : main).push_back(
+			const auto toTray = !::Platform::IsMobile()
+				&& (registration.key == u"tray"_q);
+			(toTray ? tray : main).push_back(
 				std::move(item));
 		} else if (registration.kind == Kind::SettingsEntry) {
 			const auto page = registration.menu;
@@ -6573,6 +6769,12 @@ JSValue Instance::NativeSystem(
 		return result;
 	}
 	case 5:
+		if (::Platform::IsMobile()) {
+			return ThrowTeleError(
+				ctx,
+				"unsupported",
+				u"tg.app.window.setTitle: phones show no window title"_q);
+		}
 		SetScriptWindowTitle(instance, string(0));
 		return JS_UNDEFINED;
 	case 6: {
@@ -6586,7 +6788,12 @@ JSValue Instance::NativeSystem(
 		return JS_UNDEFINED;
 	}
 	case 7:
-		if (const auto window = Core::App().activePrimaryWindow()) {
+		if (::Platform::IsMobile()) {
+			return ThrowTeleError(
+				ctx,
+				"unsupported",
+				u"tg.app.window.flash: phones can't flash a window"_q);
+		} else if (const auto window = Core::App().activePrimaryWindow()) {
 			QApplication::alert(window->widget(), 0);
 		}
 		return JS_UNDEFINED;
@@ -7172,6 +7379,17 @@ JSValue Instance::NativeSystem(
 				"tg.unsafe.exec(program, args?, { cwd, input, timeout, "
 				"detached })");
 		}
+#ifdef DESKTOP_APP_MOBILE
+		const auto created = NewPending(ctx);
+		const auto pending = created.first;
+		crl::on_main(instance, [=] {
+			Reject(
+				pending,
+				"unsupported",
+				u"tg.unsafe.exec: phones can't start programs"_q);
+		});
+		return created.second;
+#else // DESKTOP_APP_MOBILE
 		auto args = QStringList();
 		auto length = std::int64_t();
 		if (argc > 1
@@ -7319,6 +7537,7 @@ JSValue Instance::NativeSystem(
 			});
 		}
 		return created.second;
+#endif // !DESKTOP_APP_MOBILE
 	}
 	}
 	return JS_UNDEFINED;
@@ -7338,6 +7557,11 @@ void Instance::receive(
 		const QString &fromName) {
 	crl::on_main(this, [=] {
 		if (!_engine) {
+			return;
+		} else if (ScriptsPaused()) {
+			_deferred.push_back([=] {
+				receive(event, payload, fromId, fromName);
+			});
 			return;
 		}
 		const auto ctx = _engine->ctx();
@@ -8631,7 +8855,78 @@ void Instance::applyResult(const QByteArray &request, const QByteArray &result) 
 	}
 }
 
+bool Instance::answering() const {
+	const auto app = _app ? _app.get() : this;
+	return app->answeringSelf()
+		|| ranges::any_of(app->_accountViews, [](const AccountView &view) {
+			return view.instance->answeringSelf();
+		});
+}
+
+void Instance::resumeFamily() {
+	if (const auto app = _app.get()) {
+		app->resumeFamily();
+		return;
+	}
+	const auto weak = base::make_weak(this);
+	auto views = std::vector<base::weak_ptr<Instance>>();
+	for (const auto &view : _accountViews) {
+		views.push_back(base::make_weak(view.instance.get()));
+	}
+	resume();
+	for (const auto &view : views) {
+		if (const auto strong = weak ? view.get() : nullptr) {
+			strong->resume();
+		}
+	}
+}
+
+bool Instance::answeringSelf() const {
+	return !_middlewares.empty()
+		|| !_updateRuns.empty()
+		|| !_sendRuns.empty()
+		|| !_gateRuns.empty()
+		|| !_commandRuns.empty();
+}
+
+void Instance::startEngine() {
+	_engine->setOwner(this);
+	_engine->setPausedCheck([=] {
+		return ScriptsPaused() && !answering();
+	});
+}
+
+void Instance::resume() {
+	while (_engine && !_postponed.empty()) {
+		const auto postponed = _postponed.front();
+		_postponed.pop_front();
+		settleNow(postponed.key, postponed.ok, postponed.value);
+	}
+	if (_engine) {
+		_engine->resume();
+	}
+	if (ScriptsPaused()) {
+		return;
+	}
+	while (_engine && !_deferred.empty()) {
+		const auto callback = std::move(_deferred.front());
+		_deferred.pop_front();
+		callback();
+	}
+	if (_wakeTimer) {
+		checkWake();
+	}
+}
+
 void Instance::settle(int key, bool ok, JSValue value) {
+	if (ScriptsPaused() && !answering()) {
+		_postponed.push_back({ .key = key, .ok = ok, .value = value });
+	} else {
+		settleNow(key, ok, value);
+	}
+}
+
+void Instance::settleNow(int key, bool ok, JSValue value) {
 	const auto ctx = _engine->ctx();
 	const auto i = _calls.find(key);
 	if (i == end(_calls)) {

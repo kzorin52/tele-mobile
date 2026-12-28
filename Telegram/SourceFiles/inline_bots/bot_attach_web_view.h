@@ -50,6 +50,10 @@ struct NonPanelPaymentForm;
 enum class CheckoutResult;
 } // namespace Payments
 
+namespace Tele::Mobile {
+class WebAppDevice;
+} // namespace Tele::Mobile
+
 namespace InlineBots {
 
 class WebViewInstance;
@@ -345,6 +349,10 @@ private:
 	bool botVulnerableWebViewAllowed() override;
 	void botRefusedVulnerableWebView() override;
 	void botClose() override;
+	bool botDeviceCommand(
+		const QString &command,
+		const QJsonObject &args,
+		Fn<void(QString event, QJsonObject data)> reply) override;
 	void botClientEvent(
 		const QString &name,
 		const QJsonObject &data) override;
@@ -379,6 +387,9 @@ private:
 
 	QString _panelUrl;
 	std::unique_ptr<Ui::BotWebView::Panel> _panel;
+#ifdef DESKTOP_APP_MOBILE
+	std::unique_ptr<Tele::Mobile::WebAppDevice> _device;
+#endif // DESKTOP_APP_MOBILE
 
 	rpl::lifetime _lifetime;
 

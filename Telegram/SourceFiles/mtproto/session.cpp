@@ -426,7 +426,7 @@ int32 Session::requestState(mtpRequestId requestId) const {
 int32 Session::getState() const {
 	int32 result = -86400000;
 	if (Tele::Demo::Active()) {
-		return ConnectedState;
+		return Tele::Demo::Online() ? ConnectedState : ConnectingState;
 	}
 
 	if (_private) {

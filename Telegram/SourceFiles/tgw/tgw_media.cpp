@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_media.h"
 
 #include "data/data_peer.h"
+#include "data/data_session.h"
 #include "dialogs/ui/dialogs_message_view.h"
 #include "history/view/media/history_view_html_widget.h"
 #include "history/view/media/history_view_unsupported_widget.h"
@@ -15,7 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
-#include "tele/tele_options.h"
+#include "tgw/tgw_permission.h"
 #include "tgw/tgw_state.h"
 #include "ui/text/text_utilities.h"
 #include "wallet/wallet_panel.h"
@@ -148,6 +149,14 @@ WidgetMedia::WidgetMedia(not_null<HistoryItem*> parent, WidgetFields fields)
 : Media(parent)
 , _fields(std::move(fields)) {
 	RegisterCarrier(this);
+	RunPermissionChanges(
+	) | rpl::map([=] {
+		return RunPermission(this->parent());
+	}) | rpl::distinct_until_changed(
+	) | rpl::on_next([=] {
+		const auto item = this->parent();
+		item->history()->owner().requestItemViewRefresh(item);
+	}, _lifetime);
 }
 
 WidgetMedia::~WidgetMedia() {
@@ -249,8 +258,12 @@ std::unique_ptr<HistoryView::Media> WidgetMedia::createView(
 		not_null<HistoryView::Element*> message,
 		not_null<HistoryItem*> realParent,
 		HistoryView::Element *replacing) {
-	if (Tele::NoWidgets()) {
-		return std::make_unique<HistoryView::UnsupportedWidget>(message);
+	const auto permission = RunPermission(parent());
+	if (permission != Permission::Allowed) {
+		return std::make_unique<HistoryView::UnsupportedWidget>(
+			message,
+			parent(),
+			permission);
 	}
 	const auto &html = this->html();
 	if (!html.isEmpty()) {
@@ -262,7 +275,10 @@ std::unique_ptr<HistoryView::Media> WidgetMedia::createView(
 			context(),
 			replacing);
 	}
-	return std::make_unique<HistoryView::UnsupportedWidget>(message);
+	return std::make_unique<HistoryView::UnsupportedWidget>(
+		message,
+		parent(),
+		permission);
 }
 
 } // namespace Tgw

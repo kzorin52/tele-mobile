@@ -1,9 +1,11 @@
 #include "tele/tele_wallet_keys.h"
 
 #include "base/call_delayed.h"
+#include "base/platform/base_platform_info.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/session/session_show.h"
+#include "platform/platform_wallet_keys.h"
 #include "storage/storage_account.h"
 #include "tele/scripting/tele_script_widgets.h"
 #include "tele/tele_lowercase.h"
@@ -260,6 +262,10 @@ not_null<Ui::FlatLabel*> AddAddress(
 }
 
 void CopySecret(const QString &text) {
+	if constexpr (Platform::IsMobile()) {
+		Platform::WalletKeys::CopySecret(text, kClipboardClearDelay);
+		return;
+	}
 	const auto windows = [](const char *name) {
 		return u"application/x-qt-windows-mime;value=\"%1\""_q.arg(
 			QString::fromLatin1(name));
@@ -464,6 +470,14 @@ void FillWalletReplaceKeyOffer(
 	});
 }
 
+Qt::InputMethodHints WalletSecretInputHints() {
+	return Qt::ImhLatinOnly
+		| Qt::ImhNoAutoUppercase
+		| Qt::ImhNoPredictiveText
+		| Qt::ImhSensitiveData
+		| (Platform::IsMobile() ? Qt::ImhHiddenText : Qt::ImhNone);
+}
+
 WalletKeyImport AddWalletKeyImport(
 		not_null<Ui::GenericBox*> box,
 		not_null<Main::Session*> session,
@@ -497,6 +511,9 @@ WalletKeyImport AddWalletKeyImport(
 			rpl::single(Lower(u"Private key, or address and 12 words"_q))),
 		st::walletImportFieldMargin);
 	field->setSubmitSettings(Ui::InputField::SubmitSettings::Enter);
+	if constexpr (Platform::IsMobile()) {
+		field->setInputMethodHints(WalletSecretInputHints());
+	}
 	AddGreyLine(inner, rpl::single(Lower(u"Only this key can restore "
 		"this wallet; Telegram backup doesn't keep it."_q)));
 	const auto preview = inner->add(

@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/version.h"
 #include "window/main_window.h"
 #include "platform/platform_specific.h"
+#include "base/platform/base_platform_info.h"
 #include "base/zlib_help.h"
 #include "tele/tele_crash.h"
 #include "tele/tele_freeze_watchdog.h"
@@ -265,7 +266,7 @@ NotStartedWindow::NotStartedWindow()
 void NotStartedWindow::updateControls() {
 	_label.show();
 	_log.show();
-	_close.show();
+	_close.setVisible(!Platform::IsMobile());
 
 	QRect scr(QApplication::primaryScreen()->availableGeometry());
 	QSize s(scr.width() / 2, scr.height() / 2);

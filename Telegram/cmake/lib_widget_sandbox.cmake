@@ -83,11 +83,6 @@ if (WIN32)
     target_link_libraries(lib_widget_sandbox_host PUBLIC bcrypt icu)
 endif()
 
-if (DESKTOP_APP_IOS)
-    target_compile_options(lib_widget_sandbox_host PRIVATE -w)
-    return()
-endif()
-
 add_library(lib_widget_sandbox_platform STATIC)
 if (APPLE)
     init_standalone_target(lib_widget_sandbox_platform "(external)")

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_bot_widget_page.h"
 
 #include "apiwrap.h"
+#include "base/qt/qt_common_adapters.h"
 #include "base/timer.h"
 #include "data/data_changes.h"
 #include "data/data_chat_participant_status.h"
@@ -26,11 +27,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
-#include "tele/tele_options.h"
+#include "tele/tele_lowercase.h"
+#include "tgw/tgw_permission.h"
 #include "tgw/tgw_renderer.h"
 #include "tgw/tgw_runtime.h"
 #include "tgw/tgw_stopped_badge.h"
 #include "tgw/tgw_theme.h"
+#include "tgw/tgw_touch.h"
 #include "ui/image/image_prepare.h"
 #include "ui/style/style_core_scale.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
@@ -79,7 +82,7 @@ constexpr auto kMaxOpenHold = crl::time(950);
 }
 
 [[nodiscard]] bool PageAllowed(not_null<UserData*> bot) {
-	return !Tele::NoWidgets()
+	return (Tgw::RunPermission(bot) == Tgw::Permission::Allowed)
 		&& bot->computeUnavailableReason().isEmpty();
 }
 
@@ -114,7 +117,8 @@ constexpr auto kMaxOpenHold = crl::time(950);
 				| Data::PeerUpdate::Flag::UnavailableReason)
 		) | rpl::to_empty,
 		session->appConfig().ignoredRestrictionReasonsChanges(
-		) | rpl::to_empty);
+		) | rpl::to_empty,
+		Tgw::RunPermissionChanges());
 	if (!wallet) {
 		return result;
 	}
@@ -336,6 +340,7 @@ BotWidgetPage::BotWidgetPage(
 	setScrollTopSkip(0);
 	setupRuntime(descriptor);
 	setupBody();
+	setupTouch();
 	setupChrome();
 	setupGeometry();
 }
@@ -384,6 +389,72 @@ void BotWidgetPage::setupBody() {
 		syncInput();
 		updateCursor();
 	}, lifetime());
+}
+
+void BotWidgetPage::setupTouch() {
+	const auto css = [=](QPoint global) {
+		return CssPoint(_body->mapFromGlobal(global));
+	};
+	_touch = std::make_unique<Tgw::WidgetTouch>(Tgw::WidgetTouchArgs{
+		.list = _body,
+		.resetSpeed = [] {},
+		.dropTouch = [] {},
+		.page = {
+			.core = [=] { return _runtime->interactive(); },
+			.css = css,
+			.lead = [=](QPoint global) {
+				const auto local = css(global);
+				return style::RightToLeft()
+					? QPointF(
+						CssPoint({ _body->width(), 0 }).x() - local.x(),
+						local.y())
+					: local;
+			},
+		},
+	});
+	base::install_event_filter(_body->parentWidget(), [=](
+			not_null<QEvent*> e) {
+		switch (e->type()) {
+		case QEvent::TouchBegin:
+		case QEvent::TouchUpdate:
+		case QEvent::TouchEnd:
+		case QEvent::TouchCancel:
+			return touchEvent(static_cast<QTouchEvent*>(e.get()));
+		default:
+			return base::EventFilterResult::Continue;
+		}
+	}, lifetime());
+	setSwipeHandoff(_touch->swipeHandoff());
+}
+
+base::EventFilterResult BotWidgetPage::touchEvent(
+		not_null<QTouchEvent*> e) {
+	const auto type = e->type();
+	const auto device = e->pointingDevice();
+	if (type == QEvent::TouchCancel) {
+		_touch->cancel();
+		return base::EventFilterResult::Continue;
+	} else if (!device
+		|| device->type() != base::TouchDevice::TouchScreen
+		|| !e->pointCount()) {
+		return base::EventFilterResult::Continue;
+	}
+	const auto global = e->point(0).globalPosition().toPoint();
+	if (type == QEvent::TouchBegin) {
+		[[maybe_unused]] const auto taken = _touch->begin(global);
+		return base::EventFilterResult::Continue;
+	}
+	const auto end = (type == QEvent::TouchEnd);
+	const auto scrolls = end
+		? _touch->end(global)
+		: _touch->update(global);
+	if (scrolls.value_or(true)) {
+		return base::EventFilterResult::Continue;
+	} else if (end) {
+		auto cancel = QTouchEvent(QEvent::TouchCancel, device);
+		scroll()->viewportEvent(&cancel);
+	}
+	return base::EventFilterResult::Cancel;
 }
 
 void BotWidgetPage::setupChrome() {
@@ -669,6 +740,12 @@ void BotWidgetPage::showMenu() {
 			showNativeProfile();
 		});
 	}, &st::menuIconProfile);
+	if (Tgw::AsksToRun()) {
+		const auto bot = _bot;
+		addAction(Tele::Lower(u"Stop its widgets"_q), [=] {
+			Tgw::SetRunAllowed(bot, false);
+		}, &st::menuIconCancel);
+	}
 	const auto generation = _warningGeneration;
 	fillPeerTopBarMenu(addAction, crl::guard(this, [=] {
 		if (_warningGeneration == generation) {

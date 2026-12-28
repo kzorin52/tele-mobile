@@ -1,4 +1,5 @@
 #include "tele/scripting/tele_script_local.h"
+#include "tele/mobile/touch_hold.h"
 
 #include "data/data_changes.h"
 #include "data/data_session.h"
@@ -240,6 +241,10 @@ void DrawElement(
 		QPainter &p,
 		not_null<const HistoryView::Element*> view,
 		const Ui::ChatPaintContext &context) {
+	const auto held = Mobile::HeldTransform(
+		p,
+		view.get(),
+		view->innerGeometry());
 	const auto opacity = LocalOpacity(view->data())
 		* DecoratedOpacity(view->data());
 	if (opacity >= 1.) {

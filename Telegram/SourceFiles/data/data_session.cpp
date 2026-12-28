@@ -3739,6 +3739,21 @@ Session::SentData Session::messageSentData(uint64 randomId) const {
 	return (i != end(_sentMessagesData)) ? i->second : SentData();
 }
 
+auto Session::unconfirmedTexts() const
+-> std::vector<not_null<HistoryItem*>> {
+	auto result = std::vector<not_null<HistoryItem*>>();
+	for (const auto &[randomId, sent] : _sentMessagesData) {
+		const auto item = message(messageIdByRandomId(randomId));
+		if (item && item->isSending()) {
+			result.push_back(item);
+		}
+	}
+	ranges::sort(result, ranges::less(), [](not_null<HistoryItem*> item) {
+		return item->id;
+	});
+	return result;
+}
+
 HistoryItem *Session::addNewMessage(
 		const MTPMessage &data,
 		MessageFlags localFlags,

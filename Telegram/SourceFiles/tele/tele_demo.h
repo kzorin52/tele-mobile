@@ -14,11 +14,12 @@ namespace Tele::Demo {
 
 void SetScenario(const QString &path);
 [[nodiscard]] bool Active();
+[[nodiscard]] bool Online();
 
 void Prepare();
 void StartAccount(not_null<Main::Account*> account);
 
-[[nodiscard]] bool Intercept(
+void Intercept(
 	not_null<MTP::Instance*> instance,
 	int32 requestId,
 	const int32 *data,

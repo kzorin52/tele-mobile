@@ -20,15 +20,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_delegate.h"
 #include "lang/lang_keys.h"
 #include "logs.h"
-#include "tele/mobile/mobile_embed_url.h"
-#include "tele/tele_lowercase.h"
 #include "ui/controls/jump_down_button.h"
 #include "ui/effects/animations.h"
 #include "ui/layers/generic_box.h"
 #include "ui/layers/layer_manager.h"
 #include "ui/style/style_core_scale.h"
 #include "ui/text/text.h"
-#include "ui/toast/toast.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/labels.h"
@@ -304,6 +302,11 @@ void MarkdownPreviewRoot::setup() {
 	_scroll->setOverscrollBg(st::windowBg->c);
 	_scrollContent = _scroll->setOwnedWidget(object_ptr<Ui::RpWidget>(_scroll));
 	_body = Ui::CreateChild<MarkdownDocumentWidget>(_scrollContent);
+	if (Ui::PhoneMode()) {
+		_scroll->setCustomTouchProcess([=](not_null<QTouchEvent*> e) {
+			return _body->takeScrollTouch(_scroll, e);
+		});
+	}
 	Ui::SetupSelectingScroll(_body, [=](int pixels) {
 		_scroll->scrollToY(_scroll->scrollTop() + pixels);
 	});
@@ -344,6 +347,10 @@ void MarkdownPreviewRoot::setup() {
 		},
 		_options.ivWebviewStorageId);
 	_embedOverlay->hide();
+
+	Ui::PhoneInsetsValue() | rpl::skip(1) | rpl::on_next([=] {
+		updateChildrenGeometry(size());
+	}, lifetime());
 
 	_scroll->hide();
 	if (_body) {
@@ -619,18 +626,6 @@ bool MarkdownPreviewRoot::showEmbed(const MediaActivation &activation) {
 		|| !activation.embed
 		|| !activation.placeholderId) {
 		return false;
-	}
-	if (Platform::IsIOS()) {
-		const auto url = Tele::Mobile::EmbedPageUrl(
-			activation.embed.url,
-			activation.embed.html);
-		if (url.isEmpty()) {
-			Ui::Toast::Show(
-				this,
-				Tele::Lower(u"This embed doesn't open on iPhone."_q));
-		}
-		openEmbedLink(url);
-		return true;
 	}
 	if (Platform::IsWayland()) {
 		closeEmbed();
@@ -1069,7 +1064,9 @@ void MarkdownPreviewRoot::updateChildrenGeometry(QSize size) {
 			: 0;
 		_scrollContent->resize(
 			contentWidth,
-			std::max(_scroll->height(), bodyHeight + footerHeight));
+			std::max(
+				_scroll->height(),
+				bodyHeight + footerHeight + Ui::PhoneInsets().bottom()));
 	}
 	updateWrongLayoutGeometry();
 	if (_embedOverlay) {
@@ -1093,7 +1090,9 @@ void MarkdownPreviewRoot::updateWrongLayoutGeometry() {
 		: height();
 	_wrongLayoutBar->setGeometry(
 		0,
-		std::max(contentHeight - footerHeight, 0),
+		std::max(
+			contentHeight - footerHeight - Ui::PhoneInsets().bottom(),
+			0),
 		contentWidth,
 		footerHeight);
 	_wrongLayout->resizeToNaturalWidth(contentWidth);

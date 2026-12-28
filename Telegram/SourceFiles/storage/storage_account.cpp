@@ -78,7 +78,7 @@ constexpr auto kDraftsTag2 = quint64(0xFFFF'FFFF'FFFF'FF06ULL);
 constexpr auto kWalletEngineFormatVersion = quint32(1);
 
 [[nodiscard]] int64 DefaultCacheSizeLimit() {
-	return Platform::IsIOS()
+	return Platform::IsMobile()
 		? kPhoneCacheSizeLimit
 		: Database::Settings().totalSizeLimit;
 }
@@ -3585,6 +3585,31 @@ bool Account::isPeerTrustedOpenWebView(PeerId peerId) {
 	const auto i = _trustedPeers.find(peerId);
 	return (i != end(_trustedPeers))
 		&& ((i->second & PeerTrustFlag::OpenWebView) != 0);
+}
+
+void Account::setPeerTrustedRunWidgets(PeerId peerId, bool trusted) {
+	if (isPeerTrustedRunWidgets(peerId) == trusted) {
+		return;
+	}
+	const auto i = _trustedPeers.emplace(
+		peerId,
+		PeerTrustFlag::NoOpenGame).first;
+	if (trusted) {
+		i->second |= PeerTrustFlag::RunWidgets;
+	} else {
+		i->second &= ~PeerTrustFlag::RunWidgets;
+		if (i->second == PeerTrustFlag::NoOpenGame) {
+			_trustedPeers.erase(i);
+		}
+	}
+	writeTrustedPeers();
+}
+
+bool Account::isPeerTrustedRunWidgets(PeerId peerId) {
+	readTrustedPeers();
+	const auto i = _trustedPeers.find(peerId);
+	return (i != end(_trustedPeers))
+		&& ((i->second & PeerTrustFlag::RunWidgets) != 0);
 }
 
 void Account::markPeerTrustedPayForMessage(

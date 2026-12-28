@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/notifications_manager_default.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/platform/base_platform_last_input.h"
 #include "base/call_delayed.h"
 #include "base/qt_signal_producer.h"
@@ -28,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "platform/platform_notifications_manager.h"
 #include "storage/file_download.h"
+#include "tele/mobile/mobile_banner.h"
 #include "ui/platform/ui_platform_utility.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
@@ -55,6 +57,9 @@ namespace {
 [[nodiscard]] QPoint notificationStartPosition() {
 	const auto corner = Core::App().settings().notificationsCorner();
 	const auto r = NotificationDisplayRect(Core::App().activePrimaryWindow());
+	if constexpr (Platform::IsMobile()) {
+		return Tele::Mobile::BannerGeometry(r, 0).topLeft();
+	}
 	const auto isLeft = Core::Settings::IsLeftCorner(corner);
 	const auto isTop = Core::Settings::IsTopCorner(corner);
 	const auto x = (isLeft == rtl())
@@ -64,8 +69,17 @@ namespace {
 	return QPoint(x, y);
 }
 
+[[nodiscard]] int notificationWidth() {
+	if constexpr (Platform::IsMobile()) {
+		return Tele::Mobile::BannerGeometry(
+			NotificationDisplayRect(Core::App().activePrimaryWindow()),
+			0).width();
+	}
+	return st::notifyWidth;
+}
+
 internal::Widget::Direction notificationShiftDirection() {
-	auto isTop = Core::Settings::IsTopCorner(Core::App().settings().notificationsCorner());
+	auto isTop = Platform::IsMobile() || Core::Settings::IsTopCorner(Core::App().settings().notificationsCorner());
 	return isTop ? internal::Widget::Direction::Down : internal::Widget::Direction::Up;
 }
 
@@ -726,7 +740,7 @@ Notification::Notification(
 	}
 
 	auto position = computePosition(st::notifyMinHeight);
-	updateGeometry(position.x(), position.y(), st::notifyWidth, st::notifyMinHeight);
+	updateGeometry(position.x(), position.y(), notificationWidth(), st::notifyMinHeight);
 
 	_userpicLoaded = !Ui::PeerUserpicLoading(_userpicView);
 	updateNotifyDisplay();
@@ -762,6 +776,13 @@ Notification::Notification(
 		}
 	}, lifetime());
 
+	if constexpr (Platform::IsMobile()) {
+		Tele::Mobile::SetupBanner(this, [=] {
+			manager->notificationActivated(myId());
+		}, [=] {
+			unlinkHistoryInManager();
+		});
+	}
 	show();
 }
 
@@ -1352,7 +1373,7 @@ HideAllButton::HideAllButton(
 	setCursor(style::cur_pointer);
 
 	auto position = computePosition(st::notifyHideAllHeight);
-	updateGeometry(position.x(), position.y(), st::notifyWidth, st::notifyHideAllHeight);
+	updateGeometry(position.x(), position.y(), notificationWidth(), st::notifyHideAllHeight);
 
 	style::PaletteChanged(
 	) | rpl::on_next([=] {

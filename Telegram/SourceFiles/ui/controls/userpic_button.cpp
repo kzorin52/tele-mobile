@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_privacy.h"
 #include "apiwrap.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/call_delayed.h"
 #include "boxes/peers/edit_peer_info_box.h" // EditPeerInfoBox::Available.
 #include "boxes/edit_privacy_box.h"
@@ -49,6 +50,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "tele/mobile/mobile_camera.h"
+#include "tele/mobile/mobile_media_ui.h"
 #include "tele/tele_avatar_shape.h"
 #include "tele/tele_options.h"
 #include "webrtc/webrtc_environment.h"
@@ -114,7 +117,9 @@ void CameraBox(
 				.keepAspectRatio = true,
 			},
 			std::move(callback),
-			track->frame(FrameRequest()).mirrored(true, false));
+			track->frame(FrameRequest()).mirrored(
+				Tele::Mobile::CameraMirrored(),
+				false));
 	};
 
 	box->setTitle(tr::lng_profile_camera_title());
@@ -458,6 +463,12 @@ void UserpicButton::choosePhotoLocally() {
 			}, &st::menuIconPhoto);
 			if (hasCamera) {
 				_menu->addAction(tr::lng_attach_camera(tr::now), [=] {
+					if (::Platform::IsMobile()) {
+						using namespace Tele::Mobile;
+						PreferMediaSource(MediaSource::Camera);
+						chooseFile(ChosenType::Set);
+						return;
+					}
 					_window->show(Box(
 						CameraBox,
 						_window,

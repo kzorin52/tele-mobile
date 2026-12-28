@@ -1,5 +1,6 @@
 #include "tele/scripting/tele_script_box.h"
 
+#include "base/platform/base_platform_info.h"
 #include "main/main_session.h"
 #include "tele/scripting/tele_script_hooks.h"
 #include "tele/scripting/tele_script_permissions.h"
@@ -185,13 +186,24 @@ struct Group {
 		},
 		{
 			Capability::FsRead,
-			Lower(u"Read any file on your computer."_q),
-			Lower(u"Read files in %1."_q),
+			(::Platform::IsMobile()
+				? Lower(u"Read any file. Phones don't allow it."_q)
+				: Lower(u"Read any file on your computer."_q)),
+			(::Platform::IsMobile()
+				? Lower(u"Read files in %1. Phones don't allow it."_q)
+				: Lower(u"Read files in %1."_q)),
 		},
 		{
 			Capability::FsWrite,
-			Lower(u"Create, change and delete any file on your computer."_q),
-			Lower(u"Create, change and delete files in %1."_q),
+			(::Platform::IsMobile()
+				? Lower(u"Create, change and delete any file. Phones don't "
+					"allow it."_q)
+				: Lower(u"Create, change and delete any file on your "
+					"computer."_q)),
+			(::Platform::IsMobile()
+				? Lower(u"Create, change and delete files in %1. Phones "
+					"don't allow it."_q)
+				: Lower(u"Create, change and delete files in %1."_q)),
 		},
 		{
 			Capability::Display,
@@ -209,7 +221,10 @@ struct Group {
 		},
 		{
 			Capability::Exec,
-			Lower(u"Run any program on your computer, with your rights."_q),
+			(::Platform::IsMobile()
+				? Lower(u"Run any program. Phones don't allow it."_q)
+				: Lower(u"Run any program on your computer, with your "
+					"rights."_q)),
 			QString(),
 		},
 		{
@@ -262,7 +277,17 @@ struct Group {
 	}
 }
 
+[[nodiscard]] bool WorksHere(const Grant &grant) {
+	return !::Platform::IsMobile()
+		|| ((grant.capability != Capability::Exec)
+			&& (grant.capability != Capability::FsRead)
+			&& (grant.capability != Capability::FsWrite));
+}
+
 [[nodiscard]] bool SendsOut(const Grant &grant) {
+	if (!WorksHere(grant)) {
+		return false;
+	}
 	const auto scope = std::string_view(grant.scope);
 	const auto glob = IsGlob(scope);
 	const auto prefix = glob ? scope.substr(0, scope.size() - 1) : scope;
@@ -332,7 +357,7 @@ struct Group {
 		}
 	}
 	const auto reads = ranges::any_of(grants, [](const Grant &grant) {
-		return ReadsPrivateData(grant.capability);
+		return WorksHere(grant) && ReadsPrivateData(grant.capability);
 	});
 	if (reads && ranges::any_of(grants, SendsOut)) {
 		result.append(u"\n\n"_q).append(Ui::Text::Bold(Lower(
@@ -346,9 +371,7 @@ struct Group {
 	return result;
 }
 
-} // namespace
-
-void ShowScriptApproval(
+void ShowApproval(
 		std::shared_ptr<Ui::Show> show,
 		not_null<Main::Session*> session,
 		const QString &id) {
@@ -372,6 +395,19 @@ void ShowScriptApproval(
 	});
 	FenceFromScripts(box.data());
 	show->show(std::move(box));
+}
+
+} // namespace
+
+void ShowScriptApproval(
+		std::shared_ptr<Ui::Show> show,
+		not_null<Main::Session*> session,
+		const QString &id) {
+	WhenScriptStarted(session, id, crl::guard(session, [=] {
+		if (show->valid()) {
+			ShowApproval(show, session, id);
+		}
+	}));
 }
 
 QString DescribeGrant(const QString &grant) {

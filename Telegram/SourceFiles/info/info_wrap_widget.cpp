@@ -50,6 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
 #include "tele/tele_calls.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/tele_settings_language.h"
 
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
@@ -118,6 +119,7 @@ const style::InfoTopBar &TopBarStyle(Wrap wrap) {
 
 struct WrapWidget::StackItem {
 	std::shared_ptr<ContentMemento> section;
+	QPixmap page;
 //	std::shared_ptr<ContentMemento> anotherTab;
 };
 
@@ -162,6 +164,40 @@ WrapWidget::WrapWidget(
 	}, lifetime());
 	restoreHistoryStack(memento->takeStack());
 	subscribeToThreadDestroyed();
+	setupPhoneBack();
+}
+
+void WrapWidget::setupPhoneBack() {
+	using namespace Tele::Mobile;
+	RegisterBack(this, [=](DragRequest request) -> std::optional<BackStep> {
+		if (!_content) {
+			return std::nullopt;
+		} else if (!request.edge
+			&& _content->swipesToPreviousTab(request.global)) {
+			return BackStep();
+		} else if (hasStackHistory()) {
+			return BackStep{
+				.under = [page = _historyStack.back().page] { return page; },
+				.commit = [=] {
+					checkBeforeClose([=] {
+						_controller->showBackFromStack(
+							anim::type::instant);
+					});
+				},
+			};
+		} else if (wrap() == Wrap::Layer) {
+			return BackStep{
+				.kind = MotionKind::Layer,
+				.commit = [=] {
+					checkBeforeClose([=] {
+						_controller->parentController()->hideSpecialLayer(
+							anim::type::instant);
+					});
+				},
+			};
+		}
+		return std::nullopt;
+	});
 }
 
 void WrapWidget::subscribeToThreadDestroyed() {
@@ -1091,8 +1127,9 @@ void WrapWidget::showNewContent(
 	if (needAnimation) {
 		animationParams.withTopBarShadow = hasTopBarShadow()
 			&& newContent->hasTopBarShadow();
-		animationParams.oldContentCache = grabForShowAnimation(
-			animationParams);
+		animationParams.oldContentCache = Ui::PhoneMode()
+			? Tele::Mobile::CapturePage(this)
+			: grabForShowAnimation(animationParams);
 		const auto layer = (wrap() == Wrap::Layer);
 		animationParams.withFade = layer;
 		animationParams.topSkip = layer ? st::boxRadius : 0;
@@ -1113,6 +1150,7 @@ void WrapWidget::showNewContent(
 	if (saveToStack) {
 		auto item = StackItem();
 		item.section = _content->createMemento();
+		item.page = Tele::Mobile::CaptureLast();
 		_historyStack.push_back(std::move(item));
 	} else if (params.way == Window::SectionShow::Way::ClearStack) {
 		_historyStack.clear();

@@ -50,6 +50,8 @@ constexpr auto kToastIconSize = 32;
 constexpr auto kPlatform = "windows";
 #elif defined Q_OS_IOS
 constexpr auto kPlatform = "ios";
+#elif defined Q_OS_ANDROID
+constexpr auto kPlatform = "android";
 #elif defined Q_OS_MAC
 constexpr auto kPlatform = "macos";
 #else

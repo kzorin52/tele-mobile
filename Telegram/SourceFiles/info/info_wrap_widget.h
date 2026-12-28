@@ -203,6 +203,7 @@ private:
 		not_null<ContentMemento*> memento,
 		const Window::SectionShow &params);
 	void subscribeToThreadDestroyed();
+	void setupPhoneBack();
 	void subscribeToStackThreadsDestroyed();
 	void removeThreadFromStack(not_null<Data::Thread*> thread);
 	bool returnToFirstStackFrame(

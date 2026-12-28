@@ -11,6 +11,7 @@
 #include "core/core_settings.h"
 #include "data/data_user.h"
 #include "inline_bots/bot_attach_web_view.h"
+#include "base/platform/base_platform_info.h"
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
@@ -170,7 +171,11 @@ struct Slot {
 			::Settings::AdvancedId);
 		section(
 			u"calls"_q,
-			[] { return tr::lng_settings_section_devices(tr::now); },
+			[] {
+				return ::Platform::IsMobile()
+					? tr::lng_settings_section_call_settings(tr::now)
+					: tr::lng_settings_section_devices(tr::now);
+			},
 			st::menuIconUnmute,
 			::Settings::CallsId);
 		section(

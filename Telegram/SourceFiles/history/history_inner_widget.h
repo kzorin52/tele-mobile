@@ -101,7 +101,9 @@ class ScrollLayer;
 } // namespace Tele
 
 namespace Tele::Mobile {
+class MessageTap;
 class TextSelector;
+class TouchSelection;
 } // namespace Tele::Mobile
 
 class HistoryInner;
@@ -445,6 +447,13 @@ private:
 		bool fromTouch = false);
 	void mouseActionUpdate();
 	[[nodiscard]] bool startTouchSeek();
+	[[nodiscard]] Element *touchedView(int y);
+	void setupTouchSelection();
+	void updateTouchSelection();
+	void setupTouchTap();
+	void touchTapped(QPoint global);
+	void pressTouched();
+	void performQuickAction(not_null<Element*> view);
 	void mouseActionUpdate(const QPoint &screenPos);
 	void mouseActionFinish(
 		const QPoint &screenPos,
@@ -726,11 +735,14 @@ private:
 	bool _touchScroll = false;
 	bool _touchSelect = false;
 	bool _touchSeek = false;
+	bool _touchTapDelayed = false;
 	bool _touchInProgress = false;
 	QPoint _touchStart, _touchPrevPos, _touchPos;
 	rpl::variable<bool> _touchMaybeSelecting;
 	base::Timer _touchSelectTimer;
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
+	std::unique_ptr<Tele::Mobile::TouchSelection> _touchSelection;
+	std::unique_ptr<Tele::Mobile::MessageTap> _touchTap;
 	std::unique_ptr<Tele::Mobile::TextSelector> _touchText;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 

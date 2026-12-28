@@ -25,6 +25,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mainwindow.h"
 #include "platform/platform_notifications_manager.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/mobile/notification_settings_mobile.h"
+#endif // DESKTOP_APP_MOBILE
 #include "settings/sections/settings_main.h"
 #include "settings/sections/settings_notification_accounts.h"
 #include "settings/sections/settings_notifications_reactions.h"
@@ -32,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
 #include "settings/settings_notifications_common.h"
+#include "tele/mobile/mobile_texts.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/controls/chat_service_checkbox.h"
@@ -947,7 +951,9 @@ void BuildGlobalNotificationsSection(SectionBuilder &builder) {
 		: nullptr;
 	const auto desktop = builder.addButton({
 		.id = u"notifications/desktop"_q,
-		.title = tr::lng_settings_desktop_notify(),
+		.title = Platform::IsMobile()
+			? Tele::Mobile::ShowNotifications()
+			: tr::lng_settings_desktop_notify(),
 		.icon = { &st::menuIconNotifications },
 		.toggled = desktopToggles
 			? desktopToggles->events_starting_with(settings.desktopNotify())
@@ -958,7 +964,7 @@ void BuildGlobalNotificationsSection(SectionBuilder &builder) {
 	const auto flashbounceToggles = container
 		? container->lifetime().make_state<rpl::event_stream<bool>>()
 		: nullptr;
-	const auto flashbounce = Platform::IsIOS() ? nullptr : builder.addButton({
+	const auto flashbounce = Platform::IsMobile() ? nullptr : builder.addButton({
 		.id = u"notifications/flash"_q,
 		.title = (Platform::IsWindows()
 			? tr::lng_settings_alert_windows
@@ -1281,9 +1287,6 @@ void BuildEventNotificationsSection(SectionBuilder &builder) {
 }
 
 void BuildCallNotificationsSection(SectionBuilder &builder) {
-	if (::Platform::IsIOS()) {
-		return;
-	}
 	builder.addSkip(st::settingsCheckboxesSkip);
 	builder.addDivider();
 	builder.addSkip(st::settingsCheckboxesSkip);
@@ -1391,7 +1394,7 @@ void BuildBadgeCounterSection(SectionBuilder &builder) {
 }
 
 void BuildSystemIntegrationAndAdvancedSection(SectionBuilder &builder) {
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		return;
 	}
 	const auto controller = builder.controller();
@@ -1591,6 +1594,12 @@ void BuildSystemIntegrationAndAdvancedSection(SectionBuilder &builder) {
 
 void BuildNotificationsSectionContent(SectionBuilder &builder) {
 	builder.addSkip(st::settingsPrivacySkip);
+#ifdef DESKTOP_APP_MOBILE
+	builder.add([](const WidgetContext &ctx) {
+		Platform::AddNotificationAccess(ctx.container);
+		return SectionBuilder::WidgetToAdd{};
+	});
+#endif // DESKTOP_APP_MOBILE
 
 	BuildNotificationAccounts(builder);
 	BuildGlobalNotificationsSection(builder);

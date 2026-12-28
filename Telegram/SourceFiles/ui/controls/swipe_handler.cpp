@@ -18,6 +18,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_options.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_chat.h"
@@ -47,6 +49,24 @@ constexpr auto kOverswipeLogB = 10.;
 	return (translation > 0 ? 1. : -1.) * result * scale;
 }
 
+constexpr auto kReplyThreshold = 45.;
+constexpr auto kReplyThresholdOut = 60.;
+constexpr auto kReplyBandRange = 100.;
+constexpr auto kReplyBandCoefficient = 0.4;
+constexpr auto kReplyBackDuration = crl::time(300);
+constexpr auto kReplyMaxRatio = 20.;
+constexpr auto kFlickProjection = 0.1;
+
+[[nodiscard]] float64 ReplyBand(float64 distance, float64 threshold) {
+	if (distance <= threshold) {
+		return distance;
+	}
+	return threshold + TouchBand(
+		distance - threshold,
+		style::ConvertFloatScale(kReplyBandRange),
+		kReplyBandCoefficient);
+}
+
 float64 InterpolationRatio(float64 from, float64 to, float64 result) {
 	return (result - from) / (to - from);
 };
@@ -74,10 +94,11 @@ private:
 
 };
 
+constexpr auto kThresholdWidth = 50;
+
 } // namespace
 
 void SetupSwipeHandler(SwipeHandlerArgs &&args) {
-	static constexpr auto kThresholdWidth = 50;
 	static constexpr auto kMaxRatio = 1.5;
 
 	const auto widget = std::move(args.widget);
@@ -107,6 +128,8 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 		int directionInt = 1.;
 		QPointF startAt;
 		QPointF delta;
+		TouchVelocity velocity;
+		ulong touchTime = 0;
 		QPoint cursorPosition;
 		bool dontStart = false;
 		bool started = false;
@@ -143,10 +166,16 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 		const auto thresholdShift = -std::min(ratio, 1.) * state->threshold;
 		const auto overswipeShift = -overscrollRatio * state->threshold;
 		const auto damped = DampedOverswipe(base::SafeRound(overswipeShift));
-		const auto translation = int(base::SafeRound(thresholdShift))
-			+ int(base::SafeRound(damped));
-		const auto exactTranslation = thresholdShift
-			+ DampedOverswipe(overswipeShift);
+		const auto band = state->finishByTopData.rubberBand
+			? -ReplyBand(ratio * state->threshold, state->threshold)
+			: 0.;
+		const auto translation = state->finishByTopData.rubberBand
+			? int(base::SafeRound(band))
+			: (int(base::SafeRound(thresholdShift))
+				+ int(base::SafeRound(damped)));
+		const auto exactTranslation = state->finishByTopData.rubberBand
+			? band
+			: (thresholdShift + DampedOverswipe(overswipeShift));
 		state->data.msgBareId = state->finishByTopData.msgBareId;
 		state->data.translation = translation
 			* state->directionInt;
@@ -183,11 +212,25 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 					? state->ratioRange.calcRatio(rawRatio)
 					: rawRatio,
 				0.,
-				kMaxRatio);
+				(state->finishByTopData.rubberBand
+					? kReplyMaxRatio
+					: kMaxRatio));
 			if (state->finishByTopData.updateBeforeFinish) {
 				updateRatio(ratio);
 			}
-			if (complete && (ratio >= 1) && state->finishByTopData.callback) {
+			const auto flick = PhoneMode()
+				&& state->touch
+				&& !state->finishByTopData.rubberBand
+				&& (state->finishByTopData.msgBareId != kMsgBareIdSwipeBack);
+			const auto projected = flick
+				? (ratio - (state->velocity.value(state->touchTime).x()
+					* kFlickProjection)
+					/ state->threshold
+					* state->directionInt)
+				: ratio;
+			if (complete
+				&& (projected >= 1)
+				&& state->finishByTopData.callback) {
 				Ui::PostponeCall(
 					widget,
 					state->finishByTopData.callback);
@@ -197,7 +240,12 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 				updateRatio,
 				ratio,
 				0.,
-				std::min(1., ratio) * st::slideWrapDuration);
+				(state->finishByTopData.rubberBand
+					? kReplyBackDuration
+					: std::min(1., ratio) * st::slideWrapDuration),
+				(state->finishByTopData.rubberBand
+					? anim::easeOutQuint
+					: anim::linear));
 		}
 		setOrientation(std::nullopt);
 		state->started = false;
@@ -296,7 +344,13 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 			const auto diffXtoY = std::abs(args.delta.x())
 				- std::abs(args.delta.y());
 			constexpr auto kOrientationThreshold = 1.;
-			if (diffXtoY > kOrientationThreshold) {
+			if (args.touch && PhoneMode()) {
+				const auto direction = TouchDirection(args.delta);
+				if (direction == Qt::Vertical
+					|| (direction == Qt::Horizontal && !state->dontStart)) {
+					setOrientation(direction);
+				}
+			} else if (diffXtoY > kOrientationThreshold) {
 				if (!state->dontStart) {
 					setOrientation(Qt::Horizontal);
 				}
@@ -403,6 +457,15 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 				}
 			}
 			const auto &touches = t->touchPoints();
+			state->touchTime = t->timestamp();
+			if (type == QEvent::TouchBegin) {
+				state->velocity.reset();
+			}
+			if (!touches.empty()
+				&& (type == QEvent::TouchBegin
+					|| type == QEvent::TouchUpdate)) {
+				state->velocity.add(touches[0].pos(), state->touchTime);
+			}
 			const auto released = [&](int index) {
 				return (touches.size() > index)
 					&& (int(touches.at(index).state())
@@ -418,7 +481,8 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 			} else if (cancel) {
 				processEnd(touches.empty()
 					? std::optional<QPointF>()
-					: (state->startAt - touches[0].pos()));
+					: (state->startAt - touches[0].pos()),
+					!PhoneMode() || (type != QEvent::TouchCancel));
 			} else {
 				const auto args = UpdateArgs{
 					.globalCursor = (touchscreen
@@ -475,12 +539,23 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 		base::install_event_filter(widget, filter));
 }
 
+void ApplyPhoneReplySwipe(SwipeHandlerFinishData &data, bool out) {
+	if (PhoneMode()) {
+		data.rubberBand = true;
+		data.speedRatio = (out ? kReplyThresholdOut : kReplyThreshold)
+			/ kThresholdWidth;
+	}
+}
+
 SwipeBackResult SetupSwipeBack(
 		not_null<Ui::RpWidget*> widget,
 		Fn<std::pair<QColor, QColor>()> colors,
 		bool mirrored,
 		bool iconMirrored,
 		Fn<int()> centerY) {
+	if (PhoneMode()) {
+		return { rpl::lifetime(), [](SwipeContextData) {} };
+	}
 	struct State {
 		base::unique_qptr<Ui::RpWidget> back;
 		SwipeContextData data;

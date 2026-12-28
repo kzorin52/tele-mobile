@@ -8,6 +8,7 @@ class PopupMenu;
 
 namespace Tele {
 
+[[nodiscard]] bool CanSendTextAgain(not_null<HistoryItem*> item);
 void PaintFailedIcon(
 	QPainter &p,
 	const style::icon &clock,

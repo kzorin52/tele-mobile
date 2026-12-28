@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lottie/lottie_icon.h"
 #include "ui/paint/blobs.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -139,6 +140,50 @@ void VoiceRecordButton::refreshBubble(bool iconChanged) {
 	if (!show || iconChanged) {
 		update();
 	}
+	refreshTail();
+}
+
+void VoiceRecordButton::refreshTail() {
+	if (!Ui::PhoneMode()) {
+		return;
+	}
+	auto outer = parentWidget();
+	const auto till = isVisible()
+		? outer->mapToGlobal(QPoint(0, outer->height())).y()
+		: 0;
+	const auto bottom = mapToGlobal(QPoint(0, height())).y();
+	while (till && !outer->isWindow()
+		&& outer->mapToGlobal(QPoint(0, outer->height())).y() <= till) {
+		outer = outer->parentWidget();
+	}
+	const auto geometry = QRect(
+		outer->mapFromGlobal(mapToGlobal(QPoint())),
+		size()
+	).intersected(outer->rect().marginsRemoved({
+		0,
+		outer->mapFromGlobal(QPoint(0, till)).y(),
+		0,
+		0,
+	}));
+	if (!till || bottom <= till || geometry.isEmpty()) {
+		if (_tail) {
+			_tail->hide();
+		}
+		return;
+	} else if (!_tail || _tail->parentWidget() != outer) {
+		_tail = base::make_unique_q<Ui::RpWidget>(outer);
+		_tail->setAttribute(Qt::WA_TransparentForMouseEvents);
+		_tail->paintOn([=](QPainter &p) {
+			auto hq = PainterHighQualityEnabler(p);
+			p.translate(_tailCenter);
+			PaintRecordBubble(p, *_blobs, bubbleFrame(), false);
+		});
+	}
+	_tail->setGeometry(geometry);
+	_tailCenter = _tail->mapFromGlobal(mapToGlobal(QPoint(_center, _center)));
+	_tail->show();
+	_tail->raise();
+	_tail->update();
 }
 
 void VoiceRecordButton::init() {
@@ -232,6 +277,7 @@ void VoiceRecordButton::init() {
 				refreshBubble(true);
 			}
 			_showProgress = 0.;
+			refreshTail();
 			_blobs->resetLevel();
 			_state = Type::Record;
 		} else {

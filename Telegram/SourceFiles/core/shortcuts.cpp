@@ -565,7 +565,7 @@ void Manager::fillDefaults() {
 	set(u"ctrl+w"_q                  , Command::Close);
 	set(u"ctrl+f4"_q                 , Command::Close);
 	set(u"ctrl+l"_q                  , Command::Lock);
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		set(u"ctrl+m"_q                  , Command::Minimize);
 		set(u"ctrl+q"_q                  , Command::Quit);
 		set(u"ctrl+shift+t"_q            , Command::ReopenClosedWindow);

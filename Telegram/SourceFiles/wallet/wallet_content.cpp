@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/debug_log.h"
 #include "base/event_filter.h"
 #include "base/invoke_queued.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qthelp_regex.h"
 #include "base/qthelp_url.h"
 #include "base/random.h"
@@ -123,6 +124,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_collectibles_viewport.h"
 #include "wallet/wallet_comment.h"
 #include "wallet/wallet_custody.h"
+#include "wallet/wallet_device_mobile.h"
 #include "wallet/wallet_diamond_flight.h"
 #include "wallet/wallet_fiat.h"
 #include "wallet/wallet_gift_move_presentation.h"
@@ -9677,6 +9679,14 @@ void WalletSendRecipientBox(
 			0));
 	errorWrap->toggleOn(state->invalid.value());
 	errorWrap->finishAnimating();
+	if constexpr (Platform::IsMobile()) {
+		AddScanQrRow(
+			recipient,
+			show,
+			state->recentHidden.value(),
+			[=](QString text) { field->setText(text); },
+			[=] { box->closeBox(); });
+	}
 	const auto hasMoveToMyGiftsRow = AddMoveToMyGiftsRow(
 		recipient,
 		show,
@@ -9993,6 +10003,9 @@ void WalletPhraseBox(
 		not_null<Ui::GenericBox*> box,
 		std::shared_ptr<Main::SessionShow> show,
 		std::vector<QString> words) {
+	if constexpr (Platform::IsMobile()) {
+		ProtectSecretBox(box, show);
+	}
 	box->setWidth(st::boxWideWidth);
 	box->setStyle(st::giveawayGiftCodeBox);
 	box->setNoContentMargin(true);
@@ -11597,6 +11610,9 @@ void WalletBackupPhraseBox(
 		rpl::producer<QString> title,
 		rpl::producer<TextWithEntities> text,
 		Fn<rpl::producer<QString>()> dismissTitle) {
+	if constexpr (Platform::IsMobile()) {
+		ProtectSecretBox(box, show);
+	}
 	box->setWidth(st::boxWideWidth);
 	box->setStyle(st::giveawayGiftCodeBox);
 	box->setNoContentMargin(true);
@@ -11686,10 +11702,7 @@ void WalletBackupPhraseBox(
 			st::walletBackupQuizField,
 			Ui::InputField::Mode::SingleLine),
 		st::walletImportFieldMargin);
-	field->setInputMethodHints(Qt::ImhLatinOnly
-		| Qt::ImhNoAutoUppercase
-		| Qt::ImhNoPredictiveText
-		| Qt::ImhSensitiveData);
+	field->setInputMethodHints(Tele::WalletSecretInputHints());
 	const auto number = Ui::CreateChild<Ui::FlatLabel>(
 		field,
 		QString::number(index + 1) + QChar('.'),
@@ -11723,6 +11736,9 @@ void WalletBackupQuizBox(
 	words = Tele::WalletQuizWords(std::move(words));
 	Expects(int(words.size()) >= kBackupQuizWordCount);
 
+	if constexpr (Platform::IsMobile()) {
+		ProtectSecretBox(box, show);
+	}
 	box->setWidth(st::boxWideWidth);
 	box->setStyle(st::giveawayGiftCodeBox);
 	box->setNoContentMargin(true);
@@ -12726,6 +12742,10 @@ void WalletImportBox(
 	if (context) {
 		context->cancelOnClose(box);
 	}
+	if constexpr (Platform::IsMobile()) {
+		ProtectSecretBox(box, show);
+		box->setCloseByOutsideClick(false);
+	}
 	box->setWidth(st::boxWideWidth);
 	box->setStyle(st::giveawayGiftCodeBox);
 	box->setNoContentMargin(true);
@@ -12781,10 +12801,7 @@ void WalletImportBox(
 				st::walletImportField,
 				Ui::InputField::Mode::SingleLine),
 			st::walletImportFieldMargin);
-		field->setInputMethodHints(Qt::ImhLatinOnly
-			| Qt::ImhNoAutoUppercase
-			| Qt::ImhNoPredictiveText
-			| Qt::ImhSensitiveData);
+		field->setInputMethodHints(Tele::WalletSecretInputHints());
 		const auto number = Ui::CreateChild<Ui::FlatLabel>(
 			field,
 			QString::number(index + 1) + QChar('.'),

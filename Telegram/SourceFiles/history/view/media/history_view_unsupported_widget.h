@@ -12,11 +12,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class QPainter;
 
+namespace Tgw {
+enum class Permission : uchar;
+} // namespace Tgw
+
 namespace HistoryView {
 
 class UnsupportedWidget final : public Media {
 public:
-	explicit UnsupportedWidget(not_null<Element*> parent);
+	UnsupportedWidget(
+		not_null<Element*> parent,
+		not_null<HistoryItem*> item,
+		Tgw::Permission permission);
 	~UnsupportedWidget();
 
 	QSize countOptimalSize() override;

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/timer.h"
 #include "data/data_file_origin.h"
 #include "media/streaming/media_streaming_instance.h"
 #include "media/media_common.h"
@@ -39,6 +40,12 @@ struct ChosenRenderer;
 struct Capabilities;
 } // namespace GL
 } // namespace Ui
+
+#ifdef DESKTOP_APP_MOBILE
+namespace Platform {
+class VideoPip;
+} // namespace Platform
+#endif // DESKTOP_APP_MOBILE
 
 namespace Media::Player {
 struct TrackState;
@@ -104,6 +111,7 @@ private:
 	void startSystemDrag();
 	void processDrag(QPoint point);
 	void finishDrag(QPoint point);
+	void snapToSide();
 	void updatePositionAnimated();
 	void updateOverState(QPoint point);
 	void moveAnimated(QPoint to);
@@ -238,6 +246,8 @@ private:
 	void handleMouseMove(QPoint position);
 	void handleMousePress(QPoint position, Qt::MouseButton button);
 	void handleMouseRelease(QPoint position, Qt::MouseButton button);
+	void scheduleTouchControlsHide();
+	void hideTouchControls();
 	void handleDoubleClick(Qt::MouseButton button);
 	void handleLeave();
 	void handleClose();
@@ -278,6 +288,7 @@ private:
 	DocumentData *_chosenQuality = nullptr;
 	HistoryItem *_context = nullptr;
 	Media::VideoQuality _quality;
+	const bool _screenshotProtected = false;
 	std::optional<Streaming::Instance> _instance;
 	bool _opengl = false;
 	PipPanel _panel;
@@ -308,6 +319,12 @@ private:
 	Button _volumeToggle;
 	Button _volumeController;
 	Ui::Animations::Simple _controlsShown;
+	base::Timer _touchControlsTimer;
+	bool _touchControlsWereShown = false;
+#ifdef DESKTOP_APP_MOBILE
+	std::unique_ptr<Platform::VideoPip> _systemPip;
+	bool _resumeOnCallEnd = false;
+#endif // DESKTOP_APP_MOBILE
 
 	FnMut<void()> _closeAndContinue;
 	FnMut<void()> _destroy;

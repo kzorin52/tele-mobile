@@ -47,6 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_session_waits.h"
 #include "wallet/wallet_stream.h"
 #include "wallet/wallet_ton_connect.h"
+#include "wallet/wallet_ton_connect_request.h"
 #include "wallet/wallet_ton_connect_emulation.h"
 #include "wallet/wallet_transfer_messages.h"
 #include "wallet/wallet_unlock.h"
@@ -3192,6 +3193,12 @@ VaultRuntime &Session::vault() const {
 bool Session::custodyBusy() const {
 	return _phraseRevealing || _replacing || _backupChanging || _rotating
 		|| _custodyResetting;
+}
+
+bool Session::operationInProgress() const {
+	return (_sendState.current() == SendState::Sending)
+		|| custodyBusy()
+		|| _tonConnect->requests().answering();
 }
 
 std::shared_ptr<CommentScope> Session::createCommentScope(

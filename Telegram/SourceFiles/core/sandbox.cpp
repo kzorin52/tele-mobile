@@ -9,7 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/platform/base_platform_info.h"
 #include "base/platform/base_platform_process.h"
+#include "platform/platform_lifecycle.h"
 #include "platform/platform_specific.h"
+#include "storage/storage_domain.h"
 #include "tgw/tgw_runtime.h"
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
@@ -44,7 +46,7 @@ base::options::toggle OptionDeadlockDetector({
 	.id = kOptionDeadlockDetector,
 	.name = "Deadlock Detector",
 	.description = "Check once every 30 seconds that main thread is still responsive.",
-	.scope = [] { return !Platform::IsIOS(); },
+	.scope = [] { return !Platform::IsMobile(); },
 });
 
 constexpr auto kCleanupIpcTimeout = 10 * crl::time(1000);
@@ -135,7 +137,7 @@ int Sandbox::start() {
 		_updateChecker = std::make_unique<Core::UpdateChecker>();
 	}
 
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		const auto d = QFile::encodeName(cExeDir() + cExeName());
 		QByteArray h;
 		h.resize(32);
@@ -201,7 +203,7 @@ int Sandbox::start() {
 		manager.setRestartHint(QSessionManager::RestartNever);
 	});
 
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		InvokeQueued(this, [=] { singleInstanceChecked(); });
 	} else {
 		LOG(("Connecting local socket to %1...").arg(_localServerName));
@@ -292,7 +294,7 @@ void Sandbox::launchApplication() {
 			using DeadlockDetector::PingThread;
 			// The test agent always wants a stuck main thread to crash with a
 			// report instead of hanging silently, so force it on for -testagent.
-			_deadlockDetector = (!Platform::IsIOS()
+			_deadlockDetector = (!Platform::IsMobile()
 				&& (OptionDeadlockDetector.value() || cTestAgent()))
 				? std::make_unique<PingThread>(this)
 				: nullptr;
@@ -488,6 +490,12 @@ void Sandbox::singleInstanceChecked() {
 	}
 
 	refreshGlobalProxy();
+#ifdef DESKTOP_APP_MOBILE
+	if (Storage::LocalKeyUnreadable(cDataFile())) {
+		Platform::WaitForUnlockedFiles([] { new NotStartedWindow(); });
+		return;
+	}
+#endif // DESKTOP_APP_MOBILE
 	if (!Logs::started() || !Logs::instanceChecked()) {
 		new NotStartedWindow();
 		return;

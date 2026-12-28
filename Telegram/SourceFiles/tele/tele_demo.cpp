@@ -1,5 +1,6 @@
 #include "tele/tele_demo.h"
 
+#include "base/call_delayed.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "main/main_account.h"
@@ -25,6 +26,7 @@ namespace {
 
 QString ScenarioPath;
 std::unique_ptr<Responder> Engine;
+crl::time OnlineAt = 0;
 
 void ApplyLook() {
 	if (!Engine) {
@@ -65,13 +67,20 @@ void ApplyLook() {
 } // namespace
 
 void SetScenario(const QString &path) {
-	if (!path.isEmpty()) {
-		ScenarioPath = QFileInfo(path).absoluteFilePath();
+	const auto used = path.isEmpty()
+		? qEnvironmentVariable("TELE_DEMO_SCENARIO")
+		: path;
+	if (!used.isEmpty()) {
+		ScenarioPath = QFileInfo(used).absoluteFilePath();
 	}
 }
 
 bool Active() {
 	return !ScenarioPath.isEmpty();
+}
+
+bool Online() {
+	return crl::now() >= OnlineAt;
 }
 
 void Prepare() {
@@ -85,6 +94,7 @@ void Prepare() {
 		loaded = Scenario();
 		loaded->self.firstName = u"Demo"_q;
 	}
+	OnlineAt = crl::now() + loaded->offline;
 	Engine = std::make_unique<Responder>(std::move(*loaded));
 	const auto &scenario = Engine->scenario();
 	auto &settings = Core::App().settings();
@@ -165,23 +175,24 @@ QImage ReactionImage(const QString &emoji, int size, int inner) {
 	return result;
 }
 
-bool Intercept(
+void Intercept(
 		not_null<MTP::Instance*> instance,
 		int32 requestId,
 		const int32 *data,
 		int size) {
-	if (!Active()) {
-		return false;
-	}
 	auto buffer = mtpBuffer(data, data + size);
 	crl::on_main(instance.get(), [=, buffer = std::move(buffer)]() mutable {
-		if (Engine) {
+		if (!Engine) {
+			LOG(("Tele Demo: request %1 before the scenario.").arg(requestId));
+		} else if (Online()) {
 			Engine->handle(instance, requestId, std::move(buffer));
 		} else {
-			LOG(("Tele Demo: request %1 before the scenario.").arg(requestId));
+			const auto wait = OnlineAt - crl::now();
+			base::call_delayed(wait, instance.get(), [=] {
+				Engine->handle(instance, requestId, buffer);
+			});
 		}
 	});
-	return true;
 }
 
 } // namespace Tele::Demo

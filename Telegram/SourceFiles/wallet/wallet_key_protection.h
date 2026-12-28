@@ -41,6 +41,7 @@ enum class ProtectionError : uchar {
 	Unavailable,
 	Corrupt,
 	Absent,
+	DeviceLockOff,
 };
 
 // The Unavailable default fails closed: a provider that answers without

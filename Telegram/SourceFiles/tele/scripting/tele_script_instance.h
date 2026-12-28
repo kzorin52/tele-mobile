@@ -16,8 +16,11 @@
 #include <quickjs.h>
 
 #include <QtCore/QPointer>
+#ifndef DESKTOP_APP_MOBILE
 #include <QtCore/QProcess>
+#endif // !DESKTOP_APP_MOBILE
 
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -67,6 +70,12 @@ struct ScriptMeta {
 	friend inline bool operator==(
 		const ScriptMeta &,
 		const ScriptMeta &) = default;
+};
+
+enum class TurnedOff : uchar {
+	Failures,
+	Busy,
+	Windows,
 };
 
 struct ActionContext {
@@ -160,8 +169,11 @@ public:
 		not_null<ScriptStorage*> storage,
 		not_null<ScriptStorage*> localStorage,
 		Fn<void(LogLevel, QString, QString, QByteArray)> output,
-		Fn<void()> failed);
+		Fn<void(TurnedOff)> failed);
 	~Instance();
+
+	void setGuardKey(uint64 key);
+	[[nodiscard]] std::optional<StripRequest> waiting() const;
 
 	[[nodiscard]] bool load();
 	[[nodiscard]] bool run();
@@ -183,7 +195,9 @@ public:
 		const QByteArray &payload,
 		const QString &fromId,
 		const QString &fromName);
+	[[nodiscard]] bool allowWindow();
 	[[nodiscard]] QString error() const;
+	[[nodiscard]] bool overran() const;
 	[[nodiscard]] std::vector<QString> files() const;
 	[[nodiscard]] HookTimings timings() const;
 
@@ -251,6 +265,7 @@ public:
 	void abortable(int key, int abortId, Fn<void()> cancel);
 	[[nodiscard]] int keep(JSValueConst function);
 	void callKept(int id, Fn<JSValue(JSContext*)> payload, const QString &where);
+	void postKept(int id, Fn<JSValue(JSContext*)> payload, const QString &where);
 	void forgetKept(int id);
 
 private:
@@ -343,6 +358,11 @@ private:
 	struct SendRun {
 		Fn<void(std::optional<SendData>)> done;
 		SendData data;
+	};
+	struct Postponed {
+		int key = 0;
+		bool ok = false;
+		JSValue value = JS_UNDEFINED;
 	};
 	struct AccountView {
 		not_null<Main::Session*> session;
@@ -614,6 +634,13 @@ private:
 	void release(std::vector<JSValue> &values);
 	void fault(const QString &where, const QString &text);
 	void countFailure();
+	void turnOff(TurnedOff why, const QString &reason);
+	[[nodiscard]] bool answeringSelf() const;
+	void resumeFamily();
+	void settleNow(int key, bool ok, JSValue value);
+	[[nodiscard]] bool answering() const;
+	void startEngine();
+	void resume();
 	void nextResult(int key, int call, std::string bytes);
 	void finishMiddleware(int key, MiddlewareOutcome outcome);
 	void finishUpdates(int key, std::optional<std::string> result);
@@ -690,7 +717,12 @@ private:
 	Main::Session *const _session = nullptr;
 	const ScriptFile _file;
 	const Fn<void(LogLevel, QString, QString, QByteArray)> _output;
-	const Fn<void()> _failed;
+	const Fn<void(TurnedOff)> _failed;
+	uint64 _guardKey = 0;
+	base::weak_ptr<Instance> _app;
+	std::vector<crl::time> _opened;
+	crl::time _loggedFrom = 0;
+	int _logged = 0;
 	const not_null<ScriptStorage*> _storage;
 	std::unique_ptr<LocalMessages> _local;
 	base::flat_map<int, Fn<void()>> _aborts;
@@ -733,7 +765,9 @@ private:
 	std::map<int, rpl::lifetime> _widgetObservers;
 	rpl::lifetime _extensionsLifetime;
 	std::map<int, std::unique_ptr<char>> _colorOwners;
+#ifndef DESKTOP_APP_MOBILE
 	std::map<int, QPointer<QProcess>> _processes;
+#endif // !DESKTOP_APP_MOBILE
 	QString _lastPlayer;
 	QString _lastCall;
 	bool _watchingTheme = false;
@@ -754,6 +788,9 @@ private:
 	Fn<void()> _changed;
 	int _updateRunKey = 0;
 	std::map<int, Call> _calls;
+	std::deque<Postponed> _postponed;
+	std::deque<Fn<void()>> _deferred;
+	rpl::lifetime _resumedLifetime;
 	int _callKey = 0;
 	int _failures = 0;
 	std::map<int, Fn<void(bool, QString, QByteArray)>> _evaluations;

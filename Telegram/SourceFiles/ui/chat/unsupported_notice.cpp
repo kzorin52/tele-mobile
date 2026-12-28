@@ -41,6 +41,17 @@ namespace {
 	return std::max((cardHeight - st::unsupportedNoticeBadgeSize) / 2, 0);
 }
 
+[[nodiscard]] int HeightForLines(int lines) {
+	return st::unsupportedNoticePadding.top()
+		+ st::msgServiceFont->height
+		+ lines * st::msgFont->height
+		+ st::unsupportedNoticePadding.bottom();
+}
+
+[[nodiscard]] int BadgeLeft(int cardHeight) {
+	return BadgeSkip(std::min(cardHeight, HeightForLines(2)));
+}
+
 } // namespace
 
 void UnsupportedNoticeCard::setTexts(
@@ -52,7 +63,8 @@ void UnsupportedNoticeCard::setTexts(
 		st::defaultTextStyle,
 		text,
 		kDefaultTextOptions,
-		st::msgMinWidth);
+		1);
+	_maxTextLines = 2 * (1 + int(text.count('\n')));
 	_button = Text::String(st::semiboldTextStyle, button);
 	_buttonSize = button.isEmpty()
 		? QSize(0, 0)
@@ -67,16 +79,10 @@ int UnsupportedNoticeCard::resizeGetHeight(int availableWidth) {
 	_width = std::min(availableWidth, st::unsupportedNoticeMaxWidth);
 	const auto &padding = st::unsupportedNoticePadding;
 	const auto lineHeight = st::msgFont->height;
-	const auto heightForLines = [&](int lines) {
-		return padding.top()
-			+ st::msgServiceFont->height
-			+ lines * lineHeight
-			+ padding.bottom();
-	};
 	const auto columnForHeight = [&](int height) {
 		return std::max(
 			(_width
-				- BadgeSkip(height)
+				- BadgeLeft(height)
 				- st::unsupportedNoticeBadgeSize
 				- st::unsupportedNoticeBadgeSkip
 				- padding.right()
@@ -84,17 +90,14 @@ int UnsupportedNoticeCard::resizeGetHeight(int availableWidth) {
 				- padding.right()),
 			0);
 	};
-	_textLines = 1;
-	_height = heightForLines(1);
-	_columnWidth = columnForHeight(_height);
-	const auto textHeight = (_columnWidth > 0)
-		? _text.countHeight(_columnWidth)
-		: lineHeight;
-	if (textHeight > lineHeight) {
-		_textLines = 2;
-		_height = heightForLines(2);
+	_textLines = 0;
+	do {
+		++_textLines;
+		_height = HeightForLines(_textLines);
 		_columnWidth = columnForHeight(_height);
-	}
+	} while (_textLines < _maxTextLines
+		&& _columnWidth > 0
+		&& _text.countHeight(_columnWidth) > _textLines * lineHeight);
 	return _height;
 }
 
@@ -143,10 +146,10 @@ void UnsupportedNoticeCard::paintColored(
 
 	const auto &padding = st::unsupportedNoticePadding;
 	const auto badgeSize = st::unsupportedNoticeBadgeSize;
-	const auto badgeSkip = BadgeSkip(cardRect.height());
+	const auto badgeLeft = BadgeLeft(cardRect.height());
 	const auto badge = QRect(
-		cardRect.x() + badgeSkip,
-		cardRect.y() + badgeSkip,
+		cardRect.x() + badgeLeft,
+		cardRect.y() + BadgeSkip(cardRect.height()),
 		badgeSize,
 		badgeSize);
 	p.drawPath(BadgePath(badge));
@@ -154,7 +157,7 @@ void UnsupportedNoticeCard::paintColored(
 
 	if (_columnWidth > 0) {
 		const auto left = cardRect.x()
-			+ badgeSkip
+			+ badgeLeft
 			+ badgeSize
 			+ st::unsupportedNoticeBadgeSkip;
 		const auto top = cardRect.y() + padding.top();

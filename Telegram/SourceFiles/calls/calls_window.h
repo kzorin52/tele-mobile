@@ -44,12 +44,19 @@ namespace Calls {
 
 class Window final : public base::has_weak_ptr {
 public:
-	Window();
+	enum class Inside {
+		Window,
+		SafeArea,
+	};
+
+	explicit Window(Inside inside = Inside::Window);
 	~Window();
 
 	[[nodiscard]] Ui::GL::Backend backend() const;
 	[[nodiscard]] not_null<Ui::RpWindow*> window() const;
 	[[nodiscard]] not_null<Ui::RpWidget*> widget() const;
+
+	[[nodiscard]] rpl::producer<QMargins> insetsValue() const;
 
 	void raiseControls();
 	void setControlsStyle(const style::WindowTitle &st);
@@ -99,12 +106,15 @@ public:
 
 private:
 	Ui::GL::Window _window;
+#ifdef DESKTOP_APP_MOBILE
+	const std::unique_ptr<Ui::RpWidget> _safeArea;
+#endif // DESKTOP_APP_MOBILE
 	const std::unique_ptr<Ui::LayerManager> _layerBg;
 
-#ifndef Q_OS_MACOS
+#if !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	rpl::variable<int> _controlsTop = 0;
 	const std::unique_ptr<Ui::Platform::SeparateTitleControls> _controls;
-#endif // !Q_OS_MACOS
+#endif // !Q_OS_MACOS && !DESKTOP_APP_MOBILE
 
 	std::unique_ptr<base::PowerSaveBlocker> _powerSaveBlocker;
 

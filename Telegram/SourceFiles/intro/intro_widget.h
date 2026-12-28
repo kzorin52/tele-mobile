@@ -197,6 +197,7 @@ private:
 
 	Ui::Animations::Simple _coverShownAnimation;
 	int _phoneScroll = 0;
+	std::vector<QPixmap> _phonePages;
 	int _nextTopFrom = 0;
 	int _controlsTopFrom = 0;
 

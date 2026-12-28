@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/dropdown_menu.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_basic.h"
 #include "styles/style_chat_helpers.h"
@@ -143,6 +144,9 @@ void MediaEditManager::setupReplaceHover(
 				const auto anchor = panelsParent->mapFromGlobal(
 					button->mapToGlobal(QPoint()));
 				_hoverMenu->setOrigin(Ui::PanelAnimation::Origin::BottomLeft);
+				if (Ui::PhoneMode()) {
+					_hoverMenu->setMaxHeight(std::max(anchor.y(), 1));
+				}
 				_hoverMenu->otherEnter();
 				const auto left = st::rtl()
 					? anchor.x() + button->width() - _hoverMenu->width()

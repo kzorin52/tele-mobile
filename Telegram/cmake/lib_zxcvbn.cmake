@@ -45,7 +45,7 @@ set(zxcvbn_words
 )
 list(TRANSFORM zxcvbn_words PREPEND ${zxcvbn_loc}/)
 
-if (NOT DESKTOP_APP_IOS)
+if (NOT DESKTOP_APP_MOBILE)
     add_executable(zxcvbn_dictgen ${zxcvbn_loc}/dict-generate.cpp)
     init_target(zxcvbn_dictgen "(codegen)")
     target_compile_features(zxcvbn_dictgen PRIVATE cxx_std_11)

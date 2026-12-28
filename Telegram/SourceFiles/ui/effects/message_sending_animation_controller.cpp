@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "main/main_session.h"
 #include "mainwidget.h"
+#include "tele/mobile/mobile_motion.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/animation_value.h"
@@ -199,7 +200,7 @@ Content::Content(
 		},
 		0.,
 		1.,
-		st::itemRevealDuration,
+		Tele::Mobile::ListRevealDuration(st::itemRevealDuration),
 		anim::easeOutQuint);
 }
 

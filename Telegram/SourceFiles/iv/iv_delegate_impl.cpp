@@ -48,7 +48,7 @@ namespace {
 } // namespace
 
 QRect DelegateImpl::ivGeometry(not_null<Ui::RpWindow*> window) const {
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		return qApp->primaryScreen()->geometry();
 	}
 	const auto saved = Core::App().settings().ivPosition();
@@ -63,7 +63,7 @@ QRect DelegateImpl::ivGeometry(not_null<Ui::RpWindow*> window) const {
 }
 
 void DelegateImpl::ivSaveGeometry(not_null<Ui::RpWindow*> window) {
-	if (Platform::IsIOS() || !window->windowHandle()) {
+	if (Platform::IsMobile() || !window->windowHandle()) {
 		return;
 	}
 	const auto state = window->windowHandle()->windowState();

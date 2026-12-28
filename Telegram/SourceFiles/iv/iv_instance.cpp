@@ -719,7 +719,7 @@ void Instance::showOpenedPage(
 		QString hash,
 		bool requestFullOnOpen,
 		ShownCallback shown) {
-	if (Platform::IsMac() || Platform::IsIOS()) {
+	if (Platform::IsMac() || Platform::IsMobile()) {
 		// Otherwise IV is not visible under the media viewer.
 		Core::App().hideMediaView();
 	}
@@ -1201,10 +1201,10 @@ void Instance::showTonSite(
 		; !gateway.isEmpty()) {
 		File::OpenUrl(gateway);
 		return;
-	} else if (Platform::IsIOS() || !Controller::IsGoodTonSiteUrl(uri)) {
+	} else if (!Controller::IsGoodTonSiteUrl(uri)) {
 		Ui::Toast::Show(tr::lng_iv_not_supported(tr::now));
 		return;
-	} else if (Platform::IsMac() || Platform::IsIOS()) {
+	} else if (Platform::IsMac() || Platform::IsMobile()) {
 		// Otherwise IV is not visible under the media viewer.
 		Core::App().hideMediaView();
 	}
@@ -1458,7 +1458,7 @@ void Instance::showRichMessage(
 		if (!_markdowns.contains(key)) {
 			return;
 		}
-	} else if (Platform::IsMac() || Platform::IsIOS()) {
+	} else if (Platform::IsMac() || Platform::IsMobile()) {
 		Core::App().hideMediaView();
 	}
 	const auto title = item->history()->peer->name();

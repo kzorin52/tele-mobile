@@ -275,7 +275,7 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 		// 		std::abs(range.left - activeLeft) / float64(range.width),
 		// 		0.,
 		// 		1.);
-		const auto active = (index == activeIndex) ? 1. : 0.;
+		const auto active = activeShare(index);
 		if (section.ripple) {
 			const auto color = anim::color(
 				_st.rippleBg,

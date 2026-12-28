@@ -98,8 +98,8 @@ void finish();
 #include "platform/win/specific_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WIN
 #include "platform/mac/specific_mac.h"
-#elif defined Q_OS_IOS // Q_OS_WIN || Q_OS_MACOS
-#include "platform/ios/specific_ios.h"
-#else // Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#elif defined DESKTOP_APP_MOBILE // Q_OS_WIN || Q_OS_MACOS
+#include "platform/mobile/specific_mobile.h"
+#else // Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE
 #include "platform/linux/specific_linux.h"
-#endif // else for Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#endif // else for Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE

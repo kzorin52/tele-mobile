@@ -115,6 +115,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 
+#include "styles/style_mobile_touch.h"
 #include "styles/style_calls.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -139,9 +140,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_spoilers.h"
 #include "tele/tele_view_tl.h"
 
-#ifdef Q_OS_IOS
-#include "platform/ios/audio_session_ios.h"
-#endif // Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/mobile/video_pip_mobile.h"
+#include "platform/platform_audio_session.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include <QGraphicsOpacityEffect>
 
@@ -542,6 +544,9 @@ struct OverlayWidget::Streamed {
 	std::unique_ptr<PlaybackControls> controls;
 	std::unique_ptr<PlaybackSponsored> sponsored;
 	std::unique_ptr<base::PowerSaveBlocker> powerSaveBlocker;
+#ifdef DESKTOP_APP_MOBILE
+	std::unique_ptr<Platform::VideoPip> systemPip;
+#endif // DESKTOP_APP_MOBILE
 
 	bool ready = false;
 	bool withSound = false;
@@ -858,7 +863,7 @@ OverlayWidget::OverlayWidget()
 			const auto state = window()->windowState();
 			if (state == Qt::WindowMinimized
 				|| Platform::IsMac()
-				|| Platform::IsIOS()) {
+				|| Platform::IsMobile()) {
 			} else if (state == Qt::WindowMaximized) {
 				if (_fullscreen || _windowed) {
 					_fullscreen = _windowed = false;
@@ -1036,7 +1041,7 @@ OverlayWidget::OverlayWidget()
 		}
 	}, lifetime());
 
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	using Interruption = Platform::AudioSession::Interruption;
 	Platform::AudioSession::Interruptions(
 	) | rpl::on_next([=](Interruption interruption) {
@@ -1052,7 +1057,7 @@ OverlayWidget::OverlayWidget()
 			_streamed->resumeOnCallEnd = false;
 		}
 	}, lifetime());
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 
 	_widget->setAttribute(Qt::WA_AcceptTouchEvents);
 	_touchTimer.setCallback([=] { handleTouchTimer(); });
@@ -1238,7 +1243,7 @@ void OverlayWidget::initFullScreen() {
 		_windowed = false;
 		break;
 	case 1:
-		_fullscreen = Platform::IsMac() || Platform::IsIOS();
+		_fullscreen = Platform::IsMac() || Platform::IsMobile();
 		_windowed = false;
 		break;
 	}
@@ -2460,7 +2465,7 @@ void OverlayWidget::fillContextMenuActions(
 		&& _document
 		&& !_document->filepath(true).isEmpty()
 		&& !(_message && Tele::ForbidsSaving(_message))) {
-		const auto text = Platform::IsIOS()
+		const auto text = Platform::IsMobile()
 			? Tele::Mobile::ShowInFolderText()
 			: Platform::IsMac()
 			? tr::lng_context_show_in_finder(tr::now)
@@ -2963,7 +2968,9 @@ OverlayWidget::ContentGeometry OverlayWidget::contentGeometry() const {
 	}
 	const auto controlsOpacity = _controlsOpacity.current();
 	const auto toRotation = qreal(finalContentRotation());
-	const auto toRectRotated = QRectF(finalContentRect());
+	const auto toRectRotated = QRectF(finalContentRect()).translated(
+		_phonePageShift,
+		0.);
 	const auto toRectCenter = rect::center(toRectRotated);
 	const auto toRect = ((int(toRotation) % 180) == 90)
 		? QRectF(
@@ -3457,7 +3464,7 @@ void OverlayWidget::toggleFullScreen() {
 }
 
 void OverlayWidget::toggleFullScreen(bool fullscreen) {
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		return;
 	}
 	_helper->clearState();
@@ -3493,9 +3500,11 @@ void OverlayWidget::activateControls() {
 		&& !_touchMove
 		&& !_stories
 		&& (!phoneTouches() || _fullScreenVideo)) {
-		_controlsHideTimer.callOnce(st::mediaviewWaitHide);
+		_controlsHideTimer.callOnce(phoneTouches()
+			? st::mobileViewerHide
+			: st::mediaviewWaitHide);
 	}
-	if (_fullScreenVideo) {
+	if (_fullScreenVideo || phoneTouches()) {
 		if (_streamed && _streamed->controls) {
 			_streamed->controls->showAnimated();
 		}
@@ -3527,7 +3536,9 @@ void OverlayWidget::hideControls(bool force) {
 			return;
 		}
 	}
-	if (_fullScreenVideo && _streamed && _streamed->controls) {
+	if ((_fullScreenVideo || phoneTouches())
+		&& _streamed
+		&& _streamed->controls) {
 		_streamed->controls->hideAnimated();
 	}
 	if (_controlsState == ControlsHiding || _controlsState == ControlsHidden) return;
@@ -3550,7 +3561,9 @@ void OverlayWidget::dropdownHidden() {
 	_lastMouseMovePos = _widget->mapFromGlobal(QCursor::pos());
 	updateOver(_lastMouseMovePos);
 	_ignoringDropdown = false;
-	if (!_controlsHideTimer.isActive()) {
+	if (phoneTouches()) {
+		activateControls();
+	} else if (!_controlsHideTimer.isActive()) {
 		hideControls(true);
 	}
 }
@@ -3792,7 +3805,7 @@ void OverlayWidget::shareAtTime() {
 void OverlayWidget::downloadMedia() {
 	if (!_photo && !_document) {
 		return;
-	} else if (Platform::IsIOS()
+	} else if (Platform::IsMobile()
 		|| Core::App().settings().askDownloadPath()) {
 		return saveAs();
 	} else if (hasCopyMediaRestriction()) {
@@ -5452,6 +5465,7 @@ void OverlayWidget::displayFinished(anim::activation activation) {
 		_helper->beforeShow(_fullscreen);
 		moveToScreen();
 		showAndActivate();
+		showPhoneFlight();
 	} else if (activation != anim::activation::background) {
 		if (isMinimized()) {
 			_helper->beforeShow(_fullscreen);
@@ -5753,6 +5767,21 @@ bool OverlayWidget::createStreamingObjects() {
 			}, sponsored->lifetime());
 		}
 		refreshClipControllerGeometry();
+#ifdef DESKTOP_APP_MOBILE
+		if (_streamed->withSound) {
+			_streamed->systemPip = std::make_unique<Platform::VideoPip>(
+				Platform::VideoPipDescriptor{
+					.window = _widget,
+					.shared = _streamed->instance.shared(),
+					.rotation = _rotation,
+					.screenshotProtected = _screenshotProtected,
+					.playPause = [=] { playbackPauseResume(); },
+					.seek = [=](crl::time position) {
+						restartAtSeekPosition(position);
+					},
+				});
+		}
+#endif // DESKTOP_APP_MOBILE
 	}
 	return true;
 }
@@ -6635,6 +6664,12 @@ void OverlayWidget::playbackToggleFullScreen() {
 	_helper->setMediaTouchBarFullscreen(_fullScreenVideo);
 	updateControls();
 	update();
+	if (_phoneStrip) {
+		_phoneStrip->update();
+	}
+	if (phoneTouches()) {
+		activateControls();
+	}
 }
 
 void OverlayWidget::playbackPauseOnCall() {
@@ -6674,6 +6709,11 @@ void OverlayWidget::updatePlaybackState() {
 	Expects(_streamed != nullptr);
 
 	refreshSystemMediaControls();
+#ifdef DESKTOP_APP_MOBILE
+	if (_streamed->systemPip) {
+		_streamed->systemPip->refresh();
+	}
+#endif // DESKTOP_APP_MOBILE
 	if (!_streamed->controls && !_stories) {
 		return;
 	}
@@ -7075,6 +7115,7 @@ void OverlayWidget::paint(not_null<Renderer*> renderer) {
 				fillTransparentBackground);
 		}
 		paintRadialLoading(renderer);
+		paintPhoneNeighbours(renderer);
 		if (_stories) {
 			using namespace Stories;
 			const auto paint = [&](const SiblingView &view, int index) {
@@ -7115,7 +7156,11 @@ void OverlayWidget::paint(not_null<Renderer*> renderer) {
 	} else if (_themePreviewShown) {
 		renderer->paintThemePreview(_themePreviewRect);
 	} else if (documentBubbleShown() && !_docRect.isEmpty()) {
-		renderer->paintDocumentBubble(_docRect, _docIconRect);
+		const auto shift = QPoint(int(base::SafeRound(_phonePageShift)), 0);
+		renderer->paintDocumentBubble(
+			_docRect.translated(shift),
+			_docIconRect.translated(shift));
+		paintPhoneNeighbours(renderer);
 	}
 	if (isSaveMsgShown()) {
 		renderer->paintSaveMsg(_saveMsg);
@@ -7170,7 +7215,9 @@ void OverlayWidget::paintRadialLoading(not_null<Renderer*> renderer) {
 	}
 
 	const auto radialOpacity = radial ? _radial.opacity() : 0.;
-	const auto inner = radialRect();
+	const auto inner = radialRect().translated(
+		int(base::SafeRound(_phonePageShift)),
+		0);
 	Assert(!inner.isEmpty());
 
 	renderer->paintRadialLoading(inner, radial, radialOpacity);
@@ -9611,6 +9658,7 @@ void OverlayWidget::clearBeforeHide() {
 	_screenshotProtectionLifetime.destroy();
 	Tele::Scripting::MediaViewerHidden();
 	checkSingleViewMediaBurn();
+	resetPhoneFlight();
 	_message = nullptr;
 	_gallery = nullptr;
 	_openFileOrigin = {};

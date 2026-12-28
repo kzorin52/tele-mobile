@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_forum_topic.h"
 #include "data/data_todo_list.h"
+#include "history/view/media/history_view_similar_channels.h"
 #include "history/view/media/history_view_media.h"
 #include "history/view/reactions/history_view_reactions.h"
 #include "history/view/history_view_cursor_state.h"
@@ -21,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_cover.h"
 #include "lang/lang_keys.h"
 #include "menu/menu_ttl_validator.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/reaction_fly_animation.h"
 #include "ui/text/text_options.h"
@@ -460,6 +462,15 @@ void Service::clickHandlerPressedChanged(
 
 QRect Service::innerGeometry() const {
 	return countGeometry();
+}
+
+bool Service::canConsumeHorizontalScroll(
+		QPoint position,
+		int delta) const {
+	const auto channels = Ui::PhoneMode()
+		? dynamic_cast<SimilarChannels*>(media())
+		: nullptr;
+	return channels && channels->canScroll(delta);
 }
 
 bool Service::consumeHorizontalScroll(

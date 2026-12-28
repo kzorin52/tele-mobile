@@ -648,6 +648,11 @@ void SimilarChannels::unloadHeavyPart() {
 	}
 }
 
+bool SimilarChannels::canScroll(int delta) const {
+	const auto left = int(_scrollLeft);
+	return std::clamp(left - delta, 0, int(_scrollMax)) != left;
+}
+
 bool SimilarChannels::consumeHorizontalScroll(QPoint position, int delta) {
 	if (_scrollMax == 0) {
 		return false;

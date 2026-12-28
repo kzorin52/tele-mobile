@@ -87,6 +87,7 @@ set(style_files
     overview/overview.style
     wallet/wallet.style
     tgw/tgw.style
+    tele/mobile/mobile_calls.style
     tele/mobile/mobile_touch.style
     window/window.style
     window/window_main_menu.style
@@ -829,6 +830,12 @@ PRIVATE
 if (WIN32 OR APPLE)
     remove_target_sources(td_ui ${src_loc}
         ui/chat/attach/attach_bot_webview_linux_shell.cpp
+    )
+endif()
+
+if (DESKTOP_APP_MOBILE)
+    remove_target_sources(td_ui ${src_loc}
+        calls/group/ui/desktop_capture_choose_source.cpp
     )
 endif()
 

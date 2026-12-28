@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "tele/mobile/mobile_texts.h"
 #include "tele/scripting/tele_script_ai.h"
 
 #include "styles/style_boxes.h"
@@ -1586,7 +1587,9 @@ void LanguageBox::setupTop(not_null<Ui::VerticalLayout*> container) {
 		const auto platformTranslateEnabled = platformTranslateWrap->entity()->add(
 			object_ptr<Ui::SettingsButton>(
 				platformTranslateWrap->entity(),
-				Platform::IsMac()
+				Platform::IsMobile()
+					? Tele::Mobile::UseLocalTranslation()
+					: Platform::IsMac()
 					? tr::lng_translate_settings_use_platform_mac()
 					: tr::lng_translate_settings_use_platform_linux(),
 				st::settingsButtonNoIcon))->toggleOn(
@@ -1600,11 +1603,13 @@ void LanguageBox::setupTop(not_null<Ui::VerticalLayout*> container) {
 			Core::App().settings().setUsePlatformTranslation(checked);
 			Core::App().saveSettingsDelayed();
 		}, platformTranslateEnabled->lifetime());
-		if (Platform::IsMac()) {
+		if (Platform::IsMac() || Platform::IsMobile()) {
 			Ui::AddSkip(platformTranslateWrap->entity());
 			Ui::AddDividerText(
 				platformTranslateWrap->entity(),
-				tr::lng_translate_settings_use_platform_mac_about());
+				(Platform::IsMobile()
+					? Tele::Mobile::UseLocalTranslationAbout()
+					: tr::lng_translate_settings_use_platform_mac_about()));
 			Ui::AddSkip(platformTranslateWrap->entity());
 		}
 	}

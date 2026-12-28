@@ -633,6 +633,7 @@ public:
 		-> rpl::producer<DeviceCustodyState>;
 	[[nodiscard]] rpl::producer<> custodyUpdates() const;
 	[[nodiscard]] bool custodyBusy() const;
+	[[nodiscard]] bool operationInProgress() const;
 	// Everything createCommentScope() asks of the wallet, with nothing about
 	// the message it would be opened over. A surface waiting for a comment
 	// to become openable waits on this, so it waits for the same state the

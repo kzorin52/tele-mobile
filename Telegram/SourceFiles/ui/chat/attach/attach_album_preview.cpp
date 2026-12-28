@@ -181,15 +181,21 @@ auto AlbumPreview::generateOrderedLayout() const
 		st::historyGroupWidthMin,
 		st::historyGroupSkip);
 	auto width = 0;
+	auto height = 0;
 	for (const auto &part : layout) {
 		accumulate_max(width, part.geometry.right() + 1);
+		accumulate_max(height, part.geometry.bottom() + 1);
 	}
-	const auto factor = st::sendMediaPreviewSize / float64(width);
+	const auto full = AttachPreviewWidth();
+	const auto factor = std::min(
+		full / float64(width),
+		AttachPreviewMaxHeight() / float64(height));
+	const auto shift = (full - int(base::SafeRound(width * factor))) / 2;
 	for (auto &part : layout) {
 		part.geometry = ScaleGroupMediaGeometry(
 			part,
 			factor,
-			st::historyGroupSkip);
+			st::historyGroupSkip).translated(std::max(shift, 0), 0);
 	}
 	Assert(layout.size() == _order.size());
 	return layout;
@@ -254,7 +260,7 @@ void AlbumPreview::prepareThumbs(gsl::span<Ui::PreparedFile> items) {
 }
 
 int AlbumPreview::contentLeft() const {
-	return (st::boxWideWidth - st::sendMediaPreviewSize) / 2;
+	return (AttachBoxWidth() - AttachPreviewWidth()) / 2;
 }
 
 int AlbumPreview::contentTop() const {
@@ -399,7 +405,7 @@ void AlbumPreview::updateSize() {
 		}
 	}();
 	if (height() != newHeight) {
-		resize(st::boxWideWidth, newHeight);
+		resize(AttachBoxWidth(), newHeight);
 	}
 }
 
@@ -443,7 +449,7 @@ void AlbumPreview::paintAlbum(QPainter &p) const {
 }
 
 void AlbumPreview::paintPhotos(QPainter &p, QRect clip) const {
-	const auto left = (st::boxWideWidth - st::sendMediaPreviewSize) / 2;
+	const auto left = (AttachBoxWidth() - AttachPreviewWidth()) / 2;
 	auto top = 0;
 	const auto outerWidth = width();
 	for (const auto &thumb : _thumbs) {
@@ -466,7 +472,7 @@ void AlbumPreview::paintPhotos(QPainter &p, QRect clip) const {
 }
 
 void AlbumPreview::paintFiles(QPainter &p, QRect clip) const {
-	const auto left = (st::boxWideWidth - st::sendMediaPreviewSize) / 2;
+	const auto left = (AttachBoxWidth() - AttachPreviewWidth()) / 2;
 	const auto outerWidth = width();
 	if (!_hasMixedFileHeights) {
 		const auto fileHeight = _thumbs.front()->fileHeight()

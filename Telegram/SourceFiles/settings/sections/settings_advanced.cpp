@@ -78,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/dictionaries_manager.h"
 #include "chat_helpers/spellchecker_common.h"
 #include "spellcheck/platform/platform_spellcheck.h"
+#include "tele/tele_lowercase.h"
 
 #include <ksandbox.h>
 
@@ -151,7 +152,7 @@ void BuildDataStorageSection(SectionBuilder &builder) {
 		return QDir::toNativeSeparators(text);
 	});
 
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		builder.addButton({
 			.id = u"advanced/download_path"_q,
 			.title = tr::lng_download_path(),
@@ -190,7 +191,7 @@ void BuildDataStorageSection(SectionBuilder &builder) {
 		.keywords = { u"downloads"_q, u"files"_q },
 	});
 
-	const auto askDownloadPath = Platform::IsIOS() ? nullptr : builder.addButton({
+	const auto askDownloadPath = Platform::IsMobile() ? nullptr : builder.addButton({
 		.id = u"advanced/ask_download"_q,
 		.title = tr::lng_download_path_ask(),
 		.st = &st::settingsButtonNoIcon,
@@ -432,7 +433,7 @@ void BuildWindowTitleSection(SectionBuilder &builder) {
 	builder.addSkip();
 }
 
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 void BuildWindowCloseBehaviorSection(SectionBuilder &builder) {
 	using Behavior = Core::Settings::CloseBehavior;
 
@@ -973,7 +974,7 @@ void BuildPerformanceSection(SectionBuilder &builder) {
 #ifdef DESKTOP_APP_USE_ANGLE
 	BuildANGLEOption(builder);
 #else
-	if constexpr (!Platform::IsMac() && !Platform::IsIOS()) {
+	if constexpr (!Platform::IsMac() && !Platform::IsMobile()) {
 		BuildOpenGLOption(builder);
 	}
 #endif
@@ -1015,9 +1016,10 @@ void BuildSpellcheckerSection(SectionBuilder &builder) {
 		}, spellchecker->lifetime());
 	}
 
-	if (!isSystem) {
+	const auto onlySystem = Spellchecker::OnlySystemDictionaries();
+	if (!isSystem || onlySystem) {
 		builder.scope([&] {
-			const auto autoDownload = builder.addButton({
+			const auto autoDownload = onlySystem ? nullptr : builder.addButton({
 				.id = u"advanced/auto_download_dictionaries"_q,
 				.title = tr::lng_settings_auto_download_dictionaries(),
 				.st = &st::settingsButtonNoIcon,
@@ -1037,7 +1039,10 @@ void BuildSpellcheckerSection(SectionBuilder &builder) {
 
 			builder.addButton({
 				.id = u"advanced/manage_dictionaries"_q,
-				.title = tr::lng_settings_manage_dictionaries(),
+				.title = (onlySystem
+					? rpl::single(
+						Tele::Lower(u"Languages to check"_q)) | rpl::type_erased
+					: tr::lng_settings_manage_dictionaries()),
 				.st = &st::settingsButtonNoIcon,
 				.label = Spellchecker::ButtonManageDictsState(session),
 				.onClick = [=] {
@@ -1398,19 +1403,17 @@ const auto kMeta = BuildHelper({
 	}
 	BuildDataStorageSection(builder);
 	BuildAutoDownloadSection(builder);
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		BuildWindowTitleSection(builder);
 	}
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	BuildWindowCloseBehaviorSection(builder);
 #endif
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		BuildSystemIntegrationSection(builder);
 	}
 	BuildPerformanceSection(builder);
-	if constexpr (!Platform::IsIOS()) {
-		BuildSpellcheckerSection(builder);
-	}
+	BuildSpellcheckerSection(builder);
 	BuildScreenReaderSection(builder);
 	if (autoUpdate) {
 		BuildUpdateSection(builder, false);

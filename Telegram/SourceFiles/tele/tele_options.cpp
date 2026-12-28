@@ -925,7 +925,8 @@ base::options::toggle IncomingTransfersBadgeOption({
 base::options::toggle NoWidgetsOption({
 	.id = kOptionNoWidgets,
 	.name = "Turn off widgets",
-	.restartRequired = true,
+	.description = "The code that bots put into their messages and "
+		"profiles does not run.",
 });
 
 base::options::toggle NoNewsOption({
@@ -2902,7 +2903,7 @@ rpl::producer<QString> RichMessageLengthValue() {
 }
 
 bool TonSitesInBrowser() {
-	return Platform::IsIOS() || TonSitesInBrowserOption.value();
+	return TonSitesInBrowserOption.value();
 }
 
 namespace {
@@ -3070,11 +3071,11 @@ rpl::producer<> MoneyIncomingChanges() {
 }
 
 bool NoMoney() {
-	return Platform::IsIOS() || NoMoneyOption.value();
+	return NoMoneyOption.value();
 }
 
 bool NoWidgets() {
-	return Platform::IsIOS() || NoWidgetsOption.value();
+	return NoWidgetsOption.value();
 }
 
 bool NoNews() {
@@ -3692,7 +3693,7 @@ bool CopyEmojiId() {
 }
 
 bool CopyFilePath() {
-	return CopyFilePathOption.value() && !Platform::IsIOS();
+	return CopyFilePathOption.value() && !Platform::IsMobile();
 }
 
 bool RestrictMenu() {
@@ -4183,7 +4184,7 @@ bool AudioVoice() {
 }
 
 bool DownloadsPerChat() {
-	return DownloadsPerChatOption.value() && !Platform::IsIOS();
+	return DownloadsPerChatOption.value() && !Platform::IsMobile();
 }
 
 QString DownloadsMaxAge() {

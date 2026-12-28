@@ -7,17 +7,22 @@
 #include "mainwidget.h"
 #include "mainwindow.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/effects/animations.h"
+#include "ui/chat/chat_style.h"
+#include "ui/layers/layer_widget.h"
 #include "ui/ui_phone_mode.h"
+#include "ui/ui_utility.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/scroll_area.h"
 #include "window/section_widget.h"
+#include "window/window_main_menu.h"
 #include "window/window_session_controller.h"
 
-#ifdef Q_OS_IOS
-#include "ui/platform/ios/ui_window_insets_ios.h"
-#endif // Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+#include "ui/platform/ui_platform_window_insets.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -38,19 +43,19 @@ namespace {
 constexpr auto kKeyboardDuration = crl::time(250);
 constexpr auto kKeyboardJump = 40;
 
-#ifndef Q_OS_IOS
+#ifndef DESKTOP_APP_MOBILE
 constexpr auto kFakeKeyboardHeight = 336;
 constexpr auto kFakeKeyboardHeightWide = 209;
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 
 QMargins Safe;
 bool IntroCoverShown = false;
 
 [[nodiscard]] rpl::producer<QMargins> SafeAreaValue(
 		not_null<MainWindow*> window) {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	return Ui::Platform::SafeAreaInsetsValue(window);
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 	return window->bodyWidget()->sizeValue(
 	) | rpl::map([](QSize size) {
 		const auto scaled = [](int left, int top, int right, int bottom) {
@@ -64,14 +69,14 @@ bool IntroCoverShown = false;
 			? scaled(62, 0, 62, 21)
 			: scaled(0, 59, 0, 34);
 	}) | rpl::distinct_until_changed();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 }
 
 [[nodiscard]] rpl::producer<int> KeyboardValue(
 		not_null<MainWindow*> window) {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	return Ui::Platform::KeyboardHeightValue();
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 	return rpl::single(
 		qApp->focusObject()
 	) | rpl::then(base::qt_signal_producer(
@@ -88,8 +93,16 @@ bool IntroCoverShown = false;
 				: kFakeKeyboardHeight)
 			: 0;
 	});
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 }
+
+struct SideBand {
+	QPointer<QWidget> list;
+	int top = 0;
+	int height = 0;
+};
+
+SideBand Band;
 
 struct Cover {
 	QPointer<QWidget> widget;
@@ -177,6 +190,22 @@ void PaintWallpaper(
 		fill,
 		area.translated(-shift));
 	p.restore();
+}
+
+[[nodiscard]] QPixmap CaptureBody(
+		not_null<MainWindow*> window,
+		Fn<void(QPainter&)> paint) {
+	const auto body = window->bodyWidget();
+	const auto ratio = style::DevicePixelRatio();
+	auto image = QImage(body->size() * ratio, QImage::Format_RGB32);
+	image.setDevicePixelRatio(ratio);
+	image.fill(st::windowBg->c);
+	{
+		auto p = QPainter(&image);
+		paint(p);
+	}
+	image.setDevicePixelRatio(1.);
+	return Ui::PixmapFromImage(std::move(image));
 }
 
 class Edges final : public Ui::RpWidget {
@@ -330,6 +359,31 @@ void Edges::paintSides(QPainter &p, QRect inner) {
 	};
 	paint(0, inner.x());
 	paint(right, width());
+	const auto list = Band.list.data();
+	if (list && Band.height > 0 && _scroll->isAncestorOf(list)) {
+		const auto y = list->mapTo(parentWidget(), QPoint(0, Band.top)).y();
+		const auto st = _window->sessionController()->chatStyle();
+		const auto line = st::lineWidth;
+		const auto side = [&](int left, int till) {
+			p.fillRect(
+				left,
+				y,
+				till - left,
+				Band.height - line,
+				st->historyUnreadBarBg());
+			p.fillRect(
+				left,
+				y + Band.height - line,
+				till - left,
+				line,
+				st->historyUnreadBarBorder());
+		};
+		p.save();
+		p.setClipRect(0, top, width(), bottom - top, Qt::IntersectClip);
+		side(0, inner.x());
+		side(right, width());
+		p.restore();
+	}
 }
 
 void Edges::paintEvent(QPaintEvent *e) {
@@ -385,6 +439,9 @@ void SetupWindow(not_null<MainWindow*> window) {
 			->updateControlsGeometry();
 	};
 	Ui::CreateChild<Edges>(window->bodyWidget(), window)->show();
+	RegisterDrag(window->bodyWidget(), [=](DragRequest request) {
+		return request.toRight ? std::nullopt : DragMenu(window, false);
+	});
 
 	base::qt_signal_producer(
 		static_cast<QApplication*>(QCoreApplication::instance()),
@@ -464,6 +521,103 @@ void PaintBottomEdge(QPainter &p, not_null<MainWidget*> main) {
 		PaintWallpaper(p, main, section->controller(), {}, band);
 	} else {
 		p.fillRect(band, st::historyComposeAreaBg);
+	}
+}
+
+QPixmap CaptureWindow(not_null<MainWindow*> window) {
+	const auto body = window->bodyWidget();
+	return CaptureBody(window, [&](QPainter &p) {
+		for (const auto child : body->children()) {
+			const auto widget = qobject_cast<QWidget*>(child);
+			if (widget
+				&& !widget->isHidden()
+				&& !widget->isWindow()
+				&& !dynamic_cast<Ui::LayerStackWidget*>(widget)) {
+				Ui::RenderWidget(p, widget, widget->pos());
+			}
+		}
+	});
+}
+
+QPixmap CaptureList(
+		not_null<MainWindow*> window,
+		not_null<QWidget*> list) {
+	const auto main = not_null(window->sessionContent());
+	const auto body = window->bodyWidget();
+	const auto columns = window->sessionController()->filtersWidth();
+	Ui::SendPendingMoveResizeEvents(list);
+	return CaptureBody(window, [&](QPainter &p) {
+		if (columns) {
+			for (const auto child : body->children()) {
+				const auto widget = qobject_cast<QWidget*>(child);
+				if (widget
+					&& (widget != main)
+					&& !widget->isHidden()
+					&& !widget->isWindow()
+					&& !dynamic_cast<Ui::LayerStackWidget*>(widget)) {
+					Ui::RenderWidget(p, widget, widget->pos());
+				}
+			}
+			const auto left = Ui::PhoneInsets().left() + columns;
+			p.fillRect(
+				body->rect().marginsRemoved({ left, 0, 0, 0 }),
+				st::dialogsBg);
+		} else {
+			p.fillRect(body->rect(), st::dialogsBg);
+		}
+		for (const auto child : main->children()) {
+			const auto widget = qobject_cast<QWidget*>(child);
+			if (widget
+				&& !widget->isHidden()
+				&& (widget->y() < list->y())
+				&& !dynamic_cast<Window::AbstractSectionWidget*>(widget)) {
+				Ui::RenderWidget(p, widget, main->pos() + widget->pos());
+			}
+		}
+		Ui::RenderWidget(p, list, main->pos() + list->pos());
+	});
+}
+
+QPixmap CaptureMenu(not_null<MainWindow*> window) {
+	const auto body = window->bodyWidget();
+	for (const auto child : body->children()) {
+		const auto stack = dynamic_cast<Ui::LayerStackWidget*>(child);
+		if (!stack) {
+			continue;
+		}
+		for (const auto layer : stack->children()) {
+			const auto menu = dynamic_cast<Window::MainMenu*>(layer);
+			if (!menu) {
+				continue;
+			}
+			Ui::SendPendingMoveResizeEvents(menu);
+			const auto ratio = style::DevicePixelRatio();
+			auto result = QPixmap(QSize(
+				menu->x() + menu->width(),
+				body->height()) * ratio);
+			result.setDevicePixelRatio(ratio);
+			result.fill(st::mainMenuBg->c);
+			auto p = QPainter(&result);
+			Ui::RenderWidget(p, menu, menu->pos());
+			return result;
+		}
+	}
+	return QPixmap();
+}
+
+void SetSideBand(not_null<QWidget*> list, int top, int height) {
+	const auto insets = Ui::PhoneInsets();
+	if (!Enabled() || (insets.left() + insets.right() <= 0)) {
+		return;
+	}
+	const auto y = height ? list->mapTo(list->window(), QPoint(0, top)).y() : 0;
+	static auto shown = std::pair<int, int>();
+	const auto now = std::pair(y, height);
+	const auto changed = (Band.list != list) || (shown != now);
+	Band = { list.get(), top, height };
+	shown = now;
+	if (changed) {
+		EdgesChanged();
 	}
 }
 

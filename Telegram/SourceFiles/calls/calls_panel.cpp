@@ -60,6 +60,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/main_window.h"
 #include "window/window_controller.h"
 #include "window/window_unlock_passcode_box.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "tele/mobile/calls_mobile.h"
+#include "tele/tele_lowercase.h"
+#include "styles/style_mobile_calls.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include "styles/style_calls.h"
 #include "styles/style_chat_helpers.h"
@@ -161,8 +166,15 @@ Panel::Panel(not_null<Call*> call)
 	initControls();
 	initConferenceInvite();
 	initLayout();
+#ifdef DESKTOP_APP_MOBILE
+	createMobileButtons();
+	if (!Tele::Mobile::RingsInSystem(call)) {
+		showAndActivate();
+	}
+#else // DESKTOP_APP_MOBILE
 	initMediaDeviceToggles();
 	showAndActivate();
+#endif // DESKTOP_APP_MOBILE
 }
 
 Panel::~Panel() = default;
@@ -199,7 +211,9 @@ QRect Panel::panelGeometry() const {
 }
 
 ConferencePanelMigration Panel::migrationInfo() const {
-	return ConferencePanelMigration{ .window = _window };
+	return Platform::IsMobile()
+		? ConferencePanelMigration()
+		: ConferencePanelMigration{ .window = _window };
 }
 
 std::shared_ptr<Main::SessionShow> Panel::sessionShow() {
@@ -224,6 +238,16 @@ void Panel::showAndActivate() {
 }
 
 void Panel::minimize() {
+	if constexpr (Platform::IsMobile()) {
+		const auto close = _call
+			&& (_call->ratingInPanel()
+				|| _call->state() == State::Busy
+				|| _call->state() == State::WaitingUserConfirmation);
+		if (!close || !handleClose()) {
+			window()->hide();
+		}
+		return;
+	}
 	window()->setWindowState(window()->windowState() | Qt::WindowMinimized);
 }
 
@@ -277,6 +301,7 @@ void Panel::initWindow() {
 	window()->setAttribute(Qt::WA_NoSystemBackground);
 	window()->setTitle(_user->name());
 	window()->setTitleStyle(st::callTitle);
+	_fullScreenOrMaximized = Platform::IsMobile();
 
 	base::install_event_filter(window().get(), [=](not_null<QEvent*> e) {
 		if (e->type() == QEvent::Close && handleClose()) {
@@ -389,6 +414,16 @@ void Panel::initWidget() {
 	) | rpl::skip(1) | rpl::on_next([=] {
 		updateControlsGeometry();
 	}, lifetime());
+
+	_window->insetsValue(
+	) | rpl::on_next([=](const QMargins &insets) {
+		if (_insets != insets) {
+			_insets = insets;
+			if (_userpic) {
+				updateControlsGeometry();
+			}
+		}
+	}, lifetime());
 }
 
 void Panel::initControls() {
@@ -410,7 +445,13 @@ void Panel::initControls() {
 		const auto env = &Core::App().mediaDevices();
 		if (!_call) {
 			return;
+		} else if (Platform::IsMobile() && _call->isSharingScreen()) {
+			chooseSourceStop();
 		} else if (!env->desktopCaptureAllowed()) {
+#ifdef DESKTOP_APP_MOBILE
+			uiShow()->showToast(
+				Tele::Lower(u"Screen sharing isn't available right now."_q));
+#endif // DESKTOP_APP_MOBILE
 			if (auto box = Group::ScreenSharingPrivacyRequestBox()) {
 				uiShow()->showBox(std::move(box));
 			}
@@ -428,7 +469,9 @@ void Panel::initControls() {
 				chooseSourceAccepted(*source, false);
 			}
 		} else {
+#ifndef DESKTOP_APP_MOBILE
 			Group::Ui::DesktopCapture::ChooseSource(this);
+#endif // !DESKTOP_APP_MOBILE
 		}
 	});
 	_camera->setClickedCallback([=] {
@@ -649,6 +692,14 @@ void Panel::refreshIncomingGeometry() {
 	_incoming->widget()->show();
 }
 
+bool Panel::cameraMirrored() const {
+#ifdef DESKTOP_APP_MOBILE
+	return Tele::Mobile::CallCameraMirrored();
+#else // DESKTOP_APP_MOBILE
+	return true;
+#endif // DESKTOP_APP_MOBILE
+}
+
 void Panel::reinitWithCall(Call *call) {
 	_callLifetime.destroy();
 	_rateNameFade.stop();
@@ -739,7 +790,9 @@ void Panel::reinitWithCall(Call *call) {
 				}
 
 				bool eventFilter(QObject *watched, QEvent *event) {
-					if (event->type() == QEvent::MouseMove) {
+					if (event->type() == QEvent::MouseMove
+						|| (Platform::IsMobile()
+							&& event->type() == QEvent::MouseButtonPress)) {
 						_moved(watched);
 					}
 					return false;
@@ -796,9 +849,18 @@ void Panel::reinitWithCall(Call *call) {
 			const auto active = _call->isSharingScreen();
 			_screencast->entity()->setProgress(active ? 0. : 1.);
 			_screencast->entity()->setText(tr::lng_call_screencast());
-			_outgoingVideoBubble->setMirrored(!active);
+			_outgoingVideoBubble->setMirrored(!active
+				&& cameraMirrored());
 		}
+		updateHangupGeometry();
 	}, _callLifetime);
+
+	if constexpr (Platform::IsMobile()) {
+		_call->cameraDeviceIdValue() | rpl::on_next([=] {
+			_outgoingVideoBubble->setMirrored(!_call->isSharingScreen()
+				&& cameraMirrored());
+		}, _callLifetime);
+	}
 
 	_call->stateValue(
 	) | rpl::on_next([=](State state) {
@@ -1027,7 +1089,8 @@ void Panel::showControls() {
 
 	widget()->showChildren();
 	if (_pinOnTop) {
-		_pinOnTop->setVisible(!_fullScreenOrMaximized.current());
+		_pinOnTop->setVisible(Platform::IsMobile()
+			|| !_fullScreenOrMaximized.current());
 	}
 	if (_rateCall) {
 		hideControlsForRating();
@@ -1047,6 +1110,9 @@ void Panel::showControls() {
 		_remoteAudioMute->setVisible(shown);
 	}
 	showRemoteLowBattery();
+#ifdef DESKTOP_APP_MOBILE
+	updateMobileButtonsGeometry();
+#endif // DESKTOP_APP_MOBILE
 }
 
 void Panel::closeBeforeDestroy(bool windowIsReused) {
@@ -1064,6 +1130,10 @@ rpl::lifetime &Panel::lifetime() {
 void Panel::initGeometry() {
 	window()->setGeometry(panelGeometry());
 	window()->setMinimumSize({ st::callWidthMin, st::callHeightMin });
+#ifdef DESKTOP_APP_MOBILE
+	updateControlsGeometry();
+	return;
+#endif // DESKTOP_APP_MOBILE
 	window()->show();
 	updateControlsGeometry();
 
@@ -1165,6 +1235,10 @@ void Panel::showRateCall() {
 	_bodySt = &st::callBodyWithPreview;
 
 	_rateCall = base::make_unique_q<RateCall>(widget());
+	if constexpr (Platform::IsMobile()) {
+		setIncomingSize(QSize());
+		updateControlsShown();
+	}
 	_rateCall->ratingValue(
 	) | rpl::on_next([=](int rating) {
 		if (_call) {
@@ -1246,7 +1320,86 @@ QRect Panel::rateCloseRect() const {
 		height);
 }
 
+#ifdef DESKTOP_APP_MOBILE
+void Panel::createMobileButtons() {
+	_audioRoute = base::make_unique_q<Ui::CallButton>(
+		widget(),
+		st::mobileCallSpeakerOff,
+		&st::mobileCallSpeakerOn);
+	_flipCamera = base::make_unique_q<Ui::CallButton>(
+		widget(),
+		st::mobileCallFlip);
+
+	Tele::Mobile::CallSpeakerValue() | rpl::on_next([=](bool speaker) {
+		_audioRoute->setProgress(speaker ? 1. : 0.);
+	}, _audioRoute->lifetime());
+	_audioRoute->setText(Tele::Mobile::CallRouteNameValue());
+	_audioRoute->setAccessibleName(Tele::Lower(u"Audio output"_q));
+	_audioRoute->setClickedCallback([=] {
+		Tele::Mobile::ChooseCallRoute(_audioRoute.get());
+	});
+	_flipCamera->setText(rpl::single(Tele::Lower(u"Flip"_q)));
+	_flipCamera->setAccessibleName(Tele::Lower(u"Switch camera"_q));
+	_flipCamera->setClickedCallback([=] {
+		Tele::Mobile::SwitchCallCamera();
+	});
+	updateControlsGeometry();
+}
+
+void Panel::updateMobileButtonsGeometry() {
+	if (!_audioRoute || !_flipCamera) {
+		return;
+	}
+	const auto state = _call ? _call->state() : State::Ended;
+	const auto incoming = _call && _call->isIncomingWaiting();
+	const auto asking = _call && (state == State::WaitingUserConfirmation);
+	const auto busy = _call && (state == State::Busy);
+	const auto talking = !_rateCall && !incoming && !asking && !busy;
+	_audioRoute->setVisible(talking);
+	_flipCamera->setVisible(talking && _call && _call->isSharingCamera());
+
+	auto row = std::vector<not_null<Ui::RpWidget*>>();
+	const auto place = [&](not_null<Ui::RpWidget*> button, bool shown) {
+		if (shown) {
+			row.push_back(button);
+		} else {
+			button->moveToLeft(-button->width(), _buttonsTop);
+		}
+	};
+	place(_audioRoute.get(), talking);
+	if (_startVideo) {
+		place(_startVideo.get(), asking);
+	}
+	place(_decline.get(), incoming);
+	place(_camera.get(), talking || incoming);
+	place(_flipCamera.get(), !_flipCamera->isHidden());
+	place(_screencast.get(), talking);
+	place(_mute.get(), talking || incoming);
+	place(_addPeople.get(), talking && _addPeople->toggled());
+	place(_cancel.get(), asking || busy);
+	place(_answerHangupRedial.get(), true);
+
+	const auto width = widget()->width() - _insets.left() - _insets.right();
+	const auto button = st::callCancel.button.width;
+	const auto count = int(row.size());
+	const auto step = std::min(button * 1., width / float64(count));
+	const auto left = _insets.left()
+		+ (width - step * (count - 1) - button) / 2.;
+	for (auto i = 0; i != count; ++i) {
+		row[i]->moveToLeft(base::SafeRound(left + i * step), _buttonsTop);
+	}
+}
+#endif // DESKTOP_APP_MOBILE
+
 void Panel::createPinOnTop() {
+#ifdef DESKTOP_APP_MOBILE
+	_pinOnTop = base::make_unique_q<Ui::IconButton>(
+		widget().get(),
+		st::mobileCallBack);
+	_pinOnTop->setAccessibleName(Tele::Lower(u"Back to chats"_q));
+	_pinOnTop->setClickedCallback([=] { minimize(); });
+	return;
+#endif // DESKTOP_APP_MOBILE
 	const auto wrap = _window->controlsWrap();
 	_pinOnTop = base::make_unique_q<Ui::IconButton>(
 		wrap ? wrap : widget().get(),
@@ -1389,7 +1542,7 @@ void Panel::updateControlsGeometry() {
 		const auto desired = (widget()->width() - _fingerprint->width()) / 2;
 		const auto top = anim::interpolate(
 			-_fingerprint->height(),
-			st::callFingerprintTop,
+			_insets.top() + st::callFingerprintTop,
 			shown);
 		if (minLeft) {
 			_fingerprint->moveToLeft(std::max(desired, minLeft), top);
@@ -1407,16 +1560,25 @@ void Panel::updateControlsGeometry() {
 					? (controls.x() + controls.width())
 					: (controls.x() - _pinOnTop->width())),
 				controls.y());
+		} else if (Platform::IsMobile()) {
+			_pinOnTop->moveToLeft(_insets.left(), anim::interpolate(
+				-_pinOnTop->height(),
+				_insets.top(),
+				shown));
 		} else {
 			_pinOnTop->moveToRight(0, 0);
 		}
 	}
-	const auto innerHeight = std::max(widget()->height(), st::callHeightMin);
+	const auto innerHeight = std::max(
+		widget()->height() - _insets.top() - _insets.bottom(),
+		st::callHeightMin);
 	const auto innerWidth = widget()->width() - 2 * st::callInnerPadding;
-	const auto availableTop = st::callFingerprintTop
+	const auto availableTop = _insets.top()
+		+ st::callFingerprintTop
 		+ (_fingerprint ? _fingerprint->height() : 0)
 		+ st::callFingerprintBottom;
 	const auto available = widget()->height()
+		- _insets.bottom()
 		- st::callBottomControlsHeight
 		- availableTop;
 	const auto bodyContentHeight = _bodySt->height
@@ -1522,10 +1684,18 @@ void Panel::updateControlsGeometry() {
 void Panel::updateOutgoingVideoBubbleGeometry() {
 	Expects(!_outgoingPreviewInBody);
 
+#ifdef DESKTOP_APP_MOBILE
+	const auto size = st::mobileCallBubbleSize;
+	const auto controls = st::callBottomControlsHeight;
+#else // DESKTOP_APP_MOBILE
 	const auto size = st::callOutgoingDefaultSize;
+	const auto controls = 0;
+#endif // DESKTOP_APP_MOBILE
 	_outgoingVideoBubble->updateGeometry(
 		VideoBubble::DragMode::SnapToCorners,
-		widget()->rect() - Margins(st::callInnerPadding),
+		(widget()->rect().marginsRemoved(
+			_insets + QMargins(0, 0, 0, controls)
+		) - Margins(st::callInnerPadding)),
 		size);
 }
 
@@ -1539,6 +1709,11 @@ void Panel::updateHangupGeometry() {
 		? 0.
 		: _hangupShownProgress.value(_hangupShown ? 1. : 0.);
 	_answerHangupRedial->setProgress(hangupProgress);
+
+#ifdef DESKTOP_APP_MOBILE
+	updateMobileButtonsGeometry();
+	return;
+#endif // DESKTOP_APP_MOBILE
 
 	// Screencast - Camera - Cancel/Decline - Answer/Hangup/Redial - Mute.
 	const auto buttonWidth = st::callCancel.button.width;
@@ -1592,6 +1767,14 @@ auto Panel::bottomButtons() const
 	if (_startVideo) {
 		result.push_back(_startVideo.get());
 	}
+#ifdef DESKTOP_APP_MOBILE
+	if (_audioRoute) {
+		result.push_back(_audioRoute.get());
+	}
+	if (_flipCamera) {
+		result.push_back(_flipCamera.get());
+	}
+#endif // DESKTOP_APP_MOBILE
 	return result;
 }
 
@@ -1861,6 +2044,9 @@ void Panel::stateChanged(State state) {
 			_fingerprint = CreateFingerprintAndSignalBars(widget(), _call);
 			updateControlsGeometry();
 		}
+#ifdef DESKTOP_APP_MOBILE
+		updateMobileButtonsGeometry();
+#endif // DESKTOP_APP_MOBILE
 	}
 }
 

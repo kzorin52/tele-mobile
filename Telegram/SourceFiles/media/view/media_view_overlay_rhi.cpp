@@ -761,21 +761,15 @@ void OverlayWidget::RendererRhi::releaseResources() {
 QColor OverlayWidget::RendererRhi::rhiClearColor() {
 	if (_owner->_hideWorkaround) {
 		return QColor(0, 0, 0, 0);
-	} else if (_owner->_fullScreenVideo) {
-		return st::mediaviewVideoBg->c;
-	} else {
-		return st::mediaviewBg->c;
 	}
+	return _owner->backdropColor();
 }
 
 std::optional<QColor> OverlayWidget::RendererRhi::clearColor() {
 	if (_owner->_hideWorkaround) {
 		return QColor(0, 0, 0, 0);
-	} else if (_owner->_fullScreenVideo) {
-		return st::mediaviewVideoBg->c;
-	} else {
-		return st::mediaviewBg->c;
 	}
+	return _owner->backdropColor();
 }
 
 void OverlayWidget::RendererRhi::drawTexturedQuad(
@@ -1111,10 +1105,7 @@ void OverlayWidget::RendererRhi::paintBackground() {
 	if (!_initialized) {
 		return;
 	}
-	const auto &bg = _owner->_fullScreenVideo
-		? st::mediaviewVideoBg
-		: st::mediaviewBg;
-	const auto c = bg->c;
+	const auto c = _owner->backdropColor();
 	const auto vw = float(_viewport.width() * _factor);
 	const auto vh = float(_viewport.height() * _factor);
 

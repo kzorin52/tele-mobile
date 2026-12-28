@@ -46,7 +46,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "speech/speech_settings.h"
 #include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
+#include "tele/tele_lowercase.h"
 #include "tele/tele_options.h"
+#include "tele/mobile/mobile_camera.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/mobile/mobile_record_permission.h"
 #include "tele/mobile/touch_voice.h"
 #include "ui/controls/round_video_recorder.h"
@@ -70,9 +73,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_media_player.h"
 
-#ifdef Q_OS_IOS
-#include "platform/ios/audio_session_ios.h"
-#endif // Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/platform_audio_session.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include <tgcalls/VideoCaptureInterface.h>
 
@@ -815,6 +818,7 @@ public:
 	[[nodiscard]] std::shared_ptr<Ui::DynamicImage> videoPreview();
 
 	[[nodiscard]] rpl::lifetime &lifetime();
+	[[nodiscard]] bool dragsAt(QPoint position) const;
 
 private:
 	struct TrimGeometry {
@@ -851,6 +855,7 @@ private:
 		const ::Media::Player::TrackState &state) const;
 	[[nodiscard]] bool isInPlayer() const;
 	[[nodiscard]] bool canTrim() const;
+	[[nodiscard]] bool canSeekAt(QPoint position) const;
 	[[nodiscard]] float64 trimProgressFromPosition(int x) const;
 	[[nodiscard]] float64 minimumTrimProgress() const;
 	[[nodiscard]] float64 minimumControlTrimProgress() const;
@@ -1378,9 +1383,7 @@ void ListenWrap::initPlayProgress() {
 		_trimLoopTimer.callEach(kTrimLoopInterval);
 	};
 	const auto canSeekAt = [=](const QPoint &p) {
-		return isInPlayer()
-			&& _waveformFgRect.contains(p)
-			&& (_controlRect.isEmpty() || !_controlRect.contains(p));
+		return this->canSeekAt(p);
 	};
 
 	const auto updateCursor = [=](const QPoint &p) {
@@ -2083,6 +2086,19 @@ std::shared_ptr<Ui::DynamicImage> ListenWrap::videoPreview() {
 		_trimPreview);
 }
 
+bool ListenWrap::canSeekAt(QPoint position) const {
+	return isInPlayer()
+		&& _waveformFgRect.contains(position)
+		&& (_controlRect.isEmpty() || !_controlRect.contains(position));
+}
+
+bool ListenWrap::dragsAt(QPoint position) const {
+	return canSeekAt(position)
+		|| (canTrim()
+			&& (_trimLeftHandleRect.contains(position)
+				|| _trimRightHandleRect.contains(position)));
+}
+
 rpl::lifetime &ListenWrap::lifetime() {
 	return _lifetime;
 }
@@ -2094,6 +2110,7 @@ public:
 		const style::RecordBarLock &st);
 
 	void requestPaintProgress(float64 progress);
+	void lock();
 	void requestPaintLockToStopProgress(float64 progress);
 	void requestPaintPauseToInputProgress(float64 progress);
 	void setVisibleTopPart(int part);
@@ -2352,6 +2369,14 @@ void RecordLock::requestPaintProgress(float64 progress) {
 		return;
 	}
 	setProgress(progress);
+}
+
+void RecordLock::lock() {
+	if (!isLocked()) {
+		show();
+		_lockEnderAnimation.stop();
+		setProgress(1.);
+	}
 }
 
 void RecordLock::requestPaintLockToStopProgress(float64 progress) {
@@ -2628,6 +2653,18 @@ void VoiceRecordBar::init() {
 		_backgroundRect.emplace(_st.radius, _st.bg);
 	}
 
+	Tele::Mobile::RegisterHorizontal(this, [=](
+			Tele::Mobile::DragRequest request) {
+		using Use = Tele::Mobile::HorizontalUse;
+		return (_listen && _listen->dragsAt(mapFromGlobal(request.global)))
+			? Use::Everywhere
+			: Use::None;
+	});
+
+	paintRequest() | rpl::on_next([=](QRect clip) {
+		paintContent(clip);
+	}, lifetime());
+
 	// Keep VoiceRecordBar behind SendButton.
 	rpl::single(
 	) | rpl::then(
@@ -2730,6 +2767,13 @@ void VoiceRecordBar::init() {
 			if (_showAnimation.animating() || !applyListenTrimForResume()) {
 				return;
 			}
+#ifdef DESKTOP_APP_MOBILE
+			if (!Platform::AudioSession::PrepareRecording()) {
+				_show->showToast(Tele::Lower(
+					u"The microphone is in use, try again later."_q));
+				return;
+			}
+#endif // DESKTOP_APP_MOBILE
 			startRecording();
 			_showListenAnimation.stop();
 			_showListenAnimation.start([=](float64 value) {
@@ -2868,6 +2912,7 @@ void VoiceRecordBar::prepareOnSendPress() {
 	_recordingTipRefused = false;
 	_slideCancelled = false;
 	_slide = 0;
+	_pressPoint = QCursor::pos();
 	_recordingVideo = (_send->type() == Ui::SendButton::Type::Round);
 	_fullRecord = false;
 	_ttlButton = nullptr;
@@ -2969,14 +3014,14 @@ PeerData *VoiceRecordBar::currentPeer() const {
 
 bool VoiceRecordBar::startRefused() {
 	const auto peer = currentPeer();
+	const auto round = (_send->type() == Ui::SendButton::Type::Round);
 	if (peer) {
-		const auto round = (_send->type() == Ui::SendButton::Type::Round);
 		if (const auto error = RecordError(peer, round)) {
 			Data::ShowSendErrorToast(_show, peer, error);
 			return true;
 		}
 	}
-	if (Tele::Mobile::MicrophoneRefused(_show)) {
+	if (Tele::Mobile::RecordRefused(_show, round)) {
 		return true;
 	}
 	if (_startRecordingFilter && _startRecordingFilter()) {
@@ -3149,18 +3194,20 @@ void VoiceRecordBar::startRecording() {
 			recordUpdated(update.level, update.samples);
 		}, [=] {
 			stop(false);
-			if (Platform::IsIOS()) {
+			if (Platform::IsMobile()) {
 				_errors.fire(Error::AudioInit);
 			}
 		}, _recordingLifetime);
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::AudioSession::RecordingInterruptions(
 		) | rpl::on_next([=] {
-			_fullRecord = true;
+			if (_paused.current()) {
+				return;
+			}
+			_lock->lock();
 			stopRecording(StopType::Listen);
-			_lockShowing = false;
 		}, _recordingLifetime);
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 		if (_videoRecorder) {
 			_videoRecorder->updated(
 			) | rpl::on_next_error([=](const Update &update) {
@@ -3251,6 +3298,10 @@ void VoiceRecordBar::startRecording() {
 					return;
 				}
 				_inField = true;
+				if (Tele::Mobile::VoiceLocks(_pressPoint, globalPos, false)) {
+					_lock->lock();
+					return;
+				}
 			}
 
 			if (_showLockAnimation.animating() || !hasDuration()) {
@@ -3261,7 +3312,15 @@ void VoiceRecordBar::startRecording() {
 				state->cursorProgress = inputProgress;
 			}
 		} else if (type == QEvent::MouseButtonRelease) {
+			const auto mouse = static_cast<QMouseEvent*>(e.get());
 			if (_slideCancelled) {
+				return;
+			} else if (Ui::PhoneMode()
+				&& Tele::Mobile::VoiceLocks(
+					_pressPoint,
+					mouse->globalPos(),
+					true)) {
+				_lock->lock();
 				return;
 			}
 			checkTipRequired();
@@ -3675,7 +3734,7 @@ void VoiceRecordBar::stopRecording(StopType type, bool ttlBeforeHide) {
 	}
 }
 
-void VoiceRecordBar::paintEvent(QPaintEvent *e) {
+void VoiceRecordBar::paintContent(QRect clip) {
 	auto p = QPainter(this);
 	if (_showAnimation.animating()) {
 		p.setOpacity(showAnimationRatio());
@@ -3683,7 +3742,7 @@ void VoiceRecordBar::paintEvent(QPaintEvent *e) {
 	if (_backgroundRect) {
 		_backgroundRect->paint(p, rect());
 	} else {
-		p.fillRect(e->rect(), _st.bg);
+		p.fillRect(clip, _st.bg);
 	}
 
 	p.setOpacity(std::min(p.opacity(), 1. - showListenAnimationRatio()));
@@ -3695,15 +3754,14 @@ void VoiceRecordBar::paintEvent(QPaintEvent *e) {
 	if (!opacity) {
 		return;
 	}
-	const auto &region = e->region();
-	if (region.intersects(_messageRect)) {
+	if (clip.intersects(_messageRect)) {
 		// The message should be painted first to avoid flickering.
 		drawMessage(p, activeAnimationRatio());
 	}
-	if (region.intersects(_durationRect)) {
+	if (clip.intersects(_durationRect)) {
 		drawDuration(p);
 	}
-	if (region.intersects(_redCircleRect)) {
+	if (clip.intersects(_redCircleRect)) {
 		// Should be the last to be drawn.
 		drawRedCircle(p);
 	}
@@ -3962,6 +4020,9 @@ float64 VoiceRecordBar::showListenAnimationRatio() const {
 }
 
 float64 VoiceRecordBar::calcLockProgress(QPoint globalPos) {
+	if (Ui::PhoneMode()) {
+		return Tele::Mobile::VoiceLockProgress(_pressPoint, globalPos);
+	}
 	const auto localPos = mapFromGlobal(globalPos);
 	const auto lower = _lock->height();
 	const auto higher = 0;
@@ -4086,8 +4147,12 @@ bool VoiceRecordBar::createVideoRecorder() {
 				which.get(),
 				&std::unique_ptr<Ui::RoundVideoRecorder>::get),
 			end(_videoHiding));
+		if (!_videoRecorder) {
+			_videoCapturerLifetime.destroy();
+		}
 	};
-	auto capturer = Core::App().calls().getVideoCapture();
+	auto capturer = Core::App().calls().getVideoCapture(
+		Tele::Mobile::CameraId());
 	auto track = std::make_shared<Webrtc::VideoTrack>(
 		Webrtc::VideoState::Active);
 	capturer->setOutput(track->sink());
@@ -4103,10 +4168,14 @@ bool VoiceRecordBar::createVideoRecorder() {
 			.container = _outerContainer,
 			.hiding = hiding,
 			.hidden = hidden,
-			.capturer = std::move(capturer),
+			.capturer = capturer,
 			.track = std::move(track),
 			.placeholder = _show->session().local().readRoundPlaceholder(),
 		});
+	Tele::Mobile::SetupRoundCamera(
+		_videoRecorder.get(),
+		_outerContainer,
+		std::move(capturer));
 	_videoRecorder->placeholderUpdates(
 	) | rpl::on_next([=](QImage &&placeholder) {
 		_show->session().local().writeRoundPlaceholder(placeholder);

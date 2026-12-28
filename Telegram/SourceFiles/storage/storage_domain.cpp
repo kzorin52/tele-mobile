@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/openssl_help.h"
 #include "base/random.h"
+#include "base/platform/base_platform_info.h"
 #include "core/version.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -249,6 +250,10 @@ void WriteKeyData(
 }
 
 } // namespace
+
+bool LocalKeyUnreadable(const QString &dataName) {
+	return FileUnreadable(ComputeKeyName(dataName), BaseGlobalPath());
+}
 
 PasscodeVerification::PasscodeVerification(quint64 nonce)
 : _nonce(nonce) {
@@ -495,6 +500,10 @@ Domain::StartModernResult Domain::startModern(
 
 	FileReadDescriptor file;
 	if (!ReadFile(file, name, BaseGlobalPath())) {
+		if (Platform::IsMobile() && LocalKeyUnreadable(_dataName)) {
+			LOG(("App Error: could not open the accounts info."));
+			return StartModernResult::IncorrectPasscode;
+		}
 		return StartModernResult::Empty;
 	}
 	LOG(("App Info: reading accounts info..."));

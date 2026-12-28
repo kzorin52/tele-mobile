@@ -216,6 +216,16 @@ void CallKept(
 	}
 }
 
+void PostKept(
+		const base::weak_ptr<Instance> &instance,
+		int id,
+		Fn<JSValue(JSContext*)> payload,
+		const QString &where) {
+	if (const auto strong = instance.get(); strong && id) {
+		strong->postKept(id, std::move(payload), where);
+	}
+}
+
 void ForgetKept(const base::weak_ptr<Instance> &instance, int id) {
 	if (const auto strong = instance.get(); strong && id) {
 		strong->forgetKept(id);

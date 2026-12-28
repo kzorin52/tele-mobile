@@ -40,7 +40,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_media_preview.h"
 #include "window/window_session_controller.h"
 #include "window/window_setup_email.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/mobile/mobile_window.h"
+#include "tele/mobile/page_motion.h"
 
 #include "styles/style_window.h"
 
@@ -398,21 +400,27 @@ bool MainWindow::showSectionInExistingLayer(
 	return false;
 }
 
-void MainWindow::showMainMenu() {
-	if (_passcodeLock || _setupEmailLock) return;
+void MainWindow::showMainMenu(anim::type animated) {
+	if (_passcodeLock || _setupEmailLock) {
+		return;
+	} else if (animated == anim::type::normal
+		&& Tele::Mobile::SlideMenu(this)) {
+		return;
+	}
 
 	if (isHidden()) showFromTray();
 
 	ensureLayerCreated();
 	_layer->showMainMenu(
 		object_ptr<Window::MainMenu>(body(), sessionController()),
-		anim::type::normal);
+		animated);
 }
 
 void MainWindow::ensureLayerCreated() {
 	if (_layer) {
 		return;
 	}
+	Tele::Mobile::RememberInput();
 	_layer = base::make_unique_q<Ui::LayerStackWidget>(
 		bodyWidget(),
 		crl::guard(this, [=] { return controller().uiShow(); }));
@@ -455,7 +463,7 @@ void MainWindow::destroyLayer() {
 	if (const auto controller = sessionController()) {
 		controller->disableGifPauseReason(Window::GifPauseReason::Layer);
 	}
-	if (resetFocus) {
+	if (resetFocus && !Tele::Mobile::RestoreInput()) {
 		setInnerFocus();
 	}
 	InvokeQueued(this, [=] {

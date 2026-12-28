@@ -83,6 +83,11 @@ void CallKept(
 	int id,
 	Fn<JSValue(JSContext*)> payload,
 	const QString &where);
+void PostKept(
+	const base::weak_ptr<Instance> &instance,
+	int id,
+	Fn<JSValue(JSContext*)> payload,
+	const QString &where);
 void ForgetKept(const base::weak_ptr<Instance> &instance, int id);
 
 [[nodiscard]] rpl::lifetime &ScriptLifetime(not_null<Instance*> instance);

@@ -328,6 +328,8 @@ QString PlatformString() {
 		return u"MacOS"_q;
 	} else if (Platform::IsIOS()) {
 		return u"iOS"_q;
+	} else if (Platform::IsAndroid()) {
+		return u"Android"_q;
 	} else if (Platform::IsLinux()) {
 		return u"Linux"_q;
 	}

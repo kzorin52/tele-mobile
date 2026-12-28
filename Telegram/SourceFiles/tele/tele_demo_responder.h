@@ -12,6 +12,9 @@ class Session;
 
 namespace Tele::Demo {
 
+class CallResponder;
+class WalletResponder;
+
 class Responder final {
 public:
 	struct PeerInfo {
@@ -65,6 +68,7 @@ private:
 		const Message &message) const;
 	[[nodiscard]] uint64 addMedia(const ScenarioMessage &message);
 	[[nodiscard]] MTPMessageMedia mediaMTP(uint64 id) const;
+	[[nodiscard]] MTPmessages_AvailableReactions availableReactionsMTP() const;
 	[[nodiscard]] MTPMessageReactions reactionsMTP(
 		const Message &message) const;
 	[[nodiscard]] MTPDialog dialogMTP(const Chat &chat) const;
@@ -77,7 +81,13 @@ private:
 		Reader &reader,
 		crl::time &delay);
 
-	[[nodiscard]] mtpBuffer dialogs(bool all, bool excludePinned);
+	[[nodiscard]] mtpBuffer dialogs(
+		bool all,
+		bool excludePinned,
+		bool archive);
+	[[nodiscard]] mtpBuffer forumTopics(PeerId peer);
+	[[nodiscard]] mtpBuffer mediaSearch(PeerId peer, mtpTypeId filter);
+	[[nodiscard]] mtpBuffer discussion(PeerId peer, MsgId id);
 	[[nodiscard]] mtpBuffer peerDialogs(const std::vector<PeerId> &peers);
 	[[nodiscard]] mtpBuffer history(
 		PeerId peer,
@@ -86,10 +96,12 @@ private:
 		int addOffset,
 		int limit,
 		MsgId maxId,
-		MsgId minId);
+		MsgId minId,
+		MsgId rootId = 0);
 	[[nodiscard]] mtpBuffer messagesById(
 		PeerId channel,
 		const QVector<MTPInputMessage> &ids);
+	[[nodiscard]] mtpBuffer webView(PeerId bot, const QString &url);
 	[[nodiscard]] mtpBuffer fullUser(PeerId id);
 	[[nodiscard]] mtpBuffer fullChat(PeerId id);
 	[[nodiscard]] mtpBuffer file(uint64 photoId, bool big, int64 offset, int limit);
@@ -120,16 +132,21 @@ private:
 		const QString &emoji);
 
 	void runEvents();
+	void startScripts();
 	void noteSent(PeerId peer);
 	void fireEvent(int index);
+	void fireCall(PeerId peer, const QString &kind);
 	void postEventMessage(int index);
 	[[nodiscard]] MsgId findLabel(PeerId chat, const QString &label) const;
 	[[nodiscard]] MsgId lastOutgoing(PeerId chat) const;
 
 	Scenario _scenario;
+	std::unique_ptr<WalletResponder> _wallet;
+	std::unique_ptr<CallResponder> _calls;
 	std::vector<std::unique_ptr<Peer>> _peers;
 	std::vector<std::unique_ptr<Chat>> _chats;
 	std::vector<std::unique_ptr<Media>> _media;
+	std::array<uint64, 4> _reactionMedia = {};
 	Main::Session *_session = nullptr;
 	int _mainDc = 2;
 	int _pts = 100;

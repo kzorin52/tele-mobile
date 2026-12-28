@@ -3379,6 +3379,7 @@ const scripting = {
 	historyIndex: 0,
 	draft: '',
 	monaco: null,
+	plain: false,
 	loading: false,
 	editor: null,
 	prompt: null,
@@ -4320,6 +4321,10 @@ function replResult(data) {
 
 function setPromptText(text, atStart) {
 	const prompt = scripting.prompt;
+	if (scripting.plain) {
+		prompt.setValue(text);
+		return;
+	}
 	const model = prompt.getModel();
 	model.setValue(text);
 	const line = atStart ? 1 : model.getLineCount();
@@ -4480,7 +4485,7 @@ function applyMonacoTheme() {
 }
 
 function loadMonaco() {
-	if (scripting.loading || scripting.monaco) {
+	if (scripting.loading || scripting.monaco || scripting.plain) {
 		return;
 	}
 	scripting.loading = true;
@@ -4503,10 +4508,97 @@ function loadMonaco() {
 			setupMonaco(window.monaco);
 		}, monacoFailed);
 	};
-	loader.onerror = function () {
-		monacoFailed(null);
-	};
+	loader.onerror = setupPlainEditors;
 	document.head.appendChild(loader);
+}
+
+function plainEditor(host, value, label) {
+	const field = el('textarea', 'plain-editor');
+	field.value = value;
+	field.spellcheck = false;
+	field.setAttribute('autocapitalize', 'off');
+	field.setAttribute('autocomplete', 'off');
+	field.setAttribute('autocorrect', 'off');
+	field.setAttribute('aria-label', label);
+	host.appendChild(field);
+	field.addEventListener('beforeinput', function (e) {
+		const typed = e.isComposing ? '' : (e.data || '');
+		const plain = typed.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')
+			.replace(/[\u2013\u2014]/g, '--').replace(/\u2026/g, '...');
+		if (plain !== typed) {
+			e.preventDefault();
+			field.setRangeText(plain, field.selectionStart, field.selectionEnd, 'end');
+			field.dispatchEvent(new Event('input'));
+		}
+	});
+	const setValue = function (text) {
+		field.value = text;
+		field.dispatchEvent(new Event('input'));
+	};
+	return {
+		field: field,
+		getValue: function () { return field.value; },
+		setValue: setValue,
+		focus: function () { field.focus(); },
+		getSelection: function () {
+			const selected = field.value.slice(field.selectionStart, field.selectionEnd);
+			return { isEmpty: function () { return !selected; }, text: selected };
+		},
+		getContentHeight: function () {
+			field.style.height = '0';
+			const height = field.scrollHeight;
+			field.style.height = '';
+			return height;
+		},
+		getModel: function () {
+			return {
+				getValue: function () { return field.value; },
+				getValueInRange: function (range) { return range.text; },
+			};
+		},
+	};
+}
+
+function setupPlainEditors() {
+	scripting.loading = false;
+	scripting.plain = true;
+	els.playStatus.hidden = true;
+	const stored = loadStored('playground', null);
+	const editor = plainEditor(els.playEditor,
+		(typeof stored === 'string') ? stored : kDefaultPlayground, 'Playground');
+	const prompt = plainEditor(els.promptEditor, '', 'Console prompt');
+	prompt.field.rows = 1;
+	prompt.field.setAttribute('enterkeyhint', 'go');
+	scripting.editor = editor;
+	scripting.prompt = prompt;
+	editor.field.addEventListener('input', function () {
+		clearTimeout(scripting.saveTimer);
+		scripting.saveTimer = setTimeout(function () {
+			store('playground', editor.getValue());
+		}, 400);
+	});
+	prompt.field.addEventListener('input', fitPrompt);
+	prompt.field.addEventListener('focus', function () {
+		els.consolePrompt.classList.add('focused');
+	});
+	prompt.field.addEventListener('blur', function () {
+		els.consolePrompt.classList.remove('focused');
+	});
+	prompt.field.addEventListener('keydown', function (e) {
+		const up = (e.key === 'ArrowUp');
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+			e.preventDefault();
+			e.stopPropagation();
+			runPrompt();
+		} else if ((up || e.key === 'ArrowDown') && prompt.getValue().indexOf('\n') < 0) {
+			e.preventDefault();
+			walkReplHistory(up ? -1 : 1);
+		}
+	});
+	fitPrompt();
+	if (!els.scripts.hidden && !scripting.selected) {
+		renderConsole();
+	}
 }
 
 function setupMonaco(monaco) {

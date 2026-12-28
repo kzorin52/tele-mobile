@@ -14,24 +14,13 @@
 # sets project-wide flags, so only the engine sources are compiled here.
 # There is no packaged branch: the API still changes between releases.
 
-set(quickjs_root ${third_party_loc}/widget-sandbox/packages/ios/Sources/CQuickJS)
-set(quickjs_loc ${quickjs_root}/quickjs)
-
-if (DESKTOP_APP_IOS)
-    add_library(lib_quickjs INTERFACE)
-    add_library(tdesktop::lib_quickjs ALIAS lib_quickjs)
-    target_include_directories(lib_quickjs
-    INTERFACE
-        ${quickjs_root}/include
-        ${quickjs_loc}
-    )
-    return()
-endif()
-
 add_library(lib_quickjs STATIC)
 init_target(lib_quickjs "(external)")
 
 add_library(tdesktop::lib_quickjs ALIAS lib_quickjs)
+
+set(quickjs_root ${third_party_loc}/widget-sandbox/packages/ios/Sources/CQuickJS)
+set(quickjs_loc ${quickjs_root}/quickjs)
 
 if (NOT EXISTS ${quickjs_loc}/quickjs.c)
     message(FATAL_ERROR "QuickJS-ng sources are missing, run 'git submodule update --init --recursive'.")

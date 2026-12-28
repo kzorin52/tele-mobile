@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_key_protection.h"
 
 #include "base/openssl_help.h"
+#include "base/platform/base_platform_info.h"
 #include "base/weak_ptr.h"
 #include "core/application.h"
 #include "data/data_user.h"
@@ -32,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/text/text_utilities.h"
+#include "wallet/wallet_device_mobile.h"
 #include "wallet/wallet_palette.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_unlock.h"
@@ -403,15 +405,14 @@ struct PasscodeFields {
 void SubmitPasscodeFields(const PasscodeFields &fields, Fn<void()> save) {
 	const auto first = fields.first;
 	const auto second = fields.second;
-	const auto submit = [=] {
-		if (second->hasFocus() || first->text().isEmpty()) {
+	QObject::connect(first, &Ui::MaskedInputField::submitted, [=] {
+		if (first->text().isEmpty()) {
 			save();
 		} else {
 			second->setFocus();
 		}
-	};
-	QObject::connect(first, &Ui::MaskedInputField::submitted, submit);
-	QObject::connect(second, &Ui::MaskedInputField::submitted, submit);
+	});
+	QObject::connect(second, &Ui::MaskedInputField::submitted, save);
 }
 
 // The passcode this box creates is created straight in the wallet-only role,
@@ -692,6 +693,16 @@ PreparedProtection::~PreparedProtection() {
 void PreparedProtection::discard() {
 	if (const auto abandoned = base::take(prepared)) {
 		RetireProtectionWrap(account, domain, abandoned->wrap);
+	}
+}
+
+[[nodiscard]] QString OpenWarningText(bool appLock) {
+	if constexpr (Platform::IsMobile()) {
+		return OpenKeyWarningText();
+	} else {
+		return (appLock
+			? tr::lng_wallet_protection_open_warning_lock
+			: tr::lng_wallet_protection_open_warning_nolock)(tr::now);
 	}
 }
 
@@ -1144,9 +1155,7 @@ void KeyProtectionBox(
 		const auto appLockAfter = !removal
 			&& weakSession->domain().local().appLockEnabled();
 		show->showBox(Ui::MakeConfirmBox({
-			.text = (appLockAfter
-				? tr::lng_wallet_protection_open_warning_lock
-				: tr::lng_wallet_protection_open_warning_nolock)(tr::now),
+			.text = OpenWarningText(appLockAfter),
 			.confirmed = crl::guard(weak, [=](Fn<void()> close) {
 				close();
 				if (!current()) {
@@ -1539,6 +1548,8 @@ void SetupSystemPromptBox(
 		? &st::menuIconWinHello
 		: (provider->kind() == VaultKind::TouchId)
 		? &st::menuIconTouchID
+		: (provider->kind() == VaultKind::DeviceLock)
+		? &st::menuIconSystemPwd
 		: nullptr;
 	if (icon) {
 		content->paintRequest() | rpl::on_next([=] {

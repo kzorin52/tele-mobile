@@ -27,6 +27,13 @@ enum class EngineKind : uchar {
 	Worker,
 };
 
+struct StripRequest {
+	QString path;
+	QByteArray code;
+};
+
+void StripLater(StripRequest request, Fn<void()> done);
+
 class Engine final {
 public:
 	Engine(
@@ -48,7 +55,16 @@ public:
 	[[nodiscard]] const QString &root() const;
 	[[nodiscard]] const QString &entry() const;
 	void interrupt();
+	[[nodiscard]] bool interrupted() const;
+	void setGuardKey(uint64 key);
+	void limitStart(crl::time allowance);
+	void finishStart();
+	[[nodiscard]] const std::optional<StripRequest> &waiting() const;
 	void setFaultHandler(Fn<void(JSValueConst)> handler);
+	void setOverloadHandler(Fn<void()> handler);
+	void setPausedCheck(Fn<bool()> paused);
+	[[nodiscard]] bool overran() const;
+	void resume();
 
 	[[nodiscard]] JSValue load(QString &error);
 	[[nodiscard]] JSValue call(
@@ -85,6 +101,7 @@ private:
 	struct Timer {
 		std::unique_ptr<base::Timer> timer;
 		JSValue function = JS_UNDEFINED;
+		crl::time period = 0;
 		bool repeat = false;
 	};
 	struct SourceSegment {
@@ -144,11 +161,17 @@ private:
 		const QString &base,
 		const QString &name);
 	[[nodiscard]] std::optional<QByteArray> source(const QString &path);
+	[[nodiscard]] std::optional<QByteArray> strip(
+		const QByteArray &code,
+		const QString &path);
 	[[nodiscard]] QString modulesLimit() const;
 	void installGlobals();
 	void enter(crl::time budget);
 	void leave();
 	void fire(int id);
+	void noteBusy(crl::time duration);
+	void noteOverrun();
+	void checkOverload();
 	void record(const QString &where, crl::profile_time duration);
 	void extend(const QString &where, crl::profile_time extra);
 	void noteSlow(const QString &where, crl::profile_time duration);
@@ -166,14 +189,26 @@ private:
 	int _depth = 0;
 	std::map<int, Timer> _timers;
 	int _timerId = 0;
+	std::vector<int> _overdue;
 	QString _lastError;
 	void *_owner = nullptr;
 	int _errors = 0;
 	std::shared_ptr<StripWorker> _stripper;
+	std::optional<StripRequest> _waiting;
+	bool _resolving = false;
+	uint64 _guardKey = 0;
+	uint64 _guardOuter = 0;
+	std::optional<crl::time> _allowance;
 	std::vector<QString> _files;
 	std::map<QString, SourceLines> _sourceLines;
 	std::atomic<bool> _interrupted = false;
 	Fn<void(JSValueConst)> _fault;
+	Fn<void()> _overload;
+	Fn<bool()> _paused;
+	crl::time _enteredAt = 0;
+	crl::time _busyFrom = 0;
+	crl::time _busy = 0;
+	int _overruns = 0;
 	HookTimings _timings;
 	QString _timedTail;
 	crl::profile_time _timedTailCall = 0;

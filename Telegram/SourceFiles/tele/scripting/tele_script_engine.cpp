@@ -1,13 +1,18 @@
 #include "tele/scripting/tele_script_engine.h"
 
 #include "tele/scripting/tele_script_extensions.h"
+#include "tele/scripting/tele_script_guard.h"
 #include "tele/scripting/tele_script_hooks.h"
+#include "tele/scripting/tele_script_pause.h"
 #include "tele/scripting/tele_script_worker.h"
 
 #include "base/debug_log.h"
+#include "base/platform/base_platform_info.h"
 #include "base/random.h"
+#include "settings.h"
 
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QDataStream>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QMessageAuthenticationCode>
@@ -17,12 +22,15 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSaveFile>
 #include <QtCore/QThread>
 
 namespace Tele::Scripting {
 namespace {
 
-constexpr auto kMemoryLimit = std::size_t(256 * 1024 * 1024);
+constexpr auto kMemoryLimit = std::size_t(::Platform::IsMobile() ? 64 : 256)
+	* 1024
+	* 1024;
 #if defined _MSC_VER && defined _DEBUG
 // an unoptimized msvc JS_CallInternal frame is ~25 KB: 256 KB left scripts 9 calls deep
 constexpr auto kStackLimit = std::size_t(2 * 1024 * 1024);
@@ -31,12 +39,26 @@ constexpr auto kStackLimit = std::size_t(256 * 1024);
 #endif // _MSC_VER && _DEBUG
 constexpr auto kStripStackLimit = std::size_t(8 * 1024 * 1024);
 constexpr auto kStripThreadStack = uint(16 * 1024 * 1024);
-constexpr auto kLoadBudget = crl::time(3000);
-constexpr auto kDrainBudget = crl::time(1000);
-constexpr auto kTimerBudget = crl::time(500);
+constexpr auto kLoadBudget = crl::time(::Platform::IsMobile() ? 500 : 3000);
+constexpr auto kDrainBudget = crl::time(::Platform::IsMobile() ? 250 : 1000);
+constexpr auto kTimerBudget = crl::time(::Platform::IsMobile() ? 250 : 500);
+constexpr auto kStripBudget = crl::time(20000);
+constexpr auto kStripNowBudget = crl::time(500);
+constexpr auto kStripMemoryLimit = std::size_t(256) * 1024 * 1024;
+constexpr auto kMaxSourceSize = qint64(4 * 1024 * 1024);
+constexpr auto kMaxStripped = 400;
+constexpr auto kMaxLogText = std::size_t(::Platform::IsMobile()
+	? 4 * 1024
+	: std::numeric_limits<int>::max());
+constexpr auto kMaxLogValues = std::size_t(::Platform::IsMobile()
+	? 32 * 1024
+	: std::numeric_limits<int>::max());
 constexpr auto kMinInterval = crl::time(10);
 constexpr auto kMaxJobs = 100000;
 constexpr auto kMaxTimedHooks = 512;
+constexpr auto kOverloadWindow = crl::time(10000);
+constexpr auto kOverloadBusy = crl::time(2000);
+constexpr auto kOverloadOverruns = 2;
 constexpr auto kSlowCall = crl::profile_time(50'000);
 
 constexpr auto kModuleExports = std::array<std::pair<const char*, const char*>, 3>{ {
@@ -673,6 +695,18 @@ constexpr auto kPrelude = R"js((() => {
 })();
 )js";
 
+[[nodiscard]] QString LogText(const char *data, std::size_t size) {
+	if (size <= kMaxLogText) {
+		return QString::fromUtf8(data, int(size));
+	}
+	auto till = kMaxLogText;
+	while (till > 0
+		&& (static_cast<unsigned char>(data[till]) >> 6) == 0x2) {
+		--till;
+	}
+	return QString::fromUtf8(data, int(till)) + QChar(0x2026);
+}
+
 [[nodiscard]] bool ValidUtf8(const char *data, std::size_t size) {
 	auto i = std::size_t();
 	while (i < size) {
@@ -832,12 +866,16 @@ public:
 	[[nodiscard]] std::optional<Stripped> strip(
 		const QByteArray &code,
 		const QString &file,
+		crl::time budget,
 		QString &error);
 
 private:
+	static int Interrupt(JSContext *ctx, void *opaque);
+
 	JSRuntime *_rt = nullptr;
 	JSContext *_ctx = nullptr;
 	JSValue _function = JS_UNDEFINED;
+	crl::time _deadline = 0;
 	QString _error;
 
 };
@@ -845,6 +883,10 @@ private:
 Stripper::Stripper()
 : _rt(JS_NewRuntime()) {
 	JS_SetMaxStackSize(_rt, kStripStackLimit);
+	if constexpr (::Platform::IsMobile()) {
+		JS_SetMemoryLimit(_rt, kStripMemoryLimit);
+		JS_SetInterruptHandler(_rt, Interrupt, this);
+	}
 	_ctx = JS_NewContext(_rt);
 	auto file = QFile(u":/tele/scripting/strip.js"_q);
 	if (!file.open(QIODevice::ReadOnly)) {
@@ -879,9 +921,15 @@ Stripper::~Stripper() {
 	JS_FreeRuntime(_rt);
 }
 
+int Stripper::Interrupt(JSContext *ctx, void *opaque) {
+	const auto deadline = static_cast<Stripper*>(opaque)->_deadline;
+	return (deadline && crl::now() > deadline) ? 1 : 0;
+}
+
 std::optional<Stripped> Stripper::strip(
 		const QByteArray &code,
 		const QString &file,
+		crl::time budget,
 		QString &error) {
 	if (!_error.isEmpty()) {
 		error = _error;
@@ -893,11 +941,18 @@ std::optional<Stripped> Stripper::strip(
 		JS_NewStringLen(_ctx, code.constData(), code.size()),
 		JS_NewStringLen(_ctx, name.constData(), name.size()),
 	};
+	_deadline = crl::now() + budget;
 	auto result = JS_Call(_ctx, _function, JS_UNDEFINED, 2, args);
+	_deadline = 0;
 	JS_FreeValue(_ctx, args[0]);
 	JS_FreeValue(_ctx, args[1]);
 	if (JS_IsException(result)) {
 		auto exception = JS_GetException(_ctx);
+		if (JS_IsUncatchableError(exception)) {
+			error = u"took too long and was stopped"_q;
+			JS_FreeValue(_ctx, exception);
+			return std::nullopt;
+		}
 		auto message = JS_GetPropertyStr(_ctx, exception, "message");
 		auto size = std::size_t();
 		const auto text = JS_ToCStringLen(_ctx, &size, message);
@@ -1603,7 +1658,45 @@ int InitCommonModule(JSContext *ctx, JSModuleDef *module) {
 		: -1;
 }
 
+[[nodiscard]] QString StrippedFolder() {
+	return cWorkingDir() + u"tdata/tele_scripts_code/"_q;
+}
+
+[[nodiscard]] QString StrippedPath(const QByteArray &code) {
+	static const auto version = [] {
+		auto file = QFile(u":/tele/scripting/strip.js"_q);
+		return file.open(QIODevice::ReadOnly)
+			? QCryptographicHash::hash(
+				file.readAll(),
+				QCryptographicHash::Sha256)
+			: QByteArray();
+	}();
+	auto hash = QCryptographicHash(QCryptographicHash::Sha256);
+	hash.addData(version);
+	hash.addData(code);
+	return StrippedFolder() + QString::fromLatin1(hash.result().toHex());
+}
+
+void SaveStripped(const QString &path, const Stripped &stripped) {
+	auto folder = QDir(StrippedFolder());
+	if (folder.exists() && folder.count() > kMaxStripped) {
+		folder.removeRecursively();
+	}
+	folder.mkpath(u"."_q);
+	auto file = QSaveFile(path);
+	if (file.open(QIODevice::WriteOnly)) {
+		auto stream = QDataStream(&file);
+		stream << stripped.code << stripped.map;
+		file.commit();
+	}
+}
+
 } // namespace
+
+struct StripResult {
+	std::optional<Stripped> stripped;
+	QString error;
+};
 
 class StripWorker final {
 public:
@@ -1615,9 +1708,13 @@ public:
 	[[nodiscard]] std::optional<Stripped> strip(
 		const QByteArray &code,
 		const QString &file,
-		QString &error);
+		QString &error,
+		crl::time budget = kStripBudget);
+	void later(StripRequest request, Fn<void(StripResult)> done);
 
 private:
+	[[nodiscard]] Stripper &stripper();
+
 	QThread _thread;
 	std::unique_ptr<QObject> _context;
 	std::unique_ptr<Stripper> _stripper;
@@ -1649,18 +1746,96 @@ std::shared_ptr<StripWorker> StripWorker::Shared() {
 	return result;
 }
 
+Stripper &StripWorker::stripper() {
+	if (!_stripper) {
+		_stripper = std::make_unique<Stripper>();
+	}
+	return *_stripper;
+}
+
 std::optional<Stripped> StripWorker::strip(
 		const QByteArray &code,
 		const QString &file,
-		QString &error) {
+		QString &error,
+		crl::time budget) {
 	auto result = std::optional<Stripped>();
 	QMetaObject::invokeMethod(_context.get(), [&] {
-		if (!_stripper) {
-			_stripper = std::make_unique<Stripper>();
-		}
-		result = _stripper->strip(code, file, error);
+		result = stripper().strip(code, file, budget, error);
 	}, Qt::BlockingQueuedConnection);
 	return result;
+}
+
+void StripWorker::later(
+		StripRequest request,
+		Fn<void(StripResult)> done) {
+	QMetaObject::invokeMethod(_context.get(), [=] {
+		auto result = StripResult();
+		result.stripped = stripper().strip(
+			request.code,
+			request.path,
+			kStripBudget,
+			result.error);
+		if (result.stripped) {
+			SaveStripped(StrippedPath(request.code), *result.stripped);
+		}
+		crl::on_main([=, result = std::move(result)]() mutable {
+			done(std::move(result));
+		});
+	}, Qt::QueuedConnection);
+}
+
+namespace {
+
+struct StripState {
+	std::shared_ptr<StripWorker> worker;
+	base::flat_map<QString, StripResult> results;
+	int pending = 0;
+};
+
+[[nodiscard]] StripState &Strips() {
+	static auto result = StripState();
+	return result;
+}
+
+[[nodiscard]] std::optional<StripResult> FindStripped(
+		const QByteArray &code) {
+	const auto path = StrippedPath(code);
+	const auto &results = Strips().results;
+	if (const auto i = results.find(path); i != end(results)) {
+		return i->second;
+	}
+	auto file = QFile(path);
+	if (!file.open(QIODevice::ReadOnly)) {
+		return std::nullopt;
+	}
+	auto stripped = Stripped();
+	auto stream = QDataStream(&file);
+	stream >> stripped.code >> stripped.map;
+	if (stream.status() != QDataStream::Ok) {
+		return std::nullopt;
+	}
+	return StripResult{ .stripped = std::move(stripped) };
+}
+
+} // namespace
+
+void StripLater(StripRequest request, Fn<void()> done) {
+	auto &state = Strips();
+	if (!state.worker) {
+		state.worker = StripWorker::Shared();
+	}
+	++state.pending;
+	const auto path = StrippedPath(request.code);
+	state.worker->later(std::move(request), [=](StripResult result) {
+		auto &state = Strips();
+		if (!result.stripped || !QFile::exists(path)) {
+			state.results.emplace(path, std::move(result));
+		}
+		if (!--state.pending) {
+			state.worker = nullptr;
+		}
+		done();
+	});
 }
 
 Engine *EngineOf(JSContext *ctx) {
@@ -1698,6 +1873,7 @@ Engine::Engine(
 , _parent(parent->_parent ? parent->_parent : parent.get())
 , _rt(parent->_rt) {
 	_ctx = JS_NewContext(_rt);
+	JS_AddIntrinsicDOMException(_ctx);
 	JS_SetContextOpaque(_ctx, this);
 	_parent->unbudgeted([=] { installGlobals(); });
 }
@@ -1753,7 +1929,79 @@ const QString &Engine::entry() const {
 }
 
 void Engine::interrupt() {
+	if (_parent) {
+		_parent->interrupt();
+		return;
+	}
 	_interrupted = true;
+	WakeInterrupted();
+}
+
+bool Engine::interrupted() const {
+	return _parent ? _parent->interrupted() : _interrupted.load();
+}
+
+void Engine::setGuardKey(uint64 key) {
+	_guardKey = key;
+}
+
+void Engine::limitStart(crl::time allowance) {
+	_allowance = allowance;
+}
+
+void Engine::finishStart() {
+	_allowance = std::nullopt;
+	_busyFrom = 0;
+}
+
+void Engine::setOverloadHandler(Fn<void()> handler) {
+	_overload = std::move(handler);
+}
+
+void Engine::setPausedCheck(Fn<bool()> paused) {
+	_paused = std::move(paused);
+}
+
+void Engine::resume() {
+	for (const auto id : base::take(_overdue)) {
+		const auto i = _timers.find(id);
+		if (i != end(_timers)) {
+			i->second.timer->callOnce(0);
+		}
+	}
+}
+
+void Engine::noteBusy(crl::time duration) {
+	const auto now = crl::now();
+	if (now - _busyFrom > kOverloadWindow) {
+		_busyFrom = now;
+		_busy = 0;
+		_overruns = 0;
+	}
+	_busy += duration;
+	checkOverload();
+}
+
+bool Engine::overran() const {
+	return (_overruns > 0);
+}
+
+void Engine::noteOverrun() {
+	if (_parent) {
+		_parent->noteOverrun();
+		return;
+	}
+	++_overruns;
+	NoteScriptOverrun();
+	checkOverload();
+}
+
+void Engine::checkOverload() {
+	if (_busy < kOverloadBusy && _overruns < kOverloadOverruns) {
+		return;
+	} else if (const auto handler = base::take(_overload)) {
+		handler();
+	}
 }
 
 void Engine::setFaultHandler(Fn<void(JSValueConst)> handler) {
@@ -1780,6 +2028,9 @@ void Engine::log(LogLevel level, QString text, QByteArray values) {
 
 int Engine::Interrupt(JSContext *ctx, void *opaque) {
 	const auto engine = static_cast<Engine*>(opaque);
+	if (engine->_kind == EngineKind::Worker) {
+		WaitWhilePaused(engine->_interrupted);
+	}
 	return (engine->_interrupted
 		|| (engine->_deadline && crl::now() > engine->_deadline)) ? 1 : 0;
 }
@@ -1789,7 +2040,17 @@ void Engine::enter(crl::time budget) {
 		_parent->enter(budget);
 		return;
 	} else if (!_depth++) {
+		if (_kind == EngineKind::Worker) {
+			WaitWhilePaused(_interrupted);
+		}
+		_enteredAt = crl::now();
 		JS_UpdateStackTop(_rt);
+		if (_kind == EngineKind::Script) {
+			_guardOuter = EnterGuardedScript(_guardKey);
+			if (_allowance) {
+				budget = std::min(budget, std::max(*_allowance, crl::time(1)));
+			}
+		}
 		_deadline = (budget && _kind == EngineKind::Script)
 			? (crl::now() + budget)
 			: 0;
@@ -1802,6 +2063,15 @@ void Engine::leave() {
 		return;
 	} else if (!--_depth) {
 		_deadline = 0;
+		const auto spent = crl::now() - _enteredAt;
+		if (_kind == EngineKind::Script) {
+			LeaveGuardedScript(_guardOuter);
+			NoteScriptTime(spent);
+			if (_allowance) {
+				*_allowance -= spent;
+			}
+		}
+		noteBusy(spent);
 	}
 }
 
@@ -1973,7 +2243,7 @@ QString Engine::stringify(JSValueConst value) {
 	}
 	auto size = std::size_t();
 	const auto text = JS_ToCStringLen(_ctx, &size, result);
-	auto string = text ? QString::fromUtf8(text, int(size)) : QString();
+	auto string = text ? LogText(text, size) : QString();
 	if (text) {
 		JS_FreeCString(_ctx, text);
 	}
@@ -1992,6 +2262,9 @@ void Engine::report(const QString &where) {
 	++_errors;
 	auto exception = JS_GetException(_ctx);
 	_lastError = describe(exception);
+	if (JS_IsUncatchableError(exception)) {
+		noteOverrun();
+	}
 	if (_fault) {
 		_fault(exception);
 	} else {
@@ -2089,11 +2362,13 @@ void Engine::drain(bool flush) {
 	const auto started = tail.isEmpty() ? crl::profile_time() : crl::profile();
 	enter(kDrainBudget);
 	const auto bounded = (_kind == EngineKind::Script);
-	for (auto i = 0; i != kMaxJobs; i += bounded ? 1 : 0) {
+	auto i = 0;
+	for (; i != kMaxJobs; i += bounded ? 1 : 0) {
 		if (_interrupted) {
 			break;
 		} else if (_deadline && crl::now() > _deadline) {
 			log(LogLevel::Fault, u"promise jobs took too long"_q);
+			noteOverrun();
 			break;
 		}
 		auto ctx = (JSContext*)nullptr;
@@ -2103,6 +2378,9 @@ void Engine::drain(bool flush) {
 		} else if (result < 0) {
 			report(u"async code"_q);
 		}
+	}
+	if (i == kMaxJobs) {
+		noteOverrun();
 	}
 	leave();
 	if (flush) {
@@ -2172,6 +2450,38 @@ QString Engine::modulesLimit() const {
 	return Inside(_root, folder) ? folder : _root;
 }
 
+std::optional<QByteArray> Engine::strip(
+		const QByteArray &code,
+		const QString &path) {
+	auto result = FindStripped(code);
+	if (!result && _resolving) {
+		_waiting = StripRequest{ .path = path, .code = code };
+		_lastError = u"waiting"_q;
+		return std::nullopt;
+	} else if (!result) {
+		result.emplace();
+		unbudgeted([&] {
+			result->stripped = StripWorker::Shared()->strip(
+				code,
+				path,
+				result->error,
+				kStripNowBudget);
+		});
+	}
+	if (!result->stripped) {
+		_lastError = QFileInfo(path).fileName() + u": "_q + result->error;
+		return std::nullopt;
+	}
+	_sourceLines[path] = ParseSourceMap(
+		result->stripped->code,
+		result->stripped->map);
+	return std::move(result->stripped->code);
+}
+
+const std::optional<StripRequest> &Engine::waiting() const {
+	return _waiting;
+}
+
 std::optional<QByteArray> Engine::transpile(
 		const QByteArray &code,
 		QString &error) {
@@ -2206,10 +2516,17 @@ std::optional<QByteArray> Engine::source(const QString &path) {
 		_lastError = u"can't read "_q + path;
 		return std::nullopt;
 	}
+	if (::Platform::IsMobile() && file.size() > kMaxSourceSize) {
+		_lastError = path + u" is over %1 MB"_q.arg(
+			kMaxSourceSize / (1024 * 1024));
+		return std::nullopt;
+	}
 	const auto code = file.readAll();
 	if (!path.endsWith(u".ts"_q, Qt::CaseInsensitive)
 		&& !path.endsWith(u".mts"_q, Qt::CaseInsensitive)) {
 		return code;
+	} else if (::Platform::IsMobile() && _kind == EngineKind::Script) {
+		return strip(code, path);
 	}
 	if (!_stripper) {
 		_stripper = StripWorker::Shared();
@@ -2481,6 +2798,8 @@ JSModuleDef *Engine::Load(
 }
 
 JSValue Engine::load(QString &error) {
+	_resolving = true;
+	const auto resolved = gsl::finally([&] { _resolving = false; });
 	const auto code = source(_entry);
 	if (!code) {
 		error = _lastError;
@@ -2505,10 +2824,16 @@ JSValue Engine::load(QString &error) {
 	if (JS_ResolveModule(_ctx, compiled) < 0) {
 		JS_FreeValue(_ctx, compiled);
 		leave();
+		if (_waiting) {
+			JS_FreeValue(_ctx, JS_GetException(_ctx));
+			error = _lastError;
+			return JS_UNDEFINED;
+		}
 		report(u"loading"_q);
 		error = _lastError;
 		return JS_UNDEFINED;
 	}
+	_resolving = false;
 	auto promise = JS_EvalFunction(_ctx, compiled);
 	leave();
 	if (JS_IsException(promise)) {
@@ -2559,7 +2884,7 @@ JSValue Engine::Console(
 	}
 	auto size = std::size_t();
 	const auto text = JS_ToCStringLen(ctx, &size, result);
-	auto line = text ? QString::fromUtf8(text, int(size)) : QString();
+	auto line = text ? LogText(text, size) : QString();
 	if (text) {
 		JS_FreeCString(ctx, text);
 	}
@@ -2577,7 +2902,9 @@ JSValue Engine::Console(
 		if (JS_IsException(json)) {
 			JS_FreeValue(ctx, JS_GetException(ctx));
 		} else if (const auto data = JS_ToCStringLen(ctx, &size, json)) {
-			values = QByteArray(data, int(size));
+			if (size <= kMaxLogValues) {
+				values = QByteArray(data, int(size));
+			}
 			JS_FreeCString(ctx, data);
 		}
 		JS_FreeValue(ctx, json);
@@ -2612,6 +2939,7 @@ JSValue Engine::SetTimer(
 	const auto ms = std::max(
 		crl::time(delay > 0 ? delay : 0),
 		repeat ? kMinInterval : crl::time(0));
+	timer.period = ms;
 	if (repeat) {
 		timer.timer->callEach(ms);
 	} else {
@@ -2646,6 +2974,15 @@ void Engine::fire(int id) {
 	const auto i = _timers.find(id);
 	if (i == end(_timers)) {
 		return;
+	} else if (_paused && _paused()) {
+		i->second.timer->cancel();
+		_overdue.push_back(id);
+		return;
+	} else if (const auto wait = ScriptTimeWait()) {
+		i->second.timer->callOnce(wait);
+		return;
+	} else if (i->second.repeat && !i->second.timer->isActive()) {
+		i->second.timer->callEach(i->second.period);
 	}
 	auto function = JS_DupValue(_ctx, i->second.function);
 	if (!i->second.repeat) {

@@ -1,10 +1,15 @@
 #pragma once
 
+#include "base/platform/base_platform_info.h"
 #include "tele/scripting/tele_script_engine.h"
 
 #include <string_view>
 
 namespace Tele::Scripting {
+
+inline constexpr auto kReadLimit = qint64(::Platform::IsMobile() ? 64 : 256)
+	* 1024
+	* 1024;
 
 void AddFsNatives(JSContext *ctx, JSValueConst natives);
 [[nodiscard]] std::string_view FsTypings();

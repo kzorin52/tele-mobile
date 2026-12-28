@@ -257,6 +257,7 @@ private:
 	void updateMainSectionShown();
 	void updateDialogsWidthAnimated();
 	[[nodiscard]] Window::AbstractSectionWidget *firstColumn() const;
+	void setupPhoneBack();
 	void showFirstColumn(
 		Window::SlideDirection direction,
 		const Window::SectionSlideParams &params);

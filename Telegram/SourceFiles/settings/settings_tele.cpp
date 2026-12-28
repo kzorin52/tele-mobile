@@ -22,9 +22,9 @@
 #include "settings/sections/settings_main.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
-#ifdef Q_OS_IOS
-#include "platform/ios/media_picker_ios.h"
-#endif // Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/platform_media_picker.h"
+#endif // DESKTOP_APP_MOBILE
 #include "tele/mobile/mobile_settings.h"
 #include "tele/mobile/mobile_shell.h"
 #include "tele/scripting/tele_script_manager.h"
@@ -1278,7 +1278,7 @@ void AddUpdates(SectionBuilder &builder) {
 		return;
 	}
 	builder.addSkip();
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		builder.addDividerText(rpl::single(BuildText()));
 		return;
 	}
@@ -1501,7 +1501,7 @@ void AddMessageMenu(SectionBuilder &builder) {
 		}
 	}
 	for (const auto kind : ::Tele::MenuKinds()) {
-		if (Platform::IsIOS() && kind == ::Tele::MenuKind::Tray) {
+		if (Platform::IsMobile() && kind == ::Tele::MenuKind::Tray) {
 			continue;
 		}
 		const auto &info = ::Tele::LookupMenu(kind);
@@ -2937,7 +2937,9 @@ void AddIconButton(
 		});
 		SetupLink(button, option.id());
 	}
-	AddAbout(builder, option.id(), description);
+	if constexpr (!Platform::IsMobile()) {
+		AddAbout(builder, option.id(), description);
+	}
 }
 
 void AddAppIcons(SectionBuilder &builder) {
@@ -2959,15 +2961,20 @@ void AddAppIcons(SectionBuilder &builder) {
 				::Tele::Lower(u"Choose from tele's icons..."_q),
 				[=] { controller->show(Box(::Tele::AppIconBox)); },
 				&st::menuIconPalette);
-			menu->addAction(::Tele::Lower(u"Choose an image..."_q), [=] {
-				ChooseIconFile(controller, Slot::App);
-			}, &st::menuIconPhoto);
+			if constexpr (!Platform::IsMobile()) {
+				menu->addAction(::Tele::Lower(u"Choose an image..."_q), [=] {
+					ChooseIconFile(controller, Slot::App);
+				}, &st::menuIconPhoto);
+			}
 			if (!::Tele::AppIcon().isEmpty()) {
 				menu->addAction(::Tele::Lower(u"Reset to default"_q), [] {
 					::Tele::ResetIcon(Slot::App);
 				}, &st::menuIconRestore);
 			}
 		});
+	if constexpr (Platform::IsMobile()) {
+		return;
+	}
 	AddIconButton(
 		builder,
 		::Tele::kOptionTrayIcon,
@@ -3058,7 +3065,7 @@ void AddPlaybackVolumes(SectionBuilder &builder) {
 
 void FillInterface(SectionBuilder &builder) {
 	AddSkip(builder);
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		AddGroupTitle(builder, u"Title bar"_q);
 		AddTitle(builder);
 		if (::Tele::RoundedWindowCornersSupported()) {
@@ -3068,10 +3075,10 @@ void FillInterface(SectionBuilder &builder) {
 				{ u"round"_q, u"radius"_q, u"frame"_q });
 		}
 		AddGroupDivider(builder);
-		AddGroupTitle(builder, u"App icon"_q);
-		AddAppIcons(builder);
-		AddGroupDivider(builder);
 	}
+	AddGroupTitle(builder, u"App icon"_q);
+	AddAppIcons(builder);
+	AddGroupDivider(builder);
 	AddGroupTitle(builder, u"Avatars"_q);
 	AddButtonChoice(
 		builder,
@@ -3145,16 +3152,18 @@ void FillInterface(SectionBuilder &builder) {
 		::Tele::kOptionSmoothScroll,
 		{ u"wheel"_q, u"mouse"_q, u"animation"_q, u"scroll"_q });
 	AddGroupDivider(builder);
-	AddGroupTitle(builder, u"Media viewer"_q);
-	AddOptionToggle(
-		builder,
-		::Tele::kOptionScrollZoom,
-		{ u"trackpad"_q, u"touchpad"_q, u"wheel"_q, u"photo"_q });
-	AddOptionToggle(
-		builder,
-		::Tele::kOptionViewerMouseBack,
-		{ u"mouse 4"_q, u"side button"_q, u"photo"_q, u"video"_q });
-	AddGroupDivider(builder);
+	if constexpr (!Platform::IsMobile()) {
+		AddGroupTitle(builder, u"Media viewer"_q);
+		AddOptionToggle(
+			builder,
+			::Tele::kOptionScrollZoom,
+			{ u"trackpad"_q, u"touchpad"_q, u"wheel"_q, u"photo"_q });
+		AddOptionToggle(
+			builder,
+			::Tele::kOptionViewerMouseBack,
+			{ u"mouse 4"_q, u"side button"_q, u"photo"_q, u"video"_q });
+		AddGroupDivider(builder);
+	}
 	AddGroupTitle(builder, u"Playback"_q);
 	AddPlaybackVolumes(builder);
 	AddOptionToggle(
@@ -3277,11 +3286,9 @@ void FillChats(SectionBuilder &builder) {
 				::Tele::kOptionNoGestures);
 		});
 	AddGroupDivider(builder);
-	if constexpr (!Platform::IsIOS()) {
-		AddGroupTitle(builder, u"Call buttons"_q);
-		AddCallButtons(builder);
-		AddGroupDivider(builder);
-	}
+	AddGroupTitle(builder, u"Call buttons"_q);
+	AddCallButtons(builder);
+	AddGroupDivider(builder);
 	AddGroupTitle(builder, u"Similar channels"_q);
 	AddOptionToggle(
 		builder,
@@ -3969,7 +3976,7 @@ void FillSending(SectionBuilder &builder) {
 		builder,
 		::Tele::kOptionDraftsMenu,
 		{ u"save"_q, u"discarded"_q });
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		AddGroupDivider(builder);
 		AddGroupTitle(builder, u"Downloads"_q);
 		AddOptionToggle(
@@ -4520,13 +4527,13 @@ void FillBots(SectionBuilder &builder) {
 void OpenFolder(
 		not_null<Window::SessionController*> controller,
 		const QString &path) {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	if (const auto files = ::Tele::DebugLogsToShare(); !files.isEmpty()) {
 		Platform::MediaPicker::Share(files);
-#else // Q_OS_IOS
+#else // DESKTOP_APP_MOBILE
 	if (QDir(path).exists()) {
 		QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	} else {
 		controller->showToast(::Tele::Lower(
 			u"There are no debug logs yet, turn them on first."_q));
@@ -4779,12 +4786,10 @@ void FillDebug(SectionBuilder &builder) {
 		::Tele::kOptionScrollStats,
 		{ u"fps"_q, u"frame rate"_q, u"smooth scroll"_q, u"wheel"_q });
 	AddGroupDivider(builder);
-	if constexpr (!Platform::IsIOS()) {
-		AddGroupTitle(builder, u"MTProto"_q);
-		AddMtpInspector(builder);
-		AddMtpConsole(builder);
-		AddGroupDivider(builder);
-	}
+	AddGroupTitle(builder, u"MTProto"_q);
+	AddMtpInspector(builder);
+	AddMtpConsole(builder);
+	AddGroupDivider(builder);
 	AddGroupTitle(builder, u"Fonts"_q);
 	AddOptionToggle(
 		builder,
@@ -4994,9 +4999,7 @@ void FillRoot(SectionBuilder &builder) {
 				SetupCopyLink(button, category.id, QString());
 			}
 		}
-		if constexpr (!Platform::IsIOS()) {
-			AddScripts(builder);
-		}
+		AddScripts(builder);
 	}
 	AddGroupDivider(builder);
 	AddGroupTitle(builder, u"Server"_q);

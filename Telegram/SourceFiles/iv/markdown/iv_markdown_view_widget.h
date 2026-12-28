@@ -44,6 +44,9 @@ class MarkdownDocumentWidget final
 	, public MediaBlockHost
 	, public Ui::AbstractTooltipShower {
 public:
+	[[nodiscard]] bool takeScrollTouch(
+		not_null<QWidget*> scroll,
+		not_null<QTouchEvent*> e);
 	explicit MarkdownDocumentWidget(QWidget *parent);
 	~MarkdownDocumentWidget() override;
 
@@ -210,6 +213,7 @@ private:
 	bool _articlePainted = false;
 	bool _mediaCreationRetried = false;
 	bool _activeTouchHorizontalScroll = false;
+	bool _cancellingScrollTouch = false;
 	std::optional<QPoint> _pendingTouchHorizontalScrollPoint;
 
 };

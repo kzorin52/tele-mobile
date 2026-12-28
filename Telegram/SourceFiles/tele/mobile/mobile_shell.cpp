@@ -1,5 +1,6 @@
 #include "tele/mobile/mobile_shell.h"
 
+#include "base/basic_types.h"
 #include "core/application.h"
 #include "data/data_forum_topic.h"
 #include "data/data_saved_sublist.h"
@@ -15,11 +16,18 @@
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
 
+#include <QtWidgets/QApplication>
+
 namespace Tele::Mobile {
 namespace {
 
 constexpr auto kPhoneWidth = 440;
 constexpr auto kPhoneHeight = 956;
+
+[[nodiscard]] QPointer<QWidget> &LastInput() {
+	static auto result = QPointer<QWidget>();
+	return result;
+}
 
 [[nodiscard]] std::shared_ptr<Info::Memento> SharedMediaMemento(
 		const Window::SeparateId &id) {
@@ -49,6 +57,23 @@ QRect InitialGeometry(QRect geometry) {
 
 bool SkipAutoFocus(bool focused) {
 	return Enabled() && !focused;
+}
+
+void RememberInput() {
+	const auto focused = Enabled() ? QApplication::focusWidget() : nullptr;
+	LastInput() = (focused
+		&& focused->testAttribute(Qt::WA_InputMethodEnabled))
+		? focused
+		: nullptr;
+}
+
+bool RestoreInput() {
+	const auto input = base::take(LastInput());
+	if (!input || !input->isVisible() || !input->isEnabled()) {
+		return false;
+	}
+	input->setFocus();
+	return true;
 }
 
 bool ShowInSameWindow(

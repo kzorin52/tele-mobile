@@ -1,6 +1,5 @@
 #include "tele/tele_notices_section.h"
 
-#include "base/platform/base_platform_info.h"
 #include "base/timer.h"
 #include "base/unixtime.h"
 #include "core/click_handler_types.h"
@@ -607,9 +606,7 @@ void Entry::activate() {
 			base::duplicate(_notice.value)));
 		_controller->showToast(Lower(u"Copied to clipboard."_q));
 	} else if (_notice.kind == NoticeKind::Money) {
-		if (!Platform::IsIOS()) {
-			Wallet::ShowWallet(&_controller->session());
-		}
+		Wallet::ShowWallet(&_controller->session());
 	} else if (_notice.kind == NoticeKind::Mention && _notice.peer) {
 		ShowMentionNotice(_controller, _notice);
 	} else if (_notice.peer) {

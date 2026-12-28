@@ -651,6 +651,8 @@ public:
 		const QString &text);
 	void unregisterMessageSentData(uint64 randomId);
 	[[nodiscard]] SentData messageSentData(uint64 randomId) const;
+	[[nodiscard]] auto unconfirmedTexts() const
+		-> std::vector<not_null<HistoryItem*>>;
 
 	void photoLoadSettingsChanged();
 	void documentLoadSettingsChanged();

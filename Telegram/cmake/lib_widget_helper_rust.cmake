@@ -29,7 +29,9 @@ if (NOT TDESKTOP_CARGO)
 endif()
 
 set(widget_helper_rust_out ${CMAKE_BINARY_DIR}/widget_helper_rust)
-if (WIN32)
+if (DESKTOP_APP_IOS)
+    include(${CMAKE_CURRENT_LIST_DIR}/lib_widget_helper_ios.cmake)
+elseif (WIN32)
     # The win7 targets' std imports what the helper's delay loads and lockdown already answer.
     if (build_winarm)
         set(widget_helper_rust_target aarch64-pc-windows-msvc)
@@ -89,6 +91,7 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E touch ${widget_helper_rust_stamp}
     DEPENDS
         ${widget_helper_rust_script}
+        ${widget_helper_rust_extra}
         ${TDESKTOP_CARGO}
         ${widget_helper_rust_loc}/Cargo.lock
         ${widget_helper_rust_manifests}

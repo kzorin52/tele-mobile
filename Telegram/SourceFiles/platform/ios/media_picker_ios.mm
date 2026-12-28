@@ -5,9 +5,11 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
-#include "platform/ios/media_picker_ios.h"
+#include "platform/platform_media_picker.h"
 
 #include "base/platform/ios/base_utilities_ios.h"
+#include "core/application.h"
+#include "platform/ios/pasteboard_ios.h"
 #include "platform/platform_specific.h"
 
 #include <AVFoundation/AVFoundation.h>
@@ -32,6 +34,7 @@ constexpr auto kConvertTotal = int64_t(1000);
 constexpr auto kConvertUpdateInterval = crl::time(200);
 constexpr auto kVideoDurationLimit = NSTimeInterval(3600);
 constexpr auto kJpegQuality = 0.92;
+constexpr auto kInboxFresh = NSTimeInterval(60);
 
 NSString * const kTemporaryFolder = @"tele-files";
 char OwnerKey = 0;
@@ -39,6 +42,43 @@ char OwnerKey = 0;
 [[nodiscard]] NSString *TemporaryRoot() {
 	return [NSTemporaryDirectory()
 		stringByAppendingPathComponent:kTemporaryFolder];
+}
+
+void ClearTemporary() {
+	static auto Cleared = false;
+	if (std::exchange(Cleared, true)) {
+		return;
+	}
+	@autoreleasepool {
+
+	NSFileManager *manager = [NSFileManager defaultManager];
+	NSString *root = TemporaryRoot();
+	[manager
+		moveItemAtPath:root
+		toPath:[root stringByAppendingPathExtension:
+			[NSUUID UUID].UUIDString]
+		error:nil];
+	NSDate *fresh = [NSDate dateWithTimeIntervalSinceNow:-kInboxFresh];
+	NSMutableArray<NSString*> *old = [NSMutableArray array];
+	for (NSString *name in [manager
+			contentsOfDirectoryAtPath:NSTemporaryDirectory()
+			error:nil]) {
+		NSString *path = [NSTemporaryDirectory()
+			stringByAppendingPathComponent:name];
+		const auto inbox = [name hasSuffix:@"-Inbox"]
+			&& ([[manager attributesOfItemAtPath:path error:nil]
+				.fileModificationDate compare:fresh] == NSOrderedAscending);
+		if (inbox || [name hasPrefix:kTemporaryFolder]) {
+			[old addObject:path];
+		}
+	}
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		for (NSString *path in old) {
+			[[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+		}
+	});
+
+	}
 }
 
 [[nodiscard]] NSURL *CreateFolder() {
@@ -56,31 +96,38 @@ char OwnerKey = 0;
 	return [NSURL fileURLWithPath:path isDirectory:YES];
 }
 
-[[nodiscard]] UIViewController *TopController() {
-	UIWindow *window = nil;
+[[nodiscard]] UIWindow *ActiveWindow() {
+	UIWindow *result = nil;
 	for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
 		if (![scene isKindOfClass:[UIWindowScene class]]) {
 			continue;
 		}
-		UIWindow *key = ((UIWindowScene*)scene).keyWindow;
-		if (!key) {
+		UIWindow *window = ((UIWindowScene*)scene).keyWindow;
+		if (!window) {
 			continue;
+		} else if (scene.activationState
+			== UISceneActivationStateForegroundActive) {
+			return window;
 		}
-		window = key;
-		if (scene.activationState == UISceneActivationStateForegroundActive) {
-			break;
-		}
+		result = window;
 	}
-	UIViewController *result = window.rootViewController;
+	return result;
+}
+
+[[nodiscard]] UIViewController *TopViewController() {
+	UIViewController *result = ActiveWindow().rootViewController;
 	while (result.presentedViewController
-		&& !result.presentedViewController.beingDismissed) {
+		&& !result.presentedViewController.isBeingDismissed) {
 		result = result.presentedViewController;
 	}
 	return result;
 }
 
 void Present(UIViewController *controller) {
-	UIViewController *parent = TopController();
+	if (Core::App().passcodeLocked()) {
+		return;
+	}
+	UIViewController *parent = TopViewController();
 	UIView *view = parent.view;
 	if (UIPopoverPresentationController *popover
 			= controller.popoverPresentationController) {
@@ -819,6 +866,7 @@ void SaveToPhotos(const QString &path, bool video, Fn<void(bool)> done) {
 }
 
 QString CreateTemporaryFolder() {
+	ClearTemporary();
 	@autoreleasepool {
 
 	return NS2QString(CreateFolder().path) + '/';
@@ -826,33 +874,9 @@ QString CreateTemporaryFolder() {
 	}
 }
 
-void ClearTemporary() {
-	@autoreleasepool {
-
-	NSFileManager *manager = [NSFileManager defaultManager];
-	NSString *root = TemporaryRoot();
-	[manager
-		moveItemAtPath:root
-		toPath:[root stringByAppendingPathExtension:
-			[NSUUID UUID].UUIDString]
-		error:nil];
-	NSMutableArray<NSString*> *old = [NSMutableArray array];
-	for (NSString *name in [manager
-			contentsOfDirectoryAtPath:NSTemporaryDirectory()
-			error:nil]) {
-		if ([name hasPrefix:kTemporaryFolder]
-			|| [name hasSuffix:@"-Inbox"]) {
-			[old addObject:[NSTemporaryDirectory()
-				stringByAppendingPathComponent:name]];
-		}
-	}
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-		for (NSString *path in old) {
-			[[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-		}
-	});
-
-	}
+void Start() {
+	RegisterPasteboardImages();
+	ClearTemporary();
 }
 
 } // namespace Platform::MediaPicker

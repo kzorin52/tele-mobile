@@ -21,8 +21,8 @@ class MainWindow;
 #include "platform/win/main_window_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WIN
 #include "platform/mac/main_window_mac.h"
-#elif defined Q_OS_IOS // Q_OS_WIN || Q_OS_MACOS
-#include "platform/ios/main_window_ios.h"
-#else // Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#elif defined DESKTOP_APP_MOBILE // Q_OS_WIN || Q_OS_MACOS
+#include "platform/mobile/main_window_mobile.h"
+#else // Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE
 #include "platform/linux/main_window_linux.h"
-#endif // else Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
+#endif // else Q_OS_WIN || Q_OS_MACOS || DESKTOP_APP_MOBILE

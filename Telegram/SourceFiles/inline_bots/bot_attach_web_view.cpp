@@ -11,7 +11,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_common.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"
-#include "base/platform/base_platform_info.h"
 #include "base/base_file_utilities.h"
 #include "base/call_delayed.h"
 #include "base/qthelp_regex.h"
@@ -70,10 +69,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_premium.h"
 #include "storage/storage_account.h"
 #include "tele/mobile/mobile_media_ui.h"
-#include "tele/mobile/mobile_web_apps.h"
-#ifdef Q_OS_IOS
-#include "platform/ios/media_picker_ios.h"
-#endif // Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/platform_media_picker.h"
+#include "tele/mobile/web_app_device_mobile.h"
+#endif // DESKTOP_APP_MOBILE
 #include "tele/scripting/tele_script_miniapps.h"
 #include "tele/tele_options.h"
 #include "tele/tele_support_app.h"
@@ -970,6 +969,9 @@ WebViewInstance::~WebViewInstance() {
 	Tele::Scripting::WebAppClosed(this);
 	_api.request(base::take(_requestId)).cancel();
 	_api.request(base::take(_prolongId)).cancel();
+#ifdef DESKTOP_APP_MOBILE
+	_device = nullptr;
+#endif // DESKTOP_APP_MOBILE
 	base::take(_panel);
 }
 
@@ -2531,6 +2533,22 @@ void WebViewInstance::botClose() {
 	crl::on_main(this, [=] { close(); });
 }
 
+bool WebViewInstance::botDeviceCommand(
+		const QString &command,
+		const QJsonObject &args,
+		Fn<void(QString event, QJsonObject data)> reply) {
+#ifdef DESKTOP_APP_MOBILE
+	if (!_device) {
+		_device = std::make_unique<Tele::Mobile::WebAppDevice>(_bot, [=] {
+			return uiShow();
+		});
+	}
+	return _device->handle(command, args, std::move(reply));
+#else // DESKTOP_APP_MOBILE
+	return false;
+#endif // DESKTOP_APP_MOBILE
+}
+
 void WebViewInstance::botClientEvent(
 		const QString &name,
 		const QJsonObject &data) {
@@ -2744,9 +2762,7 @@ void AttachWebView::closeAll() {
 }
 
 void AttachWebView::loadPopularAppBots() {
-	if (Platform::IsIOS()
-		|| _popularAppBotsLoaded.current()
-		|| _popularAppBotsRequestId) {
+	if (_popularAppBotsLoaded.current() || _popularAppBotsRequestId) {
 		return;
 	}
 	_popularAppBotsRequestId = _session->api().request(
@@ -2786,12 +2802,6 @@ void AttachWebView::cancel() {
 }
 
 void AttachWebView::requestBots(Fn<void()> callback) {
-	if (Platform::IsIOS()) {
-		if (callback) {
-			callback();
-		}
-		return;
-	}
 	if (callback) {
 		_botsRequestCallbacks.push_back(std::move(callback));
 	}
@@ -2940,9 +2950,6 @@ void AttachWebView::resolveUsername(
 
 void AttachWebView::open(WebViewDescriptor &&descriptor) {
 	if (Core::App().passcodeLocked()) {
-		return;
-	} else if (Platform::IsIOS()) {
-		Tele::Mobile::OpenWebAppExternally(descriptor);
 		return;
 	}
 	for (const auto &instance : _instances) {
@@ -3173,14 +3180,14 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 			Tele::Mobile::PreferMediaSource(MediaSource::Library);
 			attach(true);
 		}, &st::menuIconPhoto);
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		if (Platform::MediaPicker::CameraAvailable()) {
 			raw->addAction(tr::lng_attach_camera(tr::now), [=] {
 				Tele::Mobile::PreferMediaSource(MediaSource::Camera);
 				attach(true);
 			}, &st::menuIconCamera);
 		}
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	}
 	const auto fileTypes = ChatRestriction::SendVideos
 		| ChatRestriction::SendGifs

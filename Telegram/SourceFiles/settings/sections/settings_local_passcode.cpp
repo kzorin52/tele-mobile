@@ -1618,8 +1618,8 @@ void BuildManageContent(
 					systemUnlockContent,
 					(Platform::IsWindows()
 						? tr::lng_settings_use_winhello()
-						: Platform::IsIOS()
-						? Tele::Mobile::FaceIdUnlock()
+						: Platform::IsMobile()
+						? Tele::Mobile::BiometricsUnlock()
 						: (type == UnlockType::Biometrics)
 						? tr::lng_settings_use_touchid()
 						: (type == UnlockType::Companion)
@@ -1628,7 +1628,7 @@ void BuildManageContent(
 					st::settingsButton,
 					{ Platform::IsWindows()
 						? &st::menuIconWinHello
-						: Platform::IsIOS()
+						: Platform::IsMobile()
 						? &st::menuIconSystemPwd
 						: (type == UnlockType::Biometrics)
 						? &st::menuIconTouchID
@@ -1660,8 +1660,8 @@ void BuildManageContent(
 					systemUnlockContent,
 					(Platform::IsWindows()
 						? tr::lng_settings_use_winhello_about()
-						: Platform::IsIOS()
-						? Tele::Mobile::FaceIdUnlockAbout()
+						: Platform::IsMobile()
+						? Tele::Mobile::BiometricsUnlockAbout()
 						: (type == UnlockType::Biometrics)
 						? tr::lng_settings_use_touchid_about()
 						: (type == UnlockType::Companion)

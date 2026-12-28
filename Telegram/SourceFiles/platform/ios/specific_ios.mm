@@ -5,19 +5,13 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
-#include "platform/ios/specific_ios.h"
+#include "platform/platform_specific.h"
 
 #include "base/platform/ios/base_utilities_ios.h"
-#include "base/qt_signal_producer.h"
 #include "core/version.h"
 #include "data/data_location.h"
-#include "window/main_window.h"
-
-#include <QtGui/QGuiApplication>
 
 #include <sys/sysctl.h>
-#include <sys/un.h>
-#include <unistd.h>
 
 #include <AVFAudio/AVFAudio.h>
 #include <AVFoundation/AVFoundation.h>
@@ -25,8 +19,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Platform {
 namespace {
-
-constexpr auto kSocketPathLimit = int(sizeof(sockaddr_un::sun_path)) - 1;
 
 void OpenApplicationSettings() {
 	[[UIApplication sharedApplication]
@@ -36,29 +28,6 @@ void OpenApplicationSettings() {
 }
 
 } // namespace
-
-void start() {
-}
-
-void finish() {
-}
-
-QString SingleInstanceLocalServerName(const QString &hash) {
-	@autoreleasepool {
-		const auto local = NS2QString(NSTemporaryDirectory()) + hash.left(4);
-		return (QFile::encodeName(local).size() <= kSocketPathLimit)
-			? local
-			: (u"/tmp/"_q + hash + '-' + cGUIDStr());
-	}
-}
-
-bool LocalSocketPeerAllowed(qintptr descriptor) {
-	auto uid = uid_t();
-	auto gid = gid_t();
-	return (descriptor >= 0)
-		&& !getpeereid(int(descriptor), &uid, &gid)
-		&& (uid == geteuid());
-}
 
 PermissionStatus GetPermissionStatus(PermissionType type) {
 	switch (type) {
@@ -119,24 +88,8 @@ bool OpenSystemSettings(SystemSettingsType type) {
 	return true;
 }
 
-rpl::producer<bool> ApplicationHiddenValue() {
-	return rpl::single(
-		QGuiApplication::applicationState()
-	) | rpl::then(base::qt_signal_producer(
-		qGuiApp,
-		&QGuiApplication::applicationStateChanged
-	)) | rpl::map([](Qt::ApplicationState state) {
-		return (state == Qt::ApplicationSuspended)
-			|| (state == Qt::ApplicationHidden);
-	}) | rpl::distinct_until_changed();
-}
-
 int64 ClipboardChangeCount() {
 	return [[UIPasteboard generalPasteboard] changeCount];
-}
-
-QImage DefaultApplicationIcon() {
-	return Window::Logo();
 }
 
 void LaunchMaps(const Data::LocationPoint &point, Fn<void()> fail) {

@@ -1284,6 +1284,19 @@ int Histories::sendPreparedMessage(
 	});
 }
 
+bool Histories::hasUnconfirmedMessages() const {
+	for (const auto &[history, state] : _states) {
+		for (const auto &[id, request] : state.sent) {
+			if (request.type == RequestType::Send) {
+				return true;
+			}
+		}
+	}
+	return ranges::any_of(_map, [](const auto &pair) {
+		return pair.second->latestSendingMessage() != nullptr;
+	});
+}
+
 void Histories::checkTopicCreated(FullMsgId rootId, MsgId realRoot) {
 	const auto i = _creatingTopics.find(rootId);
 	if (i != end(_creatingTopics)) {

@@ -525,7 +525,7 @@ void AddSelectText(MenuInfo &menu) {
 		}, .contexts = kMedia },
 		{ .key = u"show_in_folder"_q, .phrases = {
 			P([](int) {
-				return ::Platform::IsIOS()
+				return ::Platform::IsMobile()
 					? Mobile::ShowInFolderText()
 					: tr::lng_context_show_in_folder(tr::now);
 			},
@@ -1602,6 +1602,16 @@ void AddSelectText(MenuInfo &menu) {
 		"cut,copy,paste,delete,|,"
 		"select_all,|,"
 		"formatting"_q;
+	if (Mobile::Enabled()) {
+		result.items.push_back({ .key = u"select"_q, .phrases = {
+			Named("select-word", [](int) { return Lower(u"Select"_q); }),
+		}, .contexts = kFieldText });
+		const auto all = u"select_all"_q;
+		const auto both = u"select,select_all"_q;
+		result.defaults.replace(all, both);
+		result.upstream.replace(all, both);
+		result.minimal.replace(all, both);
+	}
 	result.power = result.defaults;
 	return result;
 }
@@ -1822,6 +1832,16 @@ const MenuItemInfo *LookupMenuItem(MenuKind kind, const QString &key) {
 	const auto &items = LookupMenu(kind).items;
 	const auto i = ranges::find(items, key, &MenuItemInfo::key);
 	return (i != end(items)) ? &*i : nullptr;
+}
+
+QString MenuSubmenuTitle(const QString &title) {
+	const auto known = {
+		u"Submenu"_q,
+		u"For me"_q,
+		u"Tools"_q,
+		u"Drafts"_q,
+	};
+	return ranges::contains(known, title) ? Lower(title) : LowerOnly(title);
 }
 
 QString MenuItemLabel(const MenuItemInfo &item) {

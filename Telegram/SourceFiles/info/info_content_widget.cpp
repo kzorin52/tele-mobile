@@ -572,6 +572,11 @@ void ContentWidget::setSwipeInterceptor(SwipeInterceptor interceptor) {
 	_swipeInterceptor = std::move(interceptor);
 }
 
+void ContentWidget::setSwipeHandoff(Ui::Controls::SwipeHandoff handoff) {
+	_swipeHandoff = std::move(handoff);
+	setupSwipeHandler(_innerWrap);
+}
+
 void ContentWidget::setupSwipeHandler(not_null<Ui::RpWidget*> widget) {
 	_swipeHandlerLifetime.destroy();
 
@@ -644,6 +649,7 @@ void ContentWidget::setupSwipeHandler(not_null<Ui::RpWidget*> widget) {
 		.scroll = _scroll.data(),
 		.update = std::move(update),
 		.init = std::move(init),
+		.handoff = _swipeHandoff,
 		.onLifetime = &_swipeHandlerLifetime,
 	});
 }

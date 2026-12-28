@@ -12,32 +12,6 @@ add_library(tdesktop::lib_tgcalls ALIAS lib_tgcalls)
 set(tgcalls_dir ${third_party_loc}/tgcalls)
 set(tgcalls_loc ${tgcalls_dir}/tgcalls)
 
-if (DESKTOP_APP_IOS)
-    nice_target_sources(lib_tgcalls ${tgcalls_loc}
-    PRIVATE
-        Instance.cpp
-        Instance.h
-        desktop_capturer/DesktopCaptureSource.cpp
-        desktop_capturer/DesktopCaptureSource.h
-    )
-    nice_target_sources(lib_tgcalls ${src_loc}
-    PRIVATE
-        calls/platform/ios/calls_tgcalls_ios.cpp
-    )
-    target_compile_definitions(lib_tgcalls
-    PUBLIC
-        TGCALLS_USE_STD_OPTIONAL
-    )
-    target_include_directories(lib_tgcalls
-    PUBLIC
-        ${tgcalls_dir}
-    )
-    remove_target_sources(Telegram ${src_loc}
-        calls/group/calls_group_engine.cpp
-    )
-    return()
-endif()
-
 nice_target_sources(lib_tgcalls ${tgcalls_loc}
 PRIVATE
     Instance.cpp
@@ -270,6 +244,100 @@ PRIVATE
     BroadcastMedia/BroadcastMediaIO.h
 )
 
+if (DESKTOP_APP_IOS)
+    set(tgcalls_ios_sources
+        AudioDeviceModuleIOS.h
+        Av1VideoToolboxDecoder.cpp
+        Av1VideoToolboxDecoder.h
+        CameraFrameRotation.h
+        CustomExternalCapturer.h
+        CustomExternalCapturer.mm
+        CustomSimulcastEncoderAdapter.cpp
+        CustomSimulcastEncoderAdapter.h
+        DarwinInterface.h
+        DarwinInterface.mm
+        DarwinVideoSource.h
+        DarwinVideoSource.mm
+        h265_nalu_rewriter.cc
+        h265_nalu_rewriter.h
+        objc_video_decoder_factory.h
+        objc_video_decoder_factory.mm
+        objc_video_encoder_factory.h
+        objc_video_encoder_factory.mm
+        RTCCodecSpecificInfoH265+Private.h
+        RTCCodecSpecificInfoH265.h
+        RTCCodecSpecificInfoH265.mm
+        RTCH265ProfileLevelId.h
+        RTCH265ProfileLevelId.mm
+        TGRTCCVPixelBuffer.h
+        TGRTCCVPixelBuffer.mm
+        TGRTCDefaultVideoDecoderFactory.h
+        TGRTCDefaultVideoDecoderFactory.mm
+        TGRTCDefaultVideoEncoderFactory.h
+        TGRTCDefaultVideoEncoderFactory.mm
+        TGRTCVideoDecoderAV1.h
+        TGRTCVideoDecoderAV1.mm
+        TGRTCVideoDecoderH264.h
+        TGRTCVideoDecoderH264.mm
+        TGRTCVideoDecoderH265.h
+        TGRTCVideoDecoderH265.mm
+        TGRTCVideoEncoderH264.h
+        TGRTCVideoEncoderH264.mm
+        TGRTCVideoEncoderH265.h
+        TGRTCVideoEncoderH265.mm
+        VideoCameraCapturer.h
+        VideoCameraCapturer.mm
+        VideoCapturerInterfaceImpl.h
+        VideoCapturerInterfaceImpl.mm
+        VideoCaptureView.h
+        VideoCaptureView.mm
+
+        iOS/CallAudioTone.h
+        iOS/CallPlayoutRecorder.cpp
+        iOS/CallPlayoutRecorder.h
+        iOS/RTCAudioSession.h
+        iOS/RTCAudioSession.mm
+        iOS/RTCAudioSession+Private.h
+        iOS/RTCAudioSessionConfiguration.h
+        iOS/RTCAudioSessionConfiguration.mm
+        iOS/RTCNativeAudioSessionDelegateAdapter.h
+        iOS/RTCNativeAudioSessionDelegateAdapter.mm
+        iOS/tgcalls_audio_device_ios.h
+        iOS/tgcalls_audio_device_ios.mm
+        iOS/tgcalls_audio_device_module_ios.h
+        iOS/tgcalls_audio_device_module_ios.mm
+        iOS/tgcalls_voice_processing_audio_unit.h
+        iOS/tgcalls_voice_processing_audio_unit.mm
+    )
+    list(TRANSFORM tgcalls_ios_sources PREPEND ${tgcalls_loc}/platform/darwin/)
+    target_sources(lib_tgcalls PRIVATE ${tgcalls_ios_sources})
+    set_source_files_properties(${tgcalls_ios_sources}
+    PROPERTIES
+        HEADER_FILE_ONLY FALSE
+    )
+    nice_target_sources(lib_tgcalls ${src_loc}
+    PRIVATE
+        calls/platform/ios/calls_media_ios.mm
+    )
+    set_source_files_properties(
+        ${tgcalls_loc}/platform/darwin/DarwinInterface.mm
+    PROPERTIES
+        COMPILE_DEFINITIONS CreatePlatformInterface=CreateDarwinInterface
+    )
+    target_include_directories(lib_tgcalls
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/lib_webrtc
+    )
+    target_link_frameworks(lib_tgcalls PUBLIC ReplayKit)
+endif()
+
+if (DESKTOP_APP_MOBILE)
+    remove_target_sources(lib_tgcalls ${tgcalls_loc}
+        desktop_capturer/DesktopCaptureSourceHelper.cpp
+        desktop_capturer/DesktopCaptureSourceManager.cpp
+    )
+endif()
+
 target_link_libraries(lib_tgcalls
 PRIVATE
     desktop-app::external_webrtc
@@ -297,9 +365,13 @@ if (APPLE)
     PRIVATE
         -fobjc-arc
     )
+    if (NOT DESKTOP_APP_IOS)
+        remove_target_sources(lib_tgcalls ${tgcalls_loc}
+            platform/darwin/VideoCameraCapturer.h
+            platform/darwin/VideoCameraCapturer.mm
+        )
+    endif()
     remove_target_sources(lib_tgcalls ${tgcalls_loc}
-        platform/darwin/VideoCameraCapturer.h
-        platform/darwin/VideoCameraCapturer.mm
         platform/darwin/VideoMetalView.h
         platform/darwin/VideoMetalView.mm
         platform/darwin/VideoMetalViewMac.h

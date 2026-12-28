@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwidget.h"
 #include "mtproto/dedicated_file_loader.h"
 #include "spellcheck/spellcheck_utils.h"
+#include "tele/tele_lowercase.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/multi_select.h"
@@ -427,7 +428,10 @@ void ManageDictionariesBox::prepare() {
 		multiSelect->setInnerFocus();
 	};
 
-	setTitle(tr::lng_settings_manage_dictionaries());
+	setTitle(Spellchecker::OnlySystemDictionaries()
+		? rpl::single(
+			Tele::Lower(u"Languages to check"_q)) | rpl::type_erased
+		: tr::lng_settings_manage_dictionaries());
 
 	addButton(tr::lng_settings_save(), [=] {
 		Core::App().settings().setDictionariesEnabled(

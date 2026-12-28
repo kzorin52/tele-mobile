@@ -1,0 +1,184 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9870715..64a8750 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -151,7 +151,9 @@ endif()
+ 
+ if (APPLE)
+     target_link_libraries(tg_owt PUBLIC tg_owt::libsdkmacos)
+-    target_link_options(tg_owt INTERFACE "SHELL:-weak_framework ScreenCaptureKit")
++    if (NOT IOS)
++        target_link_options(tg_owt INTERFACE "SHELL:-weak_framework ScreenCaptureKit")
++    endif()
+ endif()
+ 
+ link_openssl(tg_owt)
+@@ -2565,7 +2567,44 @@ if (NOT WIN32)
+     )
+ endif()
+ 
+-if (APPLE OR WIN32 OR UNIX)
++if (IOS)
++    remove_target_sources(tg_owt ${webrtc_loc}
++        modules/desktop_capture/screen_drawer.cc
++        modules/desktop_capture/screen_drawer.h
++        modules/desktop_capture/screen_drawer_mac.cc
++        modules/desktop_capture/screen_drawer_linux.cc
++        modules/desktop_capture/screen_drawer_lock_posix.cc
++        modules/desktop_capture/screen_drawer_lock_posix.h
++        modules/desktop_capture/screen_drawer_win.cc
++        modules/desktop_capture/mouse_cursor_monitor_mac.mm
++        modules/desktop_capture/screen_capturer_darwin.mm
++        modules/desktop_capture/window_capturer_mac.mm
++        modules/desktop_capture/window_finder_mac.h
++        modules/desktop_capture/window_finder_mac.mm
++        modules/desktop_capture/mac/desktop_configuration.mm
++        modules/desktop_capture/mac/desktop_frame_cgimage.h
++        modules/desktop_capture/mac/desktop_frame_cgimage.mm
++        modules/desktop_capture/mac/desktop_frame_iosurface.h
++        modules/desktop_capture/mac/desktop_frame_iosurface.mm
++        modules/desktop_capture/mac/desktop_frame_provider.h
++        modules/desktop_capture/mac/desktop_frame_provider.mm
++        modules/desktop_capture/mac/desktop_frame_utils.cc
++        modules/desktop_capture/mac/desktop_frame_utils.h
++        modules/desktop_capture/mac/sck_picker_handle.h
++        modules/desktop_capture/mac/sck_picker_handle.mm
++        modules/desktop_capture/mac/screen_capturer_mac.h
++        modules/desktop_capture/mac/screen_capturer_mac.mm
++        modules/desktop_capture/mac/screen_capturer_sck.h
++        modules/desktop_capture/mac/screen_capturer_sck.mm
++        modules/desktop_capture/mac/desktop_configuration.h
++        modules/desktop_capture/mac/desktop_configuration_monitor.cc
++        modules/desktop_capture/mac/desktop_configuration_monitor.h
++        modules/desktop_capture/mac/full_screen_mac_application_handler.cc
++        modules/desktop_capture/mac/full_screen_mac_application_handler.h
++        modules/desktop_capture/mac/window_list_utils.cc
++        modules/desktop_capture/mac/window_list_utils.h
++    )
++elseif (APPLE OR WIN32 OR UNIX)
+     remove_target_sources(tg_owt ${webrtc_loc}
+         modules/desktop_capture/window_capturer_null.cc
+         modules/desktop_capture/screen_capturer_null.cc
+diff --git a/cmake/libsdkmacos.cmake b/cmake/libsdkmacos.cmake
+index 14bb8f9..20cd2bb 100644
+--- a/cmake/libsdkmacos.cmake
++++ b/cmake/libsdkmacos.cmake
+@@ -287,6 +287,32 @@ PRIVATE
+     api/RTCVideoRendererAdapter.mm
+ )
+ 
++if (IOS)
++    nice_target_sources(libsdkmacos ${libsdkmacos_loc}
++    PRIVATE
++        components/capturer/RTCCameraVideoCapturer.h
++        components/capturer/RTCCameraVideoCapturer.m
++        components/network/RTCNetworkMonitor+Private.h
++        components/network/RTCNetworkMonitor.h
++        components/network/RTCNetworkMonitor.mm
++        components/renderer/metal/RTCMTLNV12Renderer.h
++        components/renderer/metal/RTCMTLNV12Renderer.mm
++        components/renderer/metal/RTCMTLRGBRenderer.h
++        components/renderer/metal/RTCMTLRGBRenderer.mm
++        components/renderer/metal/RTCMTLVideoView.h
++        components/renderer/metal/RTCMTLVideoView.m
++        components/video_codec/UIDevice+H264Profile.h
++        components/video_codec/UIDevice+H264Profile.mm
++        helpers/UIDevice+RTCDevice.h
++        helpers/UIDevice+RTCDevice.mm
++        native/src/audio/audio_session_observer.h
++        native/src/audio/helpers.h
++        native/src/audio/helpers.mm
++        native/src/objc_network_monitor.h
++        native/src/objc_network_monitor.mm
++    )
++endif()
++
+ target_include_directories(libsdkmacos
+ PUBLIC
+     $<BUILD_INTERFACE:${webrtc_loc}>
+diff --git a/cmake/libwebrtcbuild.cmake b/cmake/libwebrtcbuild.cmake
+index f2387cd..32fe7b3 100644
+--- a/cmake/libwebrtcbuild.cmake
++++ b/cmake/libwebrtcbuild.cmake
+@@ -86,6 +86,12 @@ else()
+         INTERFACE
+             WEBRTC_MAC
+         )
++        if (IOS)
++            target_compile_definitions(libwebrtcbuild
++            INTERFACE
++                WEBRTC_IOS
++            )
++        endif()
+         target_link_options(libwebrtcbuild
+         INTERFACE
+             -ObjC
+diff --git a/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactory.mm b/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactory.mm
+index aea24f5..c91fde3 100644
+--- a/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactory.mm
++++ b/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactory.mm
+@@ -54,7 +54,7 @@
+ #include "sdk/objc/native/src/objc_video_encoder_factory.h"
+ #include "sdk/objc/native/src/objc_video_track_source.h"
+ 
+-#if defined(WEBRTC_IOS)
++#if defined(WEBRTC_IOS) && !defined(WEBRTC_DUMMY_AUDIO_BUILD)
+ #import "sdk/objc/native/api/audio_device_module.h"
+ #endif
+ 
+@@ -96,7 +96,7 @@ dispatch_group_t ThreadTeardownGroup() {
+   dependencies.video_decoder_factory = webrtc::ObjCToNativeVideoDecoderFactory(
+       [[RTC_OBJC_TYPE(RTCVideoDecoderFactoryH264) alloc] init]);
+   dependencies.env = webrtc::CreateEnvironment();
+-#ifdef WEBRTC_IOS
++#if defined(WEBRTC_IOS) && !defined(WEBRTC_DUMMY_AUDIO_BUILD)
+   dependencies.adm = webrtc::CreateAudioDeviceModule(*dependencies.env);
+ #endif
+   return [self initWithMediaAndDependencies:dependencies];
+@@ -136,7 +136,7 @@ dispatch_group_t ThreadTeardownGroup() {
+   if (audioDevice) {
+     dependencies.adm =
+         webrtc::CreateAudioDeviceModule(*dependencies.env, audioDevice);
+-#ifdef WEBRTC_IOS
++#if defined(WEBRTC_IOS) && !defined(WEBRTC_DUMMY_AUDIO_BUILD)
+   } else {
+     dependencies.adm = webrtc::CreateAudioDeviceModule(*dependencies.env);
+ #endif
+diff --git a/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactoryBuilder+DefaultComponents.mm b/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactoryBuilder+DefaultComponents.mm
+index 0bfad82..07d672e 100644
+--- a/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactoryBuilder+DefaultComponents.mm
++++ b/src/sdk/objc/api/peerconnection/RTCPeerConnectionFactoryBuilder+DefaultComponents.mm
+@@ -18,7 +18,7 @@
+ #include "sdk/objc/native/api/video_decoder_factory.h"
+ #include "sdk/objc/native/api/video_encoder_factory.h"
+ 
+-#if defined(WEBRTC_IOS)
++#if defined(WEBRTC_IOS) && !defined(WEBRTC_DUMMY_AUDIO_BUILD)
+ #include "api/environment/environment.h"
+ #import "sdk/objc/native/api/audio_device_module.h"
+ #endif
+@@ -42,7 +42,7 @@
+       [[RTC_OBJC_TYPE(RTCVideoDecoderFactoryH264) alloc] init]);
+   [builder setVideoDecoderFactory:std::move(videoDecoderFactory)];
+ 
+-#if defined(WEBRTC_IOS)
++#if defined(WEBRTC_IOS) && !defined(WEBRTC_DUMMY_AUDIO_BUILD)
+   [builder setAudioDeviceModuleBuilder:^(const webrtc::Environment &env) {
+     return webrtc::CreateAudioDeviceModule(env);
+   }];
+diff --git a/src/sdk/objc/components/renderer/metal/RTCMTLRenderer.mm b/src/sdk/objc/components/renderer/metal/RTCMTLRenderer.mm
+index 90c51a1..4bf993c 100644
+--- a/src/sdk/objc/components/renderer/metal/RTCMTLRenderer.mm
++++ b/src/sdk/objc/components/renderer/metal/RTCMTLRenderer.mm
+@@ -279,7 +279,11 @@ static const NSInteger kMaxInflightBuffers = 1;
+ 
+ - (BOOL)setupMetal {
+   // Set the view to use the default device.
++#if defined(WEBRTC_IOS)
++  _device = MTLCreateSystemDefaultDevice();
++#else
+   _device = CGDirectDisplayCopyCurrentMetalDevice(CGMainDisplayID());
++#endif
+   if (!_device) {
+     return NO;
+   }

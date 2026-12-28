@@ -9,9 +9,6 @@ struct GroupCallBarContent;
 
 namespace Tele {
 
-[[nodiscard]] QString CallsUnavailableText();
-[[nodiscard]] bool CallsUnavailable();
-
 [[nodiscard]] bool HideCallButton();
 [[nodiscard]] bool HideGroupCallButton();
 [[nodiscard]] rpl::producer<> CallButtonsChanges();

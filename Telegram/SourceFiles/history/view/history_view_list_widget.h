@@ -88,7 +88,9 @@ class PendingMessageOrder;
 } // namespace Tele
 
 namespace Tele::Mobile {
+class MessageTap;
 class TextSelector;
+class TouchSelection;
 } // namespace Tele::Mobile
 
 namespace Tgw {
@@ -364,6 +366,18 @@ class ListWidget final
 	, public ElementDelegate
 	, public Ui::AbstractTooltipShower {
 public:
+	[[nodiscard]] Element *shownView(const HistoryItem *item) const {
+		return viewForItem(item);
+	}
+	[[nodiscard]] bool contentKnown() const {
+		return loadedAtTop()
+			|| (_itemsHeight > 0
+				&& _itemsHeight >= _visibleBottom - _visibleTop);
+	}
+	[[nodiscard]] int shownViewTop(not_null<const Element*> view) const {
+		return itemTop(view);
+	}
+
 	ListWidget(
 		QWidget *parent,
 		not_null<Main::Session*> session,
@@ -810,6 +824,12 @@ private:
 	void mouseActionUpdate(const QPoint &globalPosition);
 	void mouseActionUpdate();
 	[[nodiscard]] bool startTouchSeek();
+	void setupTouchSelection();
+	void updateTouchSelection();
+	void setupTouchTap();
+	void touchTapped(QPoint global);
+	void pressTouched();
+	void performQuickAction(not_null<Element*> view);
 	void mouseActionFinish(
 		const QPoint &globalPosition,
 		Qt::MouseButton button);
@@ -1205,12 +1225,15 @@ private:
 	bool _touchScroll = false;
 	bool _touchSelect = false;
 	bool _touchSeek = false;
+	bool _touchTapDelayed = false;
 	bool _touchInProgress = false;
 	bool _horizontalScrollLocked = false;
 	QPoint _touchStart, _touchPrevPos, _touchPos;
 	rpl::variable<bool> _touchMaybeSelecting;
 	base::Timer _touchSelectTimer;
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
+	std::unique_ptr<Tele::Mobile::TouchSelection> _touchSelection;
+	std::unique_ptr<Tele::Mobile::MessageTap> _touchTap;
 	std::unique_ptr<Tele::Mobile::TextSelector> _touchText;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 

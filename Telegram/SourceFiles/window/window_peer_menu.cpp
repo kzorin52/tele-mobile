@@ -4455,7 +4455,7 @@ bool FillVideoChatMenu(
 		Dialogs::EntryState request,
 		const PeerMenuCallback &addAction) {
 	const auto peer = request.key.peer();
-	if (::Platform::IsIOS() || !peer || peer->isUser()) {
+	if (!peer || peer->isUser()) {
 		return false;
 	}
 

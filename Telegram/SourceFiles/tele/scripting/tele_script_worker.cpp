@@ -1,5 +1,6 @@
 #include "tele/scripting/tele_script_worker.h"
 
+#include "base/platform/base_platform_info.h"
 #include "tele/scripting/tele_script_engine.h"
 #include "tele/scripting/tele_script_instance.h"
 #include "tele/scripting/tele_script_intl.h"
@@ -21,7 +22,8 @@
 namespace Tele::Scripting {
 namespace {
 
-constexpr auto kMaxWorkers = 8;
+constexpr auto kMaxWorkers = ::Platform::IsMobile() ? 2 : 8;
+constexpr auto kMaxSent = 256;
 constexpr auto kThreadStack = uint(4 * 1024 * 1024);
 constexpr auto kWriteFlags = JS_WRITE_OBJ_REFERENCE;
 constexpr auto kReadFlags = JS_READ_OBJ_REFERENCE;
@@ -160,6 +162,7 @@ public:
 	void settle(int key, bool ok, Fn<JSValue(JSContext*)> value);
 
 private:
+	void waitSent();
 	template <typename Callback>
 	void queue(Callback &&callback) {
 		QMetaObject::invokeMethod(
@@ -187,6 +190,8 @@ private:
 	const QString _name;
 
 	std::atomic<bool> _terminated = false;
+	const std::shared_ptr<std::atomic<int>> _sent
+		= std::make_shared<std::atomic<int>>(0);
 	std::mutex _mutex;
 	Engine *_engine = nullptr;
 
@@ -432,7 +437,7 @@ void Deliver(int id, Fn<JSValue(JSContext*)> packet, const QString &where) {
 	}
 	const auto instance = host->instance();
 	const auto listener = host->listener();
-	CallKept(instance, listener, std::move(packet), where);
+	PostKept(instance, listener, std::move(packet), where);
 }
 
 void Delivered(int id, QByteArray bytes) {
@@ -730,9 +735,20 @@ void Host::receive(QByteArray bytes) {
 	engine->drain();
 }
 
+void Host::waitSent() {
+	if constexpr (::Platform::IsMobile()) {
+		while (*_sent >= kMaxSent && !_terminated) {
+			QThread::msleep(5);
+		}
+	}
+	++*_sent;
+}
+
 void Host::send(QByteArray bytes) {
 	if (active()) {
-		crl::on_main([id = _id, bytes = std::move(bytes)] {
+		waitSent();
+		crl::on_main([id = _id, bytes = std::move(bytes), sent = _sent] {
+			--*sent;
 			Delivered(id, bytes);
 		});
 	}
@@ -788,11 +804,14 @@ void Host::print(LogLevel level, QString text, QByteArray values) {
 	if (_terminated || (_scope && _scope->closing)) {
 		return;
 	}
+	waitSent();
 	crl::on_main([
 			id = _id,
+			sent = _sent,
 			level,
 			text = std::move(text),
 			values = std::move(values)] {
+		--*sent;
 		Printed(id, level, text, values);
 	});
 }
@@ -801,7 +820,9 @@ void Host::fail(Fault fault) {
 	if (_terminated) {
 		return;
 	}
-	crl::on_main([id = _id, fault = std::move(fault)] {
+	waitSent();
+	crl::on_main([id = _id, fault = std::move(fault), sent = _sent] {
+		--*sent;
 		Failed(id, fault);
 	});
 }

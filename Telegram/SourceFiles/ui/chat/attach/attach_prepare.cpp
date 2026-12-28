@@ -16,12 +16,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/rp_widget.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 
+#include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_chat_style.h"
+#include "styles/style_layers.h"
 #include "styles/style_media_player.h"
+#include "styles/style_mobile_touch.h"
 
 #include <QFileInfo>
 
@@ -701,6 +705,44 @@ void PaintMediaTtlBadge(QPainter &p, QRect preview, crl::time ttlSeconds) {
 			Qt::AlignCenter,
 			tr::lng_seconds_tiny(tr::now, lt_count, ttlSeconds));
 	}
+}
+
+int AttachBoxWidth() {
+	return PhoneBoxWidth(st::boxWideWidth);
+}
+
+int AttachPreviewWidth() {
+	return AttachBoxWidth() - st::boxWideWidth + st::sendMediaPreviewSize;
+}
+
+bool AttachBoxCompact() {
+	return PhoneMode() && (PhoneViewport().width() > PhoneViewport().height());
+}
+
+int AttachPreviewMaxHeight() {
+	if (!PhoneMode() || PhoneViewport().isEmpty()) {
+		return QWIDGETSIZE_MAX;
+	}
+	return std::max(
+		(PhoneViewport().height()
+			- PhoneInsets().top()
+			- PhoneEdge()
+			- (AttachBoxCompact()
+				? st::mobileSendBoxSkipCompact
+				: st::mobileSendBoxSkip)),
+		st::minPhotoSize);
+}
+
+QSize AttachPreviewFit(QSize pixels) {
+	if (!PhoneMode()) {
+		return pixels;
+	}
+	const auto limit = QSize(AttachPreviewWidth(), AttachPreviewMaxHeight())
+		* style::DevicePixelRatio();
+	return (pixels.width() > limit.width()
+		|| pixels.height() > limit.height())
+		? pixels.scaled(limit, Qt::KeepAspectRatio)
+		: pixels;
 }
 
 } // namespace Ui

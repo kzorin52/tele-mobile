@@ -19,7 +19,7 @@ namespace {
 [[nodiscard]] bool EnsureLoaded(
 		const std::shared_ptr<Ui::Emoji::UniversalImages> &images,
 		EmojiPtr emoji) {
-	return Platform::IsIOS()
+	return Platform::IsMobile()
 		? images->ensureLoadedOnly(emoji->sprite())
 		: images->ensureLoaded();
 }
@@ -36,7 +36,7 @@ void EmojiImageLoader::init(
 	Expects(images != nullptr);
 
 	_images = std::move(images);
-	if (largeEnabled && !Platform::IsIOS()) {
+	if (largeEnabled && !Platform::IsMobile()) {
 		_images->ensureLoaded();
 	}
 }

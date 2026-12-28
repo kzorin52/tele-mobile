@@ -35,22 +35,25 @@ enum class Kind : uchar {
 		&& (input.c_inputPhoto().vaccess_hash().v != 0);
 }
 
+[[nodiscard]] bool SimpleSend(not_null<HistoryItem*> item) {
+	return !item->isScheduled()
+		&& !item->isBusinessShortcut()
+		&& !item->isWelcomeTemplate()
+		&& !item->isEphemeral()
+		&& !item->starsPaid()
+		&& !item->groupId()
+		&& !item->viaBot()
+		&& !item->richPage()
+		&& !item->Get<HistoryMessageForwarded>();
+}
+
 [[nodiscard]] Kind RetryKind(not_null<HistoryItem*> item) {
-	if (!item->hasFailed()
-		|| item->isScheduled()
-		|| item->isBusinessShortcut()
-		|| item->isWelcomeTemplate()
-		|| item->isEphemeral()
-		|| item->starsPaid()
-		|| item->groupId()
-		|| item->viaBot()
-		|| item->richPage()
-		|| item->Get<HistoryMessageForwarded>()) {
+	if (!item->hasFailed() || !SimpleSend(item)) {
 		return Kind::None;
 	}
 	const auto media = item->media();
 	if (!media || media->webpage()) {
-		return item->originalText().empty() ? Kind::None : Kind::Text;
+		return CanSendTextAgain(item) ? Kind::Text : Kind::None;
 	} else if (media->ttlSeconds()) {
 		return Kind::None;
 	} else if (dynamic_cast<Data::MediaFile*>(media)) {
@@ -135,6 +138,13 @@ void InsertAction(
 }
 
 } // namespace
+
+bool CanSendTextAgain(not_null<HistoryItem*> item) {
+	const auto media = item->media();
+	return SimpleSend(item)
+		&& (!media || media->webpage())
+		&& !item->originalText().empty();
+}
 
 void PaintFailedIcon(
 		QPainter &p,

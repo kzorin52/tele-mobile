@@ -92,6 +92,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_phones.h"
 #include "tele/tele_username_aliases.h"
 #include "tele/tele_verify_details.h"
+#include "tgw/tgw_permission.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/controls/userpic_button.h"
@@ -1291,6 +1292,7 @@ private:
 	void addEditContactAction(not_null<UserData*> user);
 	void addDeleteContactAction(not_null<UserData*> user);
 	void addBotCommandActions(not_null<UserData*> user);
+	void addRunWidgets(not_null<UserData*> user);
 	void addFastButtonsMode(not_null<UserData*> user);
 	void addReportAction();
 	void addBlockAction(not_null<UserData*> user);
@@ -3074,6 +3076,59 @@ void ActionsFiller::addFastButtonsMode(not_null<UserData*> user) {
 	startBlock();
 }
 
+void ActionsFiller::addRunWidgets(not_null<UserData*> user) {
+	const auto parent = _blocks.layout();
+	_blocks.addSeparator();
+	const auto wrap = _blocks.add(
+		object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
+			parent,
+			object_ptr<Ui::SettingsButton>(
+				parent,
+				rpl::single(Tele::Lower(u"Run its widgets"_q)),
+				st::infoSharedMediaButton)));
+	const auto button = wrap->entity();
+	object_ptr<Info::Profile::FloatingIcon>(
+		button,
+		st::infoIconMediaBot,
+		st::infoSharedMediaButtonIconPosition);
+
+	const auto allowed = [=] {
+		return Tgw::RunPermission(user) == Tgw::Permission::Allowed;
+	};
+	button->toggleOn(rpl::single(
+		rpl::empty
+	) | rpl::then(Tgw::RunPermissionChanges()) | rpl::map(allowed));
+	button->toggledValue(
+	) | rpl::filter([=](bool value) {
+		return value != allowed();
+	}) | rpl::on_next([=](bool value) {
+		Tgw::SetRunAllowed(user, value);
+	}, button->lifetime());
+
+	const auto known = button->lifetime().make_state<bool>(false);
+	wrap->toggleOn(rpl::merge(
+		Tgw::RunPermissionChanges(),
+		user->session().changes().peerFlagsValue(
+			user,
+			Data::PeerUpdate::Flag::BotProfileWidget) | rpl::to_empty
+	) | rpl::map([=] {
+		const auto permission = Tgw::RunPermission(user);
+		*known = *known
+			|| user->botProfileWidget()
+			|| (permission == Tgw::Permission::Allowed);
+		return *known
+			&& (permission == Tgw::Permission::Allowed
+				|| permission == Tgw::Permission::Ask);
+	}));
+	wrap->finishAnimating();
+
+	_blocks.addAbout({
+		.text = rpl::single(TextWithEntities{
+			Tele::Lower(u"The code of this bot runs inside tele."_q),
+		}),
+	});
+}
+
 void ActionsFiller::addBotCommandActions(not_null<UserData*> user) {
 	if (FastButtonsMode()) {
 		addFastButtonsMode(user);
@@ -3289,6 +3344,9 @@ void ActionsFiller::addJoinChannelAction(
 
 void ActionsFiller::fillUserActions(not_null<UserData*> user) {
 	if (user->isBot()) {
+		if (Tgw::AsksToRun()) {
+			addRunWidgets(user);
+		}
 		addAffiliateProgram(user);
 		addBalanceActions(user);
 	}

@@ -1,9 +1,14 @@
 #include "tele/mobile/touch_input.h"
 
 #include "base/timer.h"
+#include "tele/mobile/drag_gesture.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_window.h"
+#include "tele/mobile/reveal_input.h"
+#include "tele/mobile/touch_hold.h"
 #include "ui/abstract_button.h"
 #include "ui/controls/send_button.h"
+#include "ui/effects/animations.h"
 #include "ui/ui_phone_mode.h"
 #include "ui/ui_touch_input.h"
 #include "ui/widgets/continuous_sliders.h"
@@ -16,6 +21,7 @@
 #include <QtGui/QWindow>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QLineEdit>
+#include <QtWidgets/QTextEdit>
 
 #include <private/qeventpoint_p.h>
 #include <private/qguiapplication_p.h>
@@ -23,6 +29,8 @@
 
 namespace Tele::Mobile {
 namespace {
+
+constexpr auto kToTopDuration = crl::time(400);
 
 struct Candidate {
 	QWidget *button = nullptr;
@@ -137,14 +145,22 @@ void FindNearest(
 		: QPoint();
 }
 
-[[nodiscard]] bool KeepsHold(QWidget *widget) {
-	if (FindAround<Ui::InputField>(widget) || FindAround<QLineEdit>(widget)) {
-		return true;
-	}
+[[nodiscard]] bool TextInputAround(QWidget *widget) {
+	return FindAround<Ui::InputField>(widget)
+		|| FindAround<QTextEdit>(widget);
+}
+
+[[nodiscard]] bool KeepsRecording(QWidget *widget) {
 	const auto send = FindAround<Ui::SendButton>(widget);
 	return send
 		&& (send->type() == Ui::SendButton::Type::Record
 			|| send->type() == Ui::SendButton::Type::Round);
+}
+
+[[nodiscard]] bool KeepsHold(QWidget *widget) {
+	return TextInputAround(widget)
+		|| FindAround<QLineEdit>(widget)
+		|| KeepsRecording(widget);
 }
 
 [[nodiscard]] bool TakesText(QWidget *widget) {
@@ -171,9 +187,35 @@ void FindNearest(
 
 [[nodiscard]] bool ScrollsUnder(QWidget *widget) {
 	return widget
-		&& !FindAround<Ui::InputField>(widget)
+		&& !TextInputAround(widget)
 		&& (FindAround<Ui::ElasticScroll>(widget)
 			|| FindAround<Ui::ScrollArea>(widget));
+}
+
+template <typename Scroll>
+[[nodiscard]] bool AnimateToTop(
+		Ui::Animations::Simple &animation,
+		QWidget *under) {
+	const auto scroll = FindAround<Scroll>(under);
+	if (!scroll || scroll->scrollTop() <= 0) {
+		return false;
+	}
+	const auto from = std::min(scroll->scrollTop(), 3 * scroll->height());
+	animation.start(crl::guard(scroll, [=, &animation] {
+		scroll->scrollToY(qRound(animation.value(0.)));
+	}), from, 0., kToTopDuration, anim::easeOutQuint);
+	return true;
+}
+
+void AnimateWindowToTop(
+		Ui::Animations::Simple &animation,
+		not_null<QWidget*> root) {
+	const auto under = root->childAt(root->width() / 2, root->height() / 2);
+	if (!AnimateToTop<Ui::ElasticScroll>(animation, under)) {
+		[[maybe_unused]] const auto done = AnimateToTop<Ui::ScrollArea>(
+			animation,
+			under);
+	}
 }
 
 class Input final {
@@ -185,9 +227,13 @@ public:
 	[[nodiscard]] bool filter(
 		not_null<QWindow*> window,
 		not_null<QEvent*> e);
+	[[nodiscard]] QPoint lastTouch() const {
+		return _lastTouch;
+	}
 	void forwardHeld(
 		not_null<QWidget*> widget,
 		Fn<void(not_null<QTouchEvent*>)> handler);
+	void scrollToTop(not_null<QWidget*> window);
 
 private:
 	[[nodiscard]] bool touch(
@@ -196,8 +242,15 @@ private:
 	[[nodiscard]] bool mouse(
 		not_null<QWindow*> window,
 		not_null<QMouseEvent*> e);
+	[[nodiscard]] bool dragged(
+		not_null<QWindow*> window,
+		not_null<QTouchEvent*> e);
+	void takeTouch(
+		not_null<QWindow*> window,
+		not_null<QTouchEvent*> e);
 	void checkDismiss(not_null<QWindow*> window, QPoint global);
 	void hold();
+	void followPopup();
 	void dropPress(QWidget *pressed);
 	[[nodiscard]] bool openedByTouch(not_null<QWindow*> window) const;
 	void finished(not_null<QWindow*> window);
@@ -205,22 +258,32 @@ private:
 
 	base::Timer _holdTimer;
 	QPointer<QWindow> _holdWindow;
+	QPointer<QWidget> _holdUnder;
 	QPoint _holdStart;
 	bool _swallow = false;
+
+	DragGesture _drag;
+	bool _cancelling = false;
+	bool _dragTook = false;
 
 	int _touchId = -1;
 	bool _touching = false;
 	bool _mayDismiss = false;
+	bool _statusTap = false;
+	Ui::Animations::Simple _toTop;
 	QPointer<QWidget> _heldBy;
 	std::vector<QPointer<QWidget>> _popups;
 	Fn<void(not_null<QTouchEvent*>)> _held;
+	bool _heldPasses = false;
 	QPoint _touchStart;
+	QPoint _lastTouch;
 	QPointer<QWidget> _touchUnder;
 	QPoint _shift;
 
 };
 
 Input::Input() : _holdTimer([=] { hold(); }) {
+	StartRevealInput();
 }
 
 bool Input::openedByTouch(not_null<QWindow*> window) const {
@@ -231,8 +294,8 @@ bool Input::openedByTouch(not_null<QWindow*> window) const {
 }
 
 Input &Input::Instance() {
-	static auto result = Input();
-	return result;
+	static const auto result = new Input();
+	return *result;
 }
 
 void Input::forwardHeld(
@@ -241,6 +304,7 @@ void Input::forwardHeld(
 	if (_touching) {
 		_heldBy = widget.get();
 		_held = std::move(handler);
+		_heldPasses = false;
 	}
 }
 
@@ -273,6 +337,9 @@ bool Input::filter(not_null<QWindow*> window, not_null<QEvent*> e) {
 }
 
 bool Input::touch(not_null<QWindow*> window, not_null<QTouchEvent*> e) {
+	if (_cancelling) {
+		return false;
+	}
 	const auto type = e->type();
 	if (type == QEvent::TouchBegin) {
 		ForgetLostPoints(e);
@@ -281,6 +348,8 @@ bool Input::touch(not_null<QWindow*> window, not_null<QTouchEvent*> e) {
 		&& e->pointCount() > 0
 		&& !std::exchange(_touching, true)) {
 		_held = nullptr;
+		_swallow = false;
+		_toTop.stop();
 		_popups = VisiblePopups();
 		_touchId = e->point(0).id();
 		const auto root = RootOf(window);
@@ -292,6 +361,9 @@ bool Input::touch(not_null<QWindow*> window, not_null<QTouchEvent*> e) {
 			? root->childAt(root->mapFromGlobal(_touchStart))
 			: nullptr;
 		_mayDismiss = ScrollsUnder(_touchUnder);
+		_statusTap = root
+			&& (root->windowType() != Qt::Popup)
+			&& (root->mapFromGlobal(_touchStart).y() < SafeInsets().top());
 	}
 	for (auto i = 0; i != int(e->pointCount()); ++i) {
 		auto &point = e->point(i);
@@ -312,16 +384,32 @@ bool Input::touch(not_null<QWindow*> window, not_null<QTouchEvent*> e) {
 				point.globalPosition() + shift);
 		}
 		const auto global = point.globalPosition().toPoint();
+		_lastTouch = global;
 		moveCursor(global);
 		checkDismiss(window, global);
+		if ((global - _touchStart).manhattanLength()
+			>= QApplication::startDragDistance()) {
+			_statusTap = false;
+			ReleaseHold();
+		}
 	}
 	const auto end = (type == QEvent::TouchEnd)
 		|| (type == QEvent::TouchCancel);
+	if (type == QEvent::TouchUpdate) {
+		followPopup();
+	}
 	const auto held = end ? base::take(_held) : _held;
 	if (held && _heldBy) {
 		held(e);
 	}
 	if (end) {
+		ReleaseHold();
+		if (type == QEvent::TouchEnd && _statusTap) {
+			if (const auto root = RootOf(window)) {
+				scrollToTop(root);
+			}
+		}
+		_statusTap = false;
 		_touching = false;
 		crl::on_main([=, weak = QPointer<QWindow>(window.get())] {
 			if (const auto strong = weak.data(); strong && !_touching) {
@@ -329,7 +417,63 @@ bool Input::touch(not_null<QWindow*> window, not_null<QTouchEvent*> e) {
 			}
 		});
 	}
-	return held || openedByTouch(window);
+	return (held && !_heldPasses)
+		|| openedByTouch(window)
+		|| dragged(window, e);
+}
+
+bool Input::dragged(not_null<QWindow*> window, not_null<QTouchEvent*> e) {
+	const auto type = e->type();
+	const auto point = e->pointById(_touchId);
+	const auto time = ulong(e->timestamp());
+	if (type == QEvent::TouchBegin) {
+		const auto root = RootOf(window);
+		const auto allowed = root
+			&& (root->windowType() != Qt::Popup)
+			&& (e->pointCount() == 1)
+			&& !KeepsRecording(_touchUnder);
+		_drag.begin(allowed ? root : nullptr, _touchStart, time);
+		_dragTook = _drag.active();
+	} else if (type != QEvent::TouchUpdate) {
+		(void)_drag.end(type == QEvent::TouchCancel, time);
+	} else if (_drag.active()
+		&& (!point || point->state() == QEventPoint::State::Released)) {
+		(void)_drag.end(false, time);
+	} else if (!_dragTook
+		&& (_held
+			|| _swallow
+			|| e->pointCount() > 1
+			|| QApplication::activePopupWidget())) {
+		_drag.forget();
+	} else if (point
+		&& _drag.update(point->globalPosition().toPoint(), time)
+		&& !_dragTook) {
+		_dragTook = true;
+		takeTouch(window, e);
+	}
+	if (_dragTook) {
+		e->accept();
+	}
+	return _dragTook;
+}
+
+void Input::takeTouch(
+		not_null<QWindow*> window,
+		not_null<QTouchEvent*> e) {
+	_holdTimer.cancel();
+	auto cancel = QTouchEvent(
+		QEvent::TouchCancel,
+		e->pointingDevice(),
+		e->modifiers());
+	_cancelling = true;
+	QCoreApplication::sendEvent(window, &cancel);
+	_cancelling = false;
+	const auto button = FindAround<Ui::AbstractButton>(_touchUnder);
+	dropPress(button ? button : _touchUnder.data());
+}
+
+void Input::scrollToTop(not_null<QWidget*> window) {
+	AnimateWindowToTop(_toTop, window);
 }
 
 void Input::checkDismiss(not_null<QWindow*> window, QPoint global) {
@@ -351,9 +495,13 @@ bool Input::mouse(not_null<QWindow*> window, not_null<QMouseEvent*> e) {
 	const auto global = e->globalPosition().toPoint();
 	if (type == QEvent::MouseButtonPress) {
 		_swallow = false;
+		const auto root = RootOf(window);
 		_holdWindow = window.get();
+		_holdUnder = root
+			? root->childAt(root->mapFromGlobal(global))
+			: nullptr;
 		_holdStart = global;
-		_holdTimer.callOnce(QApplication::startDragTime());
+		_holdTimer.callOnce(HoldTime());
 		return false;
 	} else if (type == QEvent::MouseButtonRelease) {
 		_holdTimer.cancel();
@@ -372,13 +520,38 @@ void Input::hold() {
 		return;
 	}
 	const auto under = root->childAt(root->mapFromGlobal(_holdStart));
-	if (!under || KeepsHold(under)) {
+	const auto was = _holdUnder.data();
+	const auto same = was
+		&& under
+		&& (was == under
+			|| was->isAncestorOf(under)
+			|| under->isAncestorOf(was));
+	if (!same || KeepsHold(was) || KeepsHold(under)) {
 		return;
 	}
 	const auto button = FindAround<Ui::AbstractButton>(under);
 	const auto pressed = QPointer<QWidget>(button ? button : under);
-	if (Ui::SendTouchHold(root, _holdStart)) {
+	const auto held = Ui::SendTouchHold(root, _holdStart);
+	ReleaseHold();
+	if (held) {
 		dropPress(pressed.data());
+	}
+}
+
+void Input::followPopup() {
+	const auto popup = QApplication::activePopupWidget();
+	if (!popup
+		|| _held
+		|| _dragTook
+		|| ranges::contains(_popups, popup, &QPointer<QWidget>::data)) {
+		return;
+	}
+	DragIntoPopup(popup, _touchStart);
+	_heldPasses = true;
+	if (!_swallow) {
+		if (const auto button = FindAround<Ui::AbstractButton>(_touchUnder)) {
+			dropPress(button);
+		}
 	}
 }
 
@@ -387,17 +560,29 @@ void Input::dropPress(QWidget *pressed) {
 	if (!pressed) {
 		return;
 	}
+	const auto weak = QPointer<QWidget>(pressed);
 	const auto far = QPointF(-QWIDGETSIZE_MAX, -QWIDGETSIZE_MAX);
-	auto e = QMouseEvent(
-		QEvent::MouseButtonRelease,
-		far,
-		far,
-		far,
-		Qt::LeftButton,
-		Qt::NoButton,
-		Qt::NoModifier,
-		Qt::MouseEventSynthesizedByApplication);
-	QCoreApplication::sendEvent(pressed, &e);
+	const auto send = [&](
+			QEvent::Type type,
+			Qt::MouseButton button,
+			Qt::MouseButtons buttons) {
+		auto e = QMouseEvent(
+			type,
+			far,
+			far,
+			far,
+			button,
+			buttons,
+			Qt::NoModifier,
+			Qt::MouseEventSynthesizedByApplication);
+		QCoreApplication::sendEvent(pressed, &e);
+	};
+	if (dynamic_cast<Ui::AbstractButton*>(pressed)) {
+		send(QEvent::MouseMove, Qt::NoButton, Qt::LeftButton);
+	}
+	if (weak) {
+		send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+	}
 }
 
 void Input::finished(not_null<QWindow*> window) {
@@ -417,13 +602,13 @@ void Input::finished(not_null<QWindow*> window) {
 }
 
 void Input::moveCursor(std::optional<QPoint> global) {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	if (global) {
 		QGuiApplicationPrivate::lastCursorPosition = QPointF(*global);
 	} else {
 		QGuiApplicationPrivate::lastCursorPosition.reset();
 	}
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 }
 
 } // namespace
@@ -433,6 +618,14 @@ void DismissInput() {
 	if (TakesText(focused)) {
 		focused->clearFocus();
 	}
+}
+
+QPoint LastTouchPosition() {
+	return Input::Instance().lastTouch();
+}
+
+void ScrollToTop(not_null<QWidget*> window) {
+	Input::Instance().scrollToTop(window);
 }
 
 void ForwardHeldTouch(

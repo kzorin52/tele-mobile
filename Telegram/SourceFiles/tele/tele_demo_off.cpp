@@ -14,18 +14,21 @@ bool Active() {
 	return false;
 }
 
+bool Online() {
+	return true;
+}
+
 void Prepare() {
 }
 
 void StartAccount(not_null<Main::Account*> account) {
 }
 
-bool Intercept(
+void Intercept(
 		not_null<MTP::Instance*> instance,
 		int32 requestId,
 		const int32 *data,
 		int size) {
-	return false;
 }
 
 QImage ReactionImage(const QString &emoji, int size, int inner) {

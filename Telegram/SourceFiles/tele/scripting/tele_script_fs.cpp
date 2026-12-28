@@ -1,6 +1,7 @@
 #include "tele/scripting/tele_script_fs.h"
 
 #include "base/flat_map.h"
+#include "base/platform/base_platform_info.h"
 #include "main/main_session.h"
 #include "settings.h"
 #include "storage/storage_account.h"
@@ -33,7 +34,6 @@ namespace Tele::Scripting {
 namespace {
 
 constexpr auto kAreaQuota = qint64(256 * 1024 * 1024);
-constexpr auto kReadLimit = qint64(256 * 1024 * 1024);
 constexpr auto kFileTimeUnixEpochMs = qint64(11644473600000);
 
 enum class Op : int {
@@ -581,7 +581,9 @@ bool ClientFolders::marked(const QString &folder) {
 	} else if (info.size() > kReadLimit) {
 		return Fail(
 			"quota-exceeded",
-			method + u": "_q + target.path + u" is over 256 MB"_q);
+			method + u": %1 is over %2 MB"_q.arg(
+				target.path,
+				QString::number(kReadLimit / (1024 * 1024))));
 	}
 	auto file = QFile(target.path);
 	if (!file.open(QIODevice::ReadOnly)) {
@@ -1009,6 +1011,17 @@ JSValue Run(JSContext *ctx, int abortId, Fn<Outcome()> work) {
 	return true;
 }
 
+[[nodiscard]] bool AreaOnly(JSContext *ctx, const QString &method) {
+	if constexpr (::Platform::IsMobile()) {
+		ThrowTeleError(
+			ctx,
+			"unsupported",
+			method + u": on phones scripts only use their file area"_q);
+		return true;
+	}
+	return false;
+}
+
 [[nodiscard]] bool NetworkPath(const QString &path) {
 	return path.startsWith(u"//"_q);
 }
@@ -1090,6 +1103,9 @@ JSValue Run(JSContext *ctx, int abortId, Fn<Outcome()> work) {
 	const auto instance = Instance::From(ctx);
 	if (!instance) {
 		JS_ThrowInternalError(ctx, "the script was stopped");
+		return std::nullopt;
+	}
+	if (AreaOnly(ctx, method)) {
 		return std::nullopt;
 	}
 	const auto read = (access == Access::Read);
@@ -1310,6 +1326,9 @@ Fn<SaveTarget()> PrepareSaveTarget(
 	const auto clean = QDir::cleanPath(QFileInfo(raw).absoluteFilePath());
 	const auto own = PathInside(clean, areas.root);
 	if (!own) {
+		if (AreaOnly(ctx, method)) {
+			return nullptr;
+		}
 		auto reason = NetworkRefusal(
 			instance,
 			raw,

@@ -939,6 +939,11 @@ bool TonConnectRequests::showing() const {
 	return (_held > 0) || (_active != nullptr);
 }
 
+bool TonConnectRequests::answering() const {
+	return (_active && _active->claiming())
+		|| ranges::any_of(_silent, &Flow::claiming);
+}
+
 void TonConnectRequests::hold(rpl::lifetime &lifetime) {
 	++_held;
 	lifetime.add([weak = base::make_weak(this)] {

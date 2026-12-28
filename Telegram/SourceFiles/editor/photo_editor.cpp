@@ -19,6 +19,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "media/audio/media_audio_capture.h"
 #include "ui/controls/round_video_recorder.h"
+#include "tele/mobile/mobile_camera.h"
+#include "tele/mobile/mobile_record_permission.h"
 #include "tele/tele_editor_eyedropper.h"
 #include "ui/layers/layer_manager.h"
 #include "ui/layers/layer_widget.h"
@@ -822,13 +824,17 @@ void PhotoEditor::toggleRoundRecording() {
 void PhotoEditor::startRoundRecording() {
 	if (_roundRecorder || !_captionBar) {
 		return;
+	} else if (Tele::Mobile::RecordRefused(_controllers->show, true)) {
+		return;
 	}
 	const auto hidden = [=](not_null<Ui::RoundVideoRecorder*> which) {
 		if (_roundRecorder.get() == which) {
 			_roundRecorder = nullptr;
+			_roundLifetime.destroy();
 		}
 	};
-	auto capturer = Core::App().calls().getVideoCapture();
+	auto capturer = Core::App().calls().getVideoCapture(
+		Tele::Mobile::CameraId());
 	auto track = std::make_shared<Webrtc::VideoTrack>(
 		Webrtc::VideoState::Active);
 	capturer->setOutput(track->sink());
@@ -844,9 +850,13 @@ void PhotoEditor::startRoundRecording() {
 			.container = this,
 			.hiding = [](not_null<Ui::RoundVideoRecorder*>) {},
 			.hidden = hidden,
-			.capturer = std::move(capturer),
+			.capturer = capturer,
 			.track = std::move(track),
 		});
+	Tele::Mobile::SetupRoundCamera(
+		_roundRecorder.get(),
+		this,
+		std::move(capturer));
 	_roundRecording = true;
 	_captionBar->entity()->setRoundRecording(true);
 	const auto processor = _roundRecorder->audioChunkProcessor();

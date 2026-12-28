@@ -22,13 +22,16 @@ struct ScenarioPeer {
 	QString about;
 	QString avatar;
 	QString story;
+	QString widget;
 	QString status;
 	QStringList members;
+	QString webApp;
 	int color = -1;
 	int subscribers = 0;
 	bool verified = false;
 	bool premium = false;
 	bool admin = false;
+	bool forum = false;
 };
 
 struct ScenarioReaction {
@@ -37,14 +40,25 @@ struct ScenarioReaction {
 	int count = 0;
 };
 
+struct ScenarioButton {
+	QString text;
+	QString url;
+	QString webApp;
+};
+
 struct ScenarioMessage {
+	QString invoice;
+	QString embed;
 	QString label;
 	QString from;
 	QString text;
 	QString time;
 	QString reply;
 	QString media;
+	QString topic;
+	QString comments;
 	std::vector<ScenarioReaction> reactions;
+	std::vector<ScenarioButton> buttons;
 	int duration = 0;
 	int views = -1;
 	bool out = false;
@@ -58,6 +72,7 @@ struct ScenarioChat {
 	bool pinned = false;
 	bool muted = false;
 	bool outboxRead = true;
+	bool archived = false;
 };
 
 struct ScenarioFolder {
@@ -81,6 +96,7 @@ struct ScenarioEvent {
 	QString label;
 	QString reactTo;
 	ScenarioReaction react;
+	QString call;
 	int typing = 0;
 	bool read = false;
 };
@@ -92,7 +108,11 @@ struct Scenario {
 	std::vector<ScenarioChat> chats;
 	std::vector<ScenarioFolder> folders;
 	std::vector<ScenarioEvent> events;
+	QStringList scripts;
+	QStringList scriptsOn;
 	QJsonObject options;
+	QString mapsToken;
+	QJsonObject wallet;
 	QString theme;
 	QString rects;
 	int width = 0;
@@ -100,6 +120,8 @@ struct Scenario {
 	int scale = 0;
 	int sendDelay = 300;
 	int readDelay = 1500;
+	int loadDelay = 15;
+	int offline = 0;
 	bool notifications = false;
 	bool infoPanel = false;
 	bool hideCaret = false;

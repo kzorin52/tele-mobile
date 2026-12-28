@@ -199,6 +199,12 @@ struct PreparedBundle {
 [[nodiscard]] std::shared_ptr<PreparedBundle> MakeSingleFileBundle(
 	PreparedList &&list);
 
+[[nodiscard]] int AttachBoxWidth();
+[[nodiscard]] bool AttachBoxCompact();
+[[nodiscard]] int AttachPreviewWidth();
+[[nodiscard]] int AttachPreviewMaxHeight();
+[[nodiscard]] QSize AttachPreviewFit(QSize pixels);
+
 [[nodiscard]] int MaxAlbumItems();
 [[nodiscard]] bool ValidateThumbDimensions(int width, int height);
 

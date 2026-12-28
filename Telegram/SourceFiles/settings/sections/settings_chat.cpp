@@ -887,13 +887,15 @@ void BuildMessagesSection(SectionBuilder &builder) {
 		return SectionBuilder::WidgetToAdd{};
 	});
 
-	builder.add(nullptr, [] {
-		return SearchEntry{
-			.id = u"chat/send-enter"_q,
-			.title = tr::lng_settings_send_enter(tr::now),
-			.keywords = { u"send"_q, u"enter"_q, u"keyboard"_q },
-		};
-	});
+	if constexpr (!Platform::IsMobile()) {
+		builder.add(nullptr, [] {
+			return SearchEntry{
+				.id = u"chat/send-enter"_q,
+				.title = tr::lng_settings_send_enter(tr::now),
+				.keywords = { u"send"_q, u"enter"_q, u"keyboard"_q },
+			};
+		});
+	}
 
 	builder.add(nullptr, [] {
 		return SearchEntry{
@@ -902,6 +904,10 @@ void BuildMessagesSection(SectionBuilder &builder) {
 			.keywords = { u"quick"_q, u"reaction"_q, u"double"_q, u"click"_q },
 		};
 	});
+
+	if constexpr (Platform::IsMobile()) {
+		return;
+	}
 
 	builder.add(nullptr, [] {
 		return SearchEntry{
@@ -955,7 +961,7 @@ void BuildArchiveSection(SectionBuilder &builder) {
 
 	builder.addSkip();
 
-	if constexpr (!Platform::IsIOS()) {
+	if constexpr (!Platform::IsMobile()) {
 		builder.addSectionButton({
 			.title = tr::lng_settings_shortcuts(),
 			.targetSection = ShortcutsId(),
@@ -1242,47 +1248,61 @@ void SetupMessages(
 			std::move(wrap),
 			QMargins(0, skip, 0, skip)));
 
-	const auto groupSend = std::make_shared<Ui::RadioenumGroup<SendByType>>(
-		Core::App().settings().sendSubmitWay());
-	const auto addSend = [&](SendByType value, const QString &text) {
-		return inner->add(
-			object_ptr<Ui::Radioenum<SendByType>>(
+	if constexpr (Platform::IsMobile()) {
+		const auto silent = inner->add(
+			object_ptr<Ui::Checkbox>(
 				inner,
-				groupSend,
-				value,
-				text,
-				st::settingsSendType),
-			st::settingsSendKeyPadding);
-	};
-	const auto sendEnter = addSend(
-		SendByType::Enter,
-		tr::lng_settings_send_enter(tr::now));
-	if (highlights) {
-		highlights->push_back({ u"chat/send-enter"_q, {
-			.widget = sendEnter,
-			.args = { .radius = st::boxRadius },
-		} });
-	}
-	const auto sendModified = addSend(
-		SendByType::CtrlEnter,
-		((Platform::IsMac() || Platform::IsIOS())
-			? tr::lng_settings_send_cmdenter(tr::now)
-			: tr::lng_settings_send_ctrlenter(tr::now)));
+				tr::lng_send_silent_message(tr::now),
+				Core::App().settings().sendSilentByDefault(),
+				st::settingsCheckbox),
+			st::settingsCheckboxPadding);
+		silent->checkedChanges() | rpl::on_next([](bool checked) {
+			Core::App().settings().setSendSilentByDefault(checked);
+			Core::App().saveSettingsDelayed();
+		}, silent->lifetime());
+	} else {
+		const auto groupSend = std::make_shared<Ui::RadioenumGroup<SendByType>>(
+			Core::App().settings().sendSubmitWay());
+		const auto addSend = [&](SendByType value, const QString &text) {
+			return inner->add(
+				object_ptr<Ui::Radioenum<SendByType>>(
+					inner,
+					groupSend,
+					value,
+					text,
+					st::settingsSendType),
+				st::settingsSendKeyPadding);
+		};
+		const auto sendEnter = addSend(
+			SendByType::Enter,
+			tr::lng_settings_send_enter(tr::now));
+		if (highlights) {
+			highlights->push_back({ u"chat/send-enter"_q, {
+				.widget = sendEnter,
+				.args = { .radius = st::boxRadius },
+			} });
+		}
+		const auto sendModified = addSend(
+			SendByType::CtrlEnter,
+			(Platform::IsMac()
+				? tr::lng_settings_send_cmdenter(tr::now)
+				: tr::lng_settings_send_ctrlenter(tr::now)));
 
-	SetupSilentSendToggle(
-		inner,
-		sendEnter,
-		sendModified,
-		Core::App().settings().sendSilentByDefault(),
-		[](bool silent) {
-			Core::App().settings().setSendSilentByDefault(silent);
+		SetupSilentSendToggle(
+			inner,
+			sendEnter,
+			sendModified,
+			Core::App().settings().sendSilentByDefault(),
+			[](bool silent) {
+				Core::App().settings().setSendSilentByDefault(silent);
+				Core::App().saveSettingsDelayed();
+			});
+
+		groupSend->setChangedCallback([=](SendByType value) {
+			Core::App().settings().setSendSubmitWay(value);
 			Core::App().saveSettingsDelayed();
 		});
-
-	groupSend->setChangedCallback([=](SendByType value) {
-		Core::App().settings().setSendSubmitWay(value);
-		Core::App().saveSettingsDelayed();
-	});
+	}
 
 	Ui::AddSkip(inner, st::settingsCheckboxesSkip);
 
@@ -1409,42 +1429,44 @@ void SetupMessages(
 
 	Ui::AddSkip(inner, st::settingsSendTypeSkip);
 
-	const auto cornerReply = inner->add(
-		object_ptr<Ui::Checkbox>(
-			inner,
-			tr::lng_settings_chat_corner_reply(tr::now),
-			Core::App().settings().cornerReply(),
-			st::settingsCheckbox),
-		st::settingsCheckboxPadding);
-	cornerReply->checkedChanges(
-	) | rpl::on_next([=](bool checked) {
-		Core::App().settings().setCornerReply(checked);
-		Core::App().saveSettingsDelayed();
-	}, inner->lifetime());
-	if (highlights) {
-		highlights->push_back({ u"chat/corner-reply"_q, {
-			.widget = cornerReply,
-			.args = { .radius = st::boxRadius },
-		} });
-	}
+	if constexpr (!Platform::IsMobile()) {
+		const auto cornerReply = inner->add(
+			object_ptr<Ui::Checkbox>(
+				inner,
+				tr::lng_settings_chat_corner_reply(tr::now),
+				Core::App().settings().cornerReply(),
+				st::settingsCheckbox),
+			st::settingsCheckboxPadding);
+		cornerReply->checkedChanges(
+		) | rpl::on_next([=](bool checked) {
+			Core::App().settings().setCornerReply(checked);
+			Core::App().saveSettingsDelayed();
+		}, inner->lifetime());
+		if (highlights) {
+			highlights->push_back({ u"chat/corner-reply"_q, {
+				.widget = cornerReply,
+				.args = { .radius = st::boxRadius },
+			} });
+		}
 
-	const auto cornerReaction = inner->add(
-		object_ptr<Ui::Checkbox>(
-			inner,
-			tr::lng_settings_chat_corner_reaction(tr::now),
-			Core::App().settings().cornerReaction(),
-			st::settingsCheckbox),
-		st::settingsCheckboxPadding);
-	cornerReaction->checkedChanges(
-	) | rpl::on_next([=](bool checked) {
-		Core::App().settings().setCornerReaction(checked);
-		Core::App().saveSettingsDelayed();
-	}, inner->lifetime());
-	if (highlights) {
-		highlights->push_back({ u"chat/corner-reaction"_q, {
-			.widget = cornerReaction,
-			.args = { .radius = st::boxRadius },
-		} });
+		const auto cornerReaction = inner->add(
+			object_ptr<Ui::Checkbox>(
+				inner,
+				tr::lng_settings_chat_corner_reaction(tr::now),
+				Core::App().settings().cornerReaction(),
+				st::settingsCheckbox),
+			st::settingsCheckboxPadding);
+		cornerReaction->checkedChanges(
+		) | rpl::on_next([=](bool checked) {
+			Core::App().settings().setCornerReaction(checked);
+			Core::App().saveSettingsDelayed();
+		}, inner->lifetime());
+		if (highlights) {
+			highlights->push_back({ u"chat/corner-reaction"_q, {
+				.widget = cornerReaction,
+				.args = { .radius = st::boxRadius },
+			} });
+		}
 	}
 
 	const auto pullToNext = inner->add(

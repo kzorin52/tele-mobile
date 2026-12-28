@@ -4,8 +4,9 @@
 #include "core/application.h"
 #include "lang/lang_keys.h"
 #include "platform/platform_specific.h"
+#include "tele/mobile/mobile_record_permission.h"
+#include "tele/mobile/touch_input.h"
 #include "tele/tele_lowercase.h"
-#include "ui/boxes/confirm_box.h"
 #include "ui/layers/generic_box.h"
 #include "ui/layers/show.h"
 #include "ui/widgets/continuous_sliders.h"
@@ -16,6 +17,7 @@
 #include "styles/style_menu_icons.h"
 
 #include <QtGui/QCursor>
+#include <QtGui/QGuiApplication>
 
 namespace Tele::Mobile {
 namespace {
@@ -37,7 +39,7 @@ void PreparingBox(
 		not_null<Ui::GenericBox*> box,
 		Fn<float64()> progress,
 		Fn<void()> cancel) {
-	box->setTitle(rpl::single(Lower(u"Preparing..."_q)));
+	box->setTitle(rpl::single(Lower(u"Preparing…"_q)));
 	box->setCloseByOutsideClick(false);
 	const auto slider = box->addRow(
 		object_ptr<Ui::FilledSlider>(box, st::mediaPlayerPlayback));
@@ -103,7 +105,10 @@ void ShowMediaMenu(QPointer<QWidget> parent, MediaMenu &&args) {
 			crl::on_main(cancelled);
 		}
 	});
-	menu->popup(QCursor::pos());
+	const auto cursor = QCursor::pos();
+	menu->popup(QGuiApplication::screenAt(cursor)
+		? cursor
+		: LastTouchPosition());
 }
 
 Fn<void()> ShowPreparingBox(Fn<float64()> progress, Fn<void()> cancel) {
@@ -121,19 +126,11 @@ Fn<void()> ShowPreparingBox(Fn<float64()> progress, Fn<void()> cancel) {
 }
 
 void ShowCameraDenied() {
-	const auto window = Core::App().activeWindow();
-	if (!window) {
-		return;
+	if (const auto window = Core::App().activeWindow()) {
+		ShowPermissionDenied(
+			window->uiShow(),
+			Platform::PermissionType::Camera);
 	}
-	window->uiShow()->show(Ui::MakeConfirmBox({
-		.text = Lower(u"Allow camera access in Settings."_q),
-		.confirmed = [](Fn<void()> close) {
-			Platform::OpenSystemSettingsForPermission(
-				Platform::PermissionType::Camera);
-			close();
-		},
-		.confirmText = tr::lng_menu_settings(),
-	}));
 }
 
 void ShowMediaFailed() {

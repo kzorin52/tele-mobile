@@ -5,12 +5,10 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
-#include "platform/ios/audio_session_ios.h"
+#include "platform/mobile/audio_session_mobile.h"
 
 #include "base/platform/ios/base_utilities_ios.h"
-#include "platform/platform_specific.h"
-
-#include <alc.h>
+#include "tele/tele_lowercase.h"
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <AVFAudio/AVFAudio.h>
@@ -23,294 +21,20 @@ namespace Platform {
 namespace AudioSession {
 namespace {
 
-constexpr auto kDeactivateDelay = crl::time(1000);
-constexpr auto kDeactivateInBackgroundDelay = crl::time(20'000);
-constexpr auto kReopenDelay = crl::time(150);
+using CallAudio::CallRoute;
+using CallAudio::kEarpieceRouteId;
+using CallAudio::kSpeakerRouteId;
 
-enum class Mode {
-	None,
-	Ambient,
-	Playback,
-	Record,
-};
+std::atomic<bool> Background = false;
+UIBackgroundTaskIdentifier BackgroundTask = UIBackgroundTaskInvalid;
 
-struct QueueState {
-	bool deviceOpen = false;
-	bool playbackRequired = false;
-	bool capturing = false;
-	Mode active = Mode::None;
-	int deactivation = 0;
-	UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
-	NSString *route = nil;
-};
-
-struct MainState {
-	Fn<void()> reopenDevice;
-	rpl::event_stream<Interruption> interruptions;
-	rpl::event_stream<> recordingInterruptions;
-	bool interrupted = false;
-	bool captureOpen = false;
-	bool reopenScheduled = false;
-};
-
-std::atomic<bool> InBackground = false;
-
-[[nodiscard]] dispatch_queue_t Queue() {
-	static const auto result = dispatch_queue_create(
-		"tele.audio.session",
-		DISPATCH_QUEUE_SERIAL);
-	return result;
-}
-
-[[nodiscard]] QueueState &OnQueue() {
-	static auto result = QueueState();
-	return result;
-}
-
-[[nodiscard]] MainState &OnMain() {
-	static const auto result = new MainState();
-	return *result;
-}
-
-void LogError(const char *action, NSError *error) {
-	LOG(("Audio Session Error: %1, %2").arg(
-		QString::fromLatin1(action),
-		NS2QString([error description])));
-}
-
-[[nodiscard]] Mode Needed(const QueueState &state) {
-	return state.capturing
-		? Mode::Record
-		: !state.deviceOpen
-		? Mode::None
-		: state.playbackRequired
-		? Mode::Playback
-		: Mode::Ambient;
-}
-
-[[nodiscard]] NSString *CurrentRoute() {
-	AVAudioSession *session = [AVAudioSession sharedInstance];
-	NSMutableString *result = [NSMutableString
-		stringWithFormat:@"%.0f", session.sampleRate];
-	for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
-		[result appendFormat:@"|%@", port.UID];
+bool Check(const char *action, BOOL success, NSError *error) {
+	if (!success) {
+		LOG(("Audio Session Error: %1, %2").arg(
+			QString::fromLatin1(action),
+			NS2QString([error description])));
 	}
-	return result;
-}
-
-void RememberRoute(QueueState &state) {
-	[state.route release];
-	state.route = [CurrentRoute() copy];
-}
-
-void FinishBackgroundTask(QueueState &state) {
-	if (state.task != UIBackgroundTaskInvalid) {
-		[[UIApplication sharedApplication] endBackgroundTask:state.task];
-		state.task = UIBackgroundTaskInvalid;
-	}
-}
-
-void Deactivate(QueueState &state) {
-	if (Needed(state) == Mode::None && state.active != Mode::None) {
-		NSError *error = nil;
-		if (![[AVAudioSession sharedInstance]
-				setActive:NO
-				withOptions:(AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation)
-				error:&error]) {
-			LogError("deactivate", error);
-		}
-		state.active = Mode::None;
-		state.playbackRequired = false;
-	}
-	FinishBackgroundTask(state);
-}
-
-void ScheduleDeactivate(QueueState &state) {
-	const auto id = ++state.deactivation;
-	const auto background = InBackground
-		&& (state.active == Mode::Playback);
-	if (background && state.task == UIBackgroundTaskInvalid) {
-		state.task = [[UIApplication sharedApplication]
-			beginBackgroundTaskWithExpirationHandler:^{
-				dispatch_sync(Queue(), ^{
-					Deactivate(OnQueue());
-				});
-			}];
-	}
-	const auto delay = background
-		? kDeactivateInBackgroundDelay
-		: kDeactivateDelay;
-	dispatch_after(
-		dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
-		Queue(),
-		^{
-			auto &state = OnQueue();
-			if (state.deactivation == id) {
-				Deactivate(state);
-			}
-		});
-}
-
-[[nodiscard]] bool Activate(Mode mode) {
-	AVAudioSession *session = [AVAudioSession sharedInstance];
-	const auto category = (mode == Mode::Record)
-		? AVAudioSessionCategoryPlayAndRecord
-		: (mode == Mode::Playback)
-		? AVAudioSessionCategoryPlayback
-		: AVAudioSessionCategoryAmbient;
-	const auto options = (mode == Mode::Record)
-		? (AVAudioSessionCategoryOptionDefaultToSpeaker
-			| AVAudioSessionCategoryOptionAllowBluetoothHFP
-			| AVAudioSessionCategoryOptionAllowBluetoothA2DP)
-		: AVAudioSessionCategoryOptions(0);
-	NSError *error = nil;
-	if (![session
-			setCategory:category
-			mode:AVAudioSessionModeDefault
-			options:options
-			error:&error]) {
-		LogError("category", error);
-		return false;
-	} else if (![session setActive:YES error:&error]) {
-		LogError("activate", error);
-		return false;
-	}
-	if (mode == Mode::Record) {
-		[session
-			setAllowHapticsAndSystemSoundsDuringRecording:YES
-			error:nil];
-	}
-	return true;
-}
-
-[[nodiscard]] bool Apply(QueueState &state) {
-	const auto mode = Needed(state);
-	if (mode == Mode::None) {
-		ScheduleDeactivate(state);
-		return true;
-	}
-	++state.deactivation;
-	FinishBackgroundTask(state);
-	if (state.active == mode) {
-		return true;
-	} else if (!Activate(mode)) {
-		return false;
-	}
-	state.active = mode;
-	if (mode != Mode::Ambient) {
-		crl::on_main([] {
-			OnMain().interrupted = false;
-		});
-	}
-	return true;
-}
-
-[[nodiscard]] bool SetCapturing(bool capturing) {
-	__block auto result = true;
-	dispatch_sync(Queue(), ^{
-		@autoreleasepool {
-			auto &state = OnQueue();
-			if (state.capturing == capturing) {
-				return;
-			}
-			state.capturing = capturing;
-			result = Apply(state);
-			if (!result) {
-				state.capturing = false;
-			}
-		}
-	});
-	return result;
-}
-
-void CaptureOpened() {
-	crl::on_main([] {
-		auto &state = OnMain();
-		state.captureOpen = true;
-		state.interruptions.fire(Interruption::Began);
-	});
-}
-
-void CaptureClosed() {
-	crl::on_main([] {
-		auto &state = OnMain();
-		state.captureOpen = false;
-		if (!state.interrupted) {
-			state.interruptions.fire(Interruption::Resume);
-		}
-	});
-}
-
-void Reopen() {
-	auto &state = OnMain();
-	if (const auto callback = state.reopenDevice) {
-		callback();
-	}
-}
-
-void SessionLost(bool keepPlayback) {
-	__block auto capturing = false;
-	dispatch_sync(Queue(), ^{
-		auto &state = OnQueue();
-		state.active = Mode::None;
-		if (!keepPlayback) {
-			state.playbackRequired = false;
-		}
-		capturing = state.capturing;
-	});
-	if (capturing) {
-		OnMain().recordingInterruptions.fire({});
-	}
-}
-
-void InterruptionBegan() {
-	auto &state = OnMain();
-	state.interrupted = true;
-	SessionLost(false);
-	state.interruptions.fire(Interruption::Began);
-	Reopen();
-}
-
-void InterruptionEnded(bool resume) {
-	auto &state = OnMain();
-	state.interrupted = false;
-	if (!resume) {
-		state.interruptions.fire(Interruption::Ended);
-	} else if (!state.captureOpen) {
-		state.interruptions.fire(Interruption::Resume);
-	}
-}
-
-void ReopenIfRouteChanged() {
-	OnMain().reopenScheduled = false;
-	__block auto changed = false;
-	dispatch_sync(Queue(), ^{
-		@autoreleasepool {
-			auto &state = OnQueue();
-			changed = state.deviceOpen
-				&& ![CurrentRoute() isEqualToString:state.route];
-		}
-	});
-	if (changed) {
-		Reopen();
-	}
-}
-
-void RouteChanged(bool outputLost) {
-	auto &state = OnMain();
-	if (outputLost) {
-		state.interruptions.fire(Interruption::Began);
-		state.interruptions.fire(Interruption::Ended);
-	}
-	if (!state.reopenScheduled) {
-		state.reopenScheduled = true;
-		dispatch_after(
-			dispatch_time(DISPATCH_TIME_NOW, kReopenDelay * NSEC_PER_MSEC),
-			dispatch_get_main_queue(),
-			^{
-				crl::on_main([] { ReopenIfRouteChanged(); });
-			});
-	}
+	return success;
 }
 
 [[nodiscard]] bool OutputLost(NSDictionary *info) {
@@ -331,7 +55,25 @@ void RouteChanged(bool outputLost) {
 	return false;
 }
 
-void Observe(NSNotificationName name, void(^handler)(NSDictionary*)) {
+[[nodiscard]] CallRoute::Kind RouteKind(AVAudioSessionPort type) {
+	using Kind = CallRoute::Kind;
+	if ([type isEqualToString:AVAudioSessionPortBuiltInSpeaker]) {
+		return Kind::Speaker;
+	} else if ([type isEqualToString:AVAudioSessionPortBuiltInReceiver]) {
+		return Kind::Earpiece;
+	} else if ([type isEqualToString:AVAudioSessionPortBluetoothHFP]
+		|| [type isEqualToString:AVAudioSessionPortBluetoothA2DP]
+		|| [type isEqualToString:AVAudioSessionPortBluetoothLE]) {
+		return Kind::Bluetooth;
+	} else if ([type isEqualToString:AVAudioSessionPortHeadphones]
+		|| [type isEqualToString:AVAudioSessionPortHeadsetMic]
+		|| [type isEqualToString:AVAudioSessionPortUSBAudio]) {
+		return Kind::Headset;
+	}
+	return Kind::Other;
+}
+
+void Subscribe(NSNotificationName name, void(^handler)(NSDictionary*)) {
 	[[NSNotificationCenter defaultCenter]
 		addObserverForName:name
 		object:nil
@@ -343,124 +85,303 @@ void Observe(NSNotificationName name, void(^handler)(NSDictionary*)) {
 
 } // namespace
 
-void Start(Fn<void()> reopenDevice) {
-	OnMain().reopenDevice = std::move(reopenDevice);
+namespace Native {
 
-	static auto Observing = false;
-	if (Observing) {
-		return;
-	}
-	Observing = true;
-
+void Observe() {
 	@autoreleasepool {
 
-	InBackground = ([UIApplication sharedApplication].applicationState
+	Background = ([UIApplication sharedApplication].applicationState
 		== UIApplicationStateBackground);
-	Observe(UIApplicationDidEnterBackgroundNotification, ^(NSDictionary*) {
-		InBackground = true;
+	Subscribe(UIApplicationDidEnterBackgroundNotification, ^(NSDictionary*) {
+		Background = true;
 	});
-	Observe(UIApplicationWillEnterForegroundNotification, ^(NSDictionary*) {
-		InBackground = false;
+	Subscribe(UIApplicationWillEnterForegroundNotification, ^(NSDictionary*) {
+		Background = false;
 	});
-	Observe(AVAudioSessionInterruptionNotification, ^(NSDictionary *info) {
+	Subscribe(UIApplicationDidBecomeActiveNotification, ^(NSDictionary*) {
+		SystemBecameActive();
+	});
+	Subscribe(AVAudioSessionInterruptionNotification, ^(NSDictionary *info) {
 		const auto type = [info[AVAudioSessionInterruptionTypeKey]
 			unsignedIntegerValue];
 		const auto options = [info[AVAudioSessionInterruptionOptionKey]
 			unsignedIntegerValue];
 		if (type == AVAudioSessionInterruptionTypeBegan) {
-			crl::on_main([] { InterruptionBegan(); });
+			SystemInterruptionBegan();
 		} else {
-			const auto resume = (options
-				& AVAudioSessionInterruptionOptionShouldResume) != 0;
-			crl::on_main([=] { InterruptionEnded(resume); });
+			SystemInterruptionEnded((options
+				& AVAudioSessionInterruptionOptionShouldResume) != 0);
 		}
 	});
-	Observe(AVAudioSessionRouteChangeNotification, ^(NSDictionary *info) {
-		const auto outputLost = OutputLost(info);
-		crl::on_main([=] { RouteChanged(outputLost); });
+	Subscribe(AVAudioSessionRouteChangeNotification, ^(NSDictionary *info) {
+		SystemRouteChanged(OutputLost(info));
 	});
-	Observe(
+	Subscribe(
 		AVAudioSessionMediaServicesWereResetNotification,
-		^(NSDictionary*) {
-			crl::on_main([] {
-				SessionLost(true);
-				Reopen();
-			});
-		});
+		^(NSDictionary*) { SystemServicesReset(); });
 
 	}
 }
 
-rpl::producer<Interruption> Interruptions() {
-	return OnMain().interruptions.events();
+bool Configure(Mode mode, bool activate) {
+	@autoreleasepool {
+
+	const auto call = (mode == Mode::Call) || (mode == Mode::VideoCall);
+#if TARGET_OS_SIMULATOR
+	const auto record = false;
+	if (mode == Mode::Record) {
+		mode = Mode::Playback;
+	}
+#else // TARGET_OS_SIMULATOR
+	const auto record = (mode == Mode::Record);
+#endif // TARGET_OS_SIMULATOR
+	const auto category = (call || record)
+		? AVAudioSessionCategoryPlayAndRecord
+		: (mode == Mode::Playback)
+		? AVAudioSessionCategoryPlayback
+		: AVAudioSessionCategoryAmbient;
+	const auto options = record
+		? (AVAudioSessionCategoryOptionDefaultToSpeaker
+			| AVAudioSessionCategoryOptionAllowBluetoothHFP
+			| AVAudioSessionCategoryOptionAllowBluetoothA2DP)
+		: call
+		? AVAudioSessionCategoryOptionAllowBluetoothHFP
+		: AVAudioSessionCategoryOptions(0);
+	const auto kind = (mode == Mode::Call)
+		? AVAudioSessionModeVoiceChat
+		: (mode == Mode::VideoCall)
+		? AVAudioSessionModeVideoChat
+		: AVAudioSessionModeDefault;
+	AVAudioSession *session = [AVAudioSession sharedInstance];
+	NSError *error = nil;
+	const auto configured = [session
+		setCategory:category
+		mode:kind
+		options:options
+		error:&error];
+	if (!Check("category", configured, error)) {
+		return false;
+	} else if (!activate) {
+		return true;
+	}
+	const auto activated = [session setActive:YES error:&error];
+	if (!Check("activate", activated, error)) {
+		return false;
+	}
+	if (record) {
+		[session
+			setAllowHapticsAndSystemSoundsDuringRecording:YES
+			error:nil];
+	}
+	return true;
+
+	}
 }
 
-rpl::producer<> RecordingInterruptions() {
-	return OnMain().recordingInterruptions.events();
+void Deactivate() {
+	@autoreleasepool {
+
+	NSError *error = nil;
+	const auto deactivated = [[AVAudioSession sharedInstance]
+		setActive:NO
+		withOptions:(
+			AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation)
+		error:&error];
+	Check("deactivate", deactivated, error);
+
+	}
 }
 
-bool Open() {
-	__block auto result = false;
-	dispatch_sync(Queue(), ^{
-		@autoreleasepool {
-			auto &state = OnQueue();
-			state.deviceOpen = true;
-			result = Apply(state);
-			if (result) {
-				RememberRoute(state);
-			} else {
-				state.deviceOpen = false;
-				state.playbackRequired = false;
-			}
+QString Route() {
+	@autoreleasepool {
+
+	AVAudioSession *session = [AVAudioSession sharedInstance];
+	auto result = QString::number(int(session.sampleRate));
+	for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
+		result += '|' + NS2QString(port.UID);
+	}
+	return result;
+
+	}
+}
+
+std::vector<CallRoute> CallRoutes() {
+	@autoreleasepool {
+
+	using Kind = CallRoute::Kind;
+	AVAudioSession *session = [AVAudioSession sharedInstance];
+	AVAudioSessionPortDescription *output
+		= session.currentRoute.outputs.firstObject;
+	const auto now = RouteKind(output.portType);
+	auto result = std::vector<CallRoute>();
+	for (AVAudioSessionPortDescription *port in session.availableInputs) {
+		if ([port.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
+			continue;
 		}
+		const auto kind = RouteKind(port.portType);
+		result.push_back({
+			.id = NS2QString(port.UID),
+			.name = NS2QString(port.portName),
+			.kind = kind,
+			.current = output && (kind == now) && ((kind != Kind::Bluetooth)
+				|| [port.portName isEqualToString:output.portName]),
+		});
+	}
+	const auto builtin = (now == Kind::Speaker) || (now == Kind::Earpiece);
+	if (output
+		&& !builtin
+		&& !ranges::contains(result, true, &CallRoute::current)) {
+		result.push_back({
+			.id = NS2QString(output.UID),
+			.name = NS2QString(output.portName),
+			.kind = now,
+			.current = true,
+		});
+	}
+	result.insert(begin(result), {
+		.id = kSpeakerRouteId,
+		.name = Tele::Lower(u"Speaker"_q),
+		.kind = Kind::Speaker,
+		.current = (now == Kind::Speaker),
 	});
+	const auto phone = ([UIDevice currentDevice].userInterfaceIdiom
+		== UIUserInterfaceIdiomPhone);
+	if (phone && !ranges::contains(result, Kind::Headset, &CallRoute::kind)) {
+		result.insert(begin(result), {
+			.id = kEarpieceRouteId,
+			.name = Tele::Lower(u"Phone"_q),
+			.kind = Kind::Earpiece,
+			.current = (now == Kind::Earpiece),
+		});
+	}
+	return result;
+
+	}
+}
+
+void SelectCallRoute(const QString &id) {
+	@autoreleasepool {
+
+	AVAudioSession *session = [AVAudioSession sharedInstance];
+	NSString *identifier = Q2NSString(id);
+	const auto speaker = (id == kSpeakerRouteId);
+	NSError *error = nil;
+	const auto overridden = [session
+		overrideOutputAudioPort:(speaker
+			? AVAudioSessionPortOverrideSpeaker
+			: AVAudioSessionPortOverrideNone)
+		error:&error];
+	Check("speaker", overridden, error);
+	if (speaker) {
+		return;
+	}
+	AVAudioSessionPortDescription *input = nil;
+	const auto earpiece = (id == kEarpieceRouteId);
+	for (AVAudioSessionPortDescription *port in session.availableInputs) {
+		if (earpiece
+			? [port.portType isEqualToString:AVAudioSessionPortBuiltInMic]
+			: [port.UID isEqualToString:identifier]) {
+			input = port;
+			break;
+		}
+	}
+	const auto preferred = [session setPreferredInput:input error:&error];
+	Check("input", preferred, error);
+
+	}
+}
+
+void SetProximityMonitoring(bool enabled) {
+	[UIDevice currentDevice].proximityMonitoringEnabled = enabled;
+}
+
+bool InBackground() {
+	return Background;
+}
+
+void BeginBackgroundTime() {
+	BackgroundTask = [[UIApplication sharedApplication]
+		beginBackgroundTaskWithExpirationHandler:^{
+			SystemBackgroundTimeExpired();
+		}];
+}
+
+void EndBackgroundTime() {
+	const auto task = std::exchange(BackgroundTask, UIBackgroundTaskInvalid);
+	if (task != UIBackgroundTaskInvalid) {
+		[[UIApplication sharedApplication] endBackgroundTask:task];
+	}
+}
+
+} // namespace Native
+} // namespace AudioSession
+
+namespace AudioCapture::Native {
+#if TARGET_OS_SIMULATOR
+namespace {
+
+constexpr auto kChunksPerSecond = 50;
+constexpr auto kToneFrequency = 330.;
+constexpr auto kToneWave = 1.5;
+constexpr auto kToneVolume = 12000.;
+
+} // namespace
+
+struct Unit {
+	dispatch_source_t timer = nullptr;
+	dispatch_queue_t queue = nullptr;
+};
+
+Unit *Start(not_null<Device*> device, int frequency) {
+	const auto result = new Unit();
+	result->queue = dispatch_queue_create("tele.tone", nullptr);
+	result->timer = dispatch_source_create(
+		DISPATCH_SOURCE_TYPE_TIMER,
+		0,
+		0,
+		result->queue);
+	const auto count = frequency / kChunksPerSecond;
+	__block auto position = int64();
+	dispatch_source_set_timer(
+		result->timer,
+		DISPATCH_TIME_NOW,
+		NSEC_PER_SEC / kChunksPerSecond,
+		0);
+	dispatch_source_set_event_handler(result->timer, ^{
+		auto samples = std::vector<int16>(count);
+		for (auto &sample : samples) {
+			const auto time = (position++) * 2. * M_PI / frequency;
+			sample = int16(kToneVolume
+				* std::sin(time * kToneFrequency)
+				* std::abs(std::sin(time * kToneWave)));
+		}
+		Push(device, samples.data(), count);
+	});
+	dispatch_resume(result->timer);
 	return result;
 }
 
-void Close() {
-	dispatch_async(Queue(), ^{
-		@autoreleasepool {
-			auto &state = OnQueue();
-			if (state.deviceOpen) {
-				state.deviceOpen = false;
-				[[maybe_unused]] const auto applied = Apply(state);
-			}
-		}
-	});
+void Stop(Unit *unit) {
+	dispatch_source_cancel(unit->timer);
+	dispatch_sync(unit->queue, ^{});
+	dispatch_release(unit->timer);
+	dispatch_release(unit->queue);
+	delete unit;
 }
 
-void RequirePlayback() {
-	dispatch_sync(Queue(), ^{
-		@autoreleasepool {
-			auto &state = OnQueue();
-			state.playbackRequired = true;
-			if (state.deviceOpen) {
-				[[maybe_unused]] const auto applied = Apply(state);
-			}
-		}
-	});
-}
-
-} // namespace AudioSession
-
-namespace AudioCapture {
+#else // TARGET_OS_SIMULATOR
 namespace {
 
 constexpr auto kMaxFrames = UInt32(4096);
-constexpr auto kRingSize = uint32(1 << 17);
 constexpr auto kInputBus = AudioUnitElement(1);
 constexpr auto kOutputBus = AudioUnitElement(0);
 
 } // namespace
 
-struct Device {
-	int frequency = 0;
-	AudioUnit unit = nullptr;
-	std::atomic<uint32> written = 0;
-	std::atomic<uint32> taken = 0;
-	std::atomic<bool> failed = false;
+struct Unit {
+	not_null<Device*> device;
+	AudioUnit audio = nullptr;
 	std::array<int16, kMaxFrames> rendered;
-	std::array<int16, kRingSize> ring;
 };
 
 namespace {
@@ -472,7 +393,7 @@ OSStatus Render(
 		UInt32 bus,
 		UInt32 frames,
 		AudioBufferList *) {
-	const auto device = static_cast<Device*>(context);
+	const auto unit = static_cast<Unit*>(context);
 	if (frames > kMaxFrames) {
 		return kAudioUnitErr_TooManyFramesToProcess;
 	}
@@ -481,42 +402,23 @@ OSStatus Render(
 		.mBuffers = { {
 			.mNumberChannels = 1,
 			.mDataByteSize = UInt32(frames * sizeof(int16)),
-			.mData = device->rendered.data(),
+			.mData = unit->rendered.data(),
 		} },
 	};
 	const auto status = AudioUnitRender(
-		device->unit,
+		unit->audio,
 		flags,
 		time,
 		bus,
 		frames,
 		&list);
-	if (status != noErr) {
-		return status;
+	if (status == noErr) {
+		Push(unit->device, unit->rendered.data(), int(frames));
 	}
-	const auto written = device->written.load(std::memory_order_relaxed);
-	const auto taken = device->taken.load(std::memory_order_acquire);
-	const auto count = std::min(
-		uint32(frames),
-		kRingSize - (written - taken));
-	const auto offset = written % kRingSize;
-	const auto first = std::min(count, kRingSize - offset);
-	const auto from = device->rendered.data();
-	std::copy(from, from + first, device->ring.data() + offset);
-	std::copy(from + first, from + count, device->ring.data());
-	device->written.store(written + count, std::memory_order_release);
-	return noErr;
+	return status;
 }
 
-void DestroyUnit(Device *device) {
-	if (const auto unit = base::take(device->unit)) {
-		AudioOutputUnitStop(unit);
-		AudioUnitUninitialize(unit);
-		AudioComponentInstanceDispose(unit);
-	}
-}
-
-[[nodiscard]] bool CreateUnit(Device *device) {
+[[nodiscard]] bool Create(not_null<Unit*> unit, int frequency) {
 	const auto check = [](const char *action, OSStatus status) {
 		if (status != noErr) {
 			LOG(("Audio Capture Error: %1, %2").arg(
@@ -533,8 +435,8 @@ void DestroyUnit(Device *device) {
 	if (!component
 		|| !check("create", AudioComponentInstanceNew(
 			component,
-			&device->unit))) {
-		device->unit = nullptr;
+			&unit->audio))) {
+		unit->audio = nullptr;
 		return false;
 	}
 	const auto set = [&](
@@ -544,7 +446,7 @@ void DestroyUnit(Device *device) {
 			AudioUnitElement bus,
 			const auto &value) {
 		return check(action, AudioUnitSetProperty(
-			device->unit,
+			unit->audio,
 			property,
 			scope,
 			bus,
@@ -555,7 +457,7 @@ void DestroyUnit(Device *device) {
 	const auto disabled = UInt32(0);
 	const auto maxFrames = kMaxFrames;
 	const auto format = AudioStreamBasicDescription{
-		.mSampleRate = Float64(device->frequency),
+		.mSampleRate = Float64(frequency),
 		.mFormatID = kAudioFormatLinearPCM,
 		.mFormatFlags = (AudioFormatFlags(kAudioFormatFlagIsSignedInteger)
 			| AudioFormatFlags(kAudioFormatFlagsNativeEndian)
@@ -568,7 +470,7 @@ void DestroyUnit(Device *device) {
 	};
 	const auto callback = AURenderCallbackStruct{
 		.inputProc = &Render,
-		.inputProcRefCon = device,
+		.inputProcRefCon = unit.get(),
 	};
 	const auto created = set(
 		"enable input",
@@ -600,70 +502,32 @@ void DestroyUnit(Device *device) {
 		kAudioUnitScope_Global,
 		kInputBus,
 		callback
-	) && check("initialize", AudioUnitInitialize(device->unit)
-	) && check("start", AudioOutputUnitStart(device->unit));
-	if (!created) {
-		DestroyUnit(device);
-	}
+	) && check("initialize", AudioUnitInitialize(unit->audio)
+	) && check("start", AudioOutputUnitStart(unit->audio));
 	return created;
 }
 
 } // namespace
 
-Device *Open(int frequency) {
-	if (GetPermissionStatus(PermissionType::Microphone)
-		!= PermissionStatus::Granted) {
-		LOG(("Audio Capture Error: no microphone permission."));
+Unit *Start(not_null<Device*> device, int frequency) {
+	const auto result = new Unit{ .device = device };
+	if (!Create(result, frequency)) {
+		Stop(result);
 		return nullptr;
 	}
-	const auto result = new Device();
-	result->frequency = frequency;
-	AudioSession::CaptureOpened();
 	return result;
 }
 
-bool ErrorHappened(Device *device) {
-	return device->failed;
-}
-
-void alcCaptureStart(Device *device) {
-	if (device->unit) {
-		return;
+void Stop(Unit *unit) {
+	if (unit->audio) {
+		AudioOutputUnitStop(unit->audio);
+		AudioUnitUninitialize(unit->audio);
+		AudioComponentInstanceDispose(unit->audio);
 	}
-	device->failed = !AudioSession::SetCapturing(true) || !CreateUnit(device);
+	delete unit;
 }
 
-void alcCaptureStop(Device *device) {
-	DestroyUnit(device);
-	[[maybe_unused]] const auto restored = AudioSession::SetCapturing(false);
-}
+#endif // TARGET_OS_SIMULATOR
 
-void alcCaptureCloseDevice(Device *device) {
-	alcCaptureStop(device);
-	delete device;
-	AudioSession::CaptureClosed();
-}
-
-void alcCaptureSamples(Device *device, void *buffer, int samples) {
-	const auto written = device->written.load(std::memory_order_acquire);
-	const auto taken = device->taken.load(std::memory_order_relaxed);
-	const auto count = std::min(uint32(samples), written - taken);
-	const auto offset = taken % kRingSize;
-	const auto first = std::min(count, kRingSize - offset);
-	const auto from = device->ring.data();
-	const auto to = static_cast<int16*>(buffer);
-	std::copy(from + offset, from + offset + first, to);
-	std::copy(from, from + (count - first), to + first);
-	device->taken.store(taken + count, std::memory_order_release);
-}
-
-void alcGetIntegerv(Device *device, int param, int size, int *values) {
-	Expects(param == ALC_CAPTURE_SAMPLES);
-	Expects(size == 1);
-
-	*values = int(device->written.load(std::memory_order_acquire)
-		- device->taken.load(std::memory_order_relaxed));
-}
-
-} // namespace AudioCapture
+} // namespace AudioCapture::Native
 } // namespace Platform

@@ -1,5 +1,6 @@
 #include "tele/scripting/tele_script_data.h"
 
+#include "base/platform/base_platform_info.h"
 #include "tele/scripting/tele_script_instance.h"
 #include "tele/scripting/tele_script_native.h"
 
@@ -25,8 +26,12 @@
 namespace Tele::Scripting {
 namespace {
 
-constexpr auto kMaxArea = qint64(100'000'000);
-constexpr auto kMaxOutput = qint64(256 * 1024 * 1024);
+constexpr auto kMaxArea = qint64(::Platform::IsMobile()
+	? 25'000'000
+	: 100'000'000);
+constexpr auto kMaxOutput = qint64(::Platform::IsMobile() ? 64 : 256)
+	* 1024
+	* 1024;
 constexpr auto kChunk = 256 * 1024;
 
 constexpr auto kGzip = 0;
@@ -258,8 +263,8 @@ using Maker = JSValue (*)(JSContext*, const Outcome&);
 }
 
 [[nodiscard]] QString TooBig(const QString &what, QSize size) {
-	return what + u": %1x%2 is over 100 megapixels"_q.arg(
-		size.width()).arg(size.height());
+	return what + u": %1x%2 is over %3 megapixels"_q.arg(
+		size.width()).arg(size.height()).arg(kMaxArea / 1'000'000);
 }
 
 [[nodiscard]] ImageRead Decode(const QByteArray &bytes, const QString &what) {
@@ -411,7 +416,8 @@ using Maker = JSValue (*)(JSContext*, const Outcome&);
 		if (!sizes) {
 			return Failure(
 				"quota-exceeded",
-				what + u": the result would be over 100 megapixels"_q);
+				what + u": the result would be over %1 megapixels"_q.arg(
+					kMaxArea / 1'000'000));
 		}
 		auto scaled = image.scaled(
 			sizes->scaled,

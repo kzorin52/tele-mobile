@@ -893,7 +893,7 @@ void SendFilesBox::initPreview() {
 	updateBoxSize();
 
 	_dimensionsLifetime.destroy();
-	_inner->resizeToWidth(st::boxWideWidth);
+	_inner->resizeToWidth(Ui::AttachBoxWidth());
 
 	rpl::combine(
 		_inner->heightValue(),
@@ -937,6 +937,7 @@ void SendFilesBox::enqueueNextPrepare() {
 }
 
 void SendFilesBox::prepare() {
+	_previewMaxHeight = Ui::AttachPreviewMaxHeight();
 	initSendWay();
 	setupCaption();
 	setupSendWayControls();
@@ -1039,7 +1040,7 @@ void SendFilesBox::refreshAllAfterChanges(int fromItem, Fn<void()> perform) {
 		}
 		_sendWay = sendWay;
 	}
-	_inner->resizeToWidth(st::boxWideWidth);
+	_inner->resizeToWidth(Ui::AttachBoxWidth());
 	refreshControls();
 	captionResized();
 	updateSelectionMode();
@@ -1569,7 +1570,7 @@ void SendFilesBox::initSendWay() {
 		updateEmojiPanelGeometry();
 		applyBlockChanges();
 		generatePreviewFrom(0);
-		_inner->resizeToWidth(st::boxWideWidth);
+		_inner->resizeToWidth(Ui::AttachBoxWidth());
 		refreshControls();
 		captionResized();
 		if (was != hidden()) {
@@ -2747,6 +2748,20 @@ void SendFilesBox::refreshTitleText() {
 
 void SendFilesBox::updateBoxSize() {
 	auto footerHeight = 0;
+	const auto compact = Ui::AttachBoxCompact();
+	const auto extra = std::min(_st.files.checkbox.width, 0);
+	const auto shift = (compact
+		&& _groupFiles
+		&& _sendImagesAsPhotos
+		&& !_groupFiles->isHidden()
+		&& !_sendImagesAsPhotos->isHidden())
+		? (_groupFiles->naturalWidth() + extra + st::boxPhotoCaptionSkip)
+		: 0;
+	_checksRowShift = (shift
+		&& (shift + _sendImagesAsPhotos->naturalWidth() + extra
+			<= Ui::AttachPreviewWidth() + st::boxPhotoCaptionSkip * 2))
+		? shift
+		: 0;
 	if (!_caption->isHidden()) {
 		footerHeight += st::boxPhotoCaptionSkip + _caption->height();
 	}
@@ -2759,6 +2774,10 @@ void SendFilesBox::updateBoxSize() {
 	} };
 	for (const auto &pair : pairs) {
 		const auto pointer = pair.first;
+		if ((compact && pointer == _hintLabel.data())
+			|| (_checksRowShift && pointer == _groupFiles.data())) {
+			continue;
+		}
 		if (pointer && !pointer->isHidden()) {
 			footerHeight += pair.second + pointer->heightNoMargins();
 		}
@@ -2785,7 +2804,10 @@ void SendFilesBox::keyPressEvent(QKeyEvent *e) {
 void SendFilesBox::paintEvent(QPaintEvent *e) {
 	BoxContent::paintEvent(e);
 
-	if (!_titleText.isEmpty()) {
+	const auto covered = Ui::PhoneMode()
+		&& !_caption->isHidden()
+		&& (_caption->y() < _titleHeight.current());
+	if (!_titleText.isEmpty() && !covered) {
 		auto p = QPainter(this);
 
 		p.setFont(st::boxTitleFont);
@@ -2802,12 +2824,22 @@ void SendFilesBox::paintEvent(QPaintEvent *e) {
 void SendFilesBox::resizeEvent(QResizeEvent *e) {
 	BoxContent::resizeEvent(e);
 	updateControlsGeometry();
+	const auto limit = Ui::AttachPreviewMaxHeight();
+	if (std::exchange(_previewMaxHeight, limit) != limit) {
+		crl::on_main(this, [=] {
+			applyBlockChanges();
+			generatePreviewFrom(0);
+			_inner->resizeToWidth(Ui::AttachBoxWidth());
+			refreshControls();
+			captionResized();
+		});
+	}
 }
 
 void SendFilesBox::updateControlsGeometry() {
 	auto bottom = height();
 	if (!_caption->isHidden()) {
-		_caption->resize(st::sendMediaPreviewSize, _caption->height());
+		_caption->resize(Ui::AttachPreviewWidth(), _caption->height());
 		_caption->moveToLeft(
 			st::boxPhotoPadding.left(),
 			bottom - _caption->height());
@@ -2816,7 +2848,7 @@ void SendFilesBox::updateControlsGeometry() {
 		if (_emojiToggle) {
 			_emojiToggle->moveToLeft(
 				(st::boxPhotoPadding.left()
-					+ st::sendMediaPreviewSize
+					+ Ui::AttachPreviewWidth()
 					- _emojiToggle->width()),
 				_caption->y() + st::boxAttachEmojiTop);
 			_emojiToggle->update();
@@ -2832,18 +2864,29 @@ void SendFilesBox::updateControlsGeometry() {
 		{ _sendImagesAsPhotos.data(), st::boxPhotoCompressedSkip },
 		{ _wayRemember.data(), st::boxPhotoCompressedSkip },
 	} };
+	auto rowTop = height();
 	for (const auto &pair : ranges::views::reverse(pairs)) {
 		const auto pointer = pair.first;
 		if (pointer && !pointer->isHidden()) {
-			if (Ui::PhoneMode()
+			if (_checksRowShift && pointer == _groupFiles.data()) {
+				pointer->moveToLeft(st::boxPhotoPadding.left(), rowTop);
+				continue;
+			} else if ((Ui::AttachBoxCompact()
+					&& pointer == _hintLabel.data())
+				|| (Ui::PhoneMode()
 				&& (bottom - pointer->heightNoMargins() - pair.second
-					< _titleHeight.current())) {
+					< _titleHeight.current()))) {
 				pointer->moveToLeft(0, height());
+				rowTop = height();
 				continue;
 			}
+			const auto shift = (pointer == _sendImagesAsPhotos.data())
+				? _checksRowShift
+				: 0;
+			rowTop = bottom - pointer->heightNoMargins();
 			pointer->moveToLeft(
-				st::boxPhotoPadding.left(),
-				bottom - pointer->heightNoMargins());
+				st::boxPhotoPadding.left() + shift,
+				rowTop);
 			bottom -= pair.second + pointer->heightNoMargins();
 		}
 	}
@@ -2882,7 +2925,8 @@ void SendFilesBox::requestToTakeTextWithTags() {
 }
 
 void SendFilesBox::setInnerFocus() {
-	if (!_caption->isHidden()) {
+	const auto silent = Ui::PhoneMode() && !Ui::InFocusChain(_caption);
+	if (!_caption->isHidden() && !silent) {
 		_caption->setFocusFast();
 	} else {
 		BoxContent::setInnerFocus();

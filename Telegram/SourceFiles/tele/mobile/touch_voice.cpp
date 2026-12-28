@@ -29,4 +29,19 @@ int VoiceSlideLimit() {
 	return st::mobileVoiceCancelSlide;
 }
 
+float64 VoiceLockProgress(QPoint pressed, QPoint global) {
+	return std::clamp(
+		(pressed.y() - global.y()) / float64(st::mobileVoiceLockSlide),
+		0.,
+		1.);
+}
+
+bool VoiceLocks(QPoint pressed, QPoint global, bool released) {
+	const auto delta = pressed - global;
+	return released
+		? (delta.y() >= st::mobileVoiceLockRelease
+			&& delta.y() > std::abs(delta.x()))
+		: (delta.y() >= st::mobileVoiceLockSlide);
+}
+
 } // namespace Tele::Mobile

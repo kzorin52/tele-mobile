@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_cloud_password.h"
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "boxes/peers/add_bot_to_chat_box.h"
 #include "boxes/peers/community_box.h"
 #include "boxes/peers/edit_peer_info_box.h"
@@ -134,7 +135,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller_link_info.h"
 #include "tele/secret/secret_chats.h"
 #include "tele/tele_bookmarks.h"
-#include "tele/tele_calls.h"
 #include "tele/tele_changelog_chat.h"
 #include "tele/tele_communities.h"
 #include "tele/tele_compact_folders.h"
@@ -1140,9 +1140,6 @@ void SessionNavigation::resolveConferenceCall(
 		QString slug,
 		MsgId inviteMsgId,
 		FullMsgId contextId) {
-	if (Tele::CallsUnavailable()) {
-		return;
-	}
 	_conferenceCallResolveContextId = contextId;
 	if (_conferenceCallSlug == slug
 		&& _conferenceCallInviteMsgId == inviteMsgId) {
@@ -2313,7 +2310,9 @@ void SessionController::activateFirstChatsFilter() {
 	_filtersActivated = true;
 	const auto id = session().data().chatsFilters().defaultId();
 	const auto main = widget()->sessionContent();
-	if (main && main->firstSection()) {
+	if (main
+		&& (main->firstSection()
+			|| (Platform::IsMobile() && main->isMainSectionShown()))) {
 		// Not the user's choice, so an open News stays over the chats list.
 		applyActiveChatsFilter(id);
 	} else if (main && !main->isMainSectionShown()) {

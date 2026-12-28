@@ -293,7 +293,7 @@ void CollectSubmenus(
 	} else if (entry.type == Type::Submenu) {
 		return (entry.title.isEmpty() || entry.title == u"Submenu"_q)
 			? DefaultTitle()
-			: LowerOnly(entry.title);
+			: MenuSubmenuTitle(entry.title);
 	} else if (entry.type == Type::Item) {
 		if (const auto item = LookupMenuItem(kind, entry.key)) {
 			return MenuItemLabel(*item);

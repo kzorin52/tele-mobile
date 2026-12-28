@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "history/view/media/history_view_html_widget.h"
 #include "history/view/history_view_element.h"
+#include "tele/mobile/page_motion.h"
 #include "tgw/tgw_renderer.h"
 #include "ui/click_handler.h"
 
@@ -70,6 +71,7 @@ WidgetTouch::WidgetTouch(WidgetTouchArgs &&args)
 , _menu(std::move(args.menu))
 , _resetSpeed(std::move(args.resetSpeed))
 , _dropTouch(std::move(args.dropTouch))
+, _page(std::move(args.page))
 , _holdTimer([=] { hold(); }) {
 	base::install_event_filter(_list, [weak = base::make_weak(this)](
 			not_null<QEvent*> e) {
@@ -83,6 +85,14 @@ WidgetTouch::WidgetTouch(WidgetTouchArgs &&args)
 		}
 		return base::EventFilterResult::Continue;
 	});
+	Tele::Mobile::RegisterBack(_list, [weak = base::make_weak(this)](
+			Tele::Mobile::DragRequest request)
+	-> std::optional<Tele::Mobile::BackStep> {
+		const auto strong = weak.get();
+		return (strong && !request.edge && strong->claimsSwipe())
+			? std::make_optional(Tele::Mobile::BackStep())
+			: std::nullopt;
+	});
 }
 
 WidgetTouch::~WidgetTouch() {
@@ -92,6 +102,9 @@ WidgetTouch::~WidgetTouch() {
 
 bool WidgetTouch::begin(QPoint global) {
 	finish();
+	if (_page.core) {
+		return press(nullptr, _page.core(), global);
+	}
 	const auto local = _list->mapFromGlobal(global);
 	const auto view = _viewAt(local);
 	const auto widget = view
@@ -101,19 +114,27 @@ bool WidgetTouch::begin(QPoint global) {
 		return false;
 	}
 	const auto at = _mapToItem(local, view) - view->mediaTopLeft();
-	const auto core = widget->touchCore(at);
+	return press(widget, widget->touchCore(at), global);
+}
+
+bool WidgetTouch::press(
+		HistoryView::HtmlWidget *widget,
+		RendererCore *core,
+		QPoint global) {
+	_widget = base::make_weak(widget);
+	const auto at = moveAt(global);
 	const auto serial = ++_claimSerial;
 	const auto accepted = core
 		&& core->fingerPress(
-			widget->cssPoint(at),
-			Modifiers(),
+			at.css,
+			at.modifiers,
 			crl::guard(this, [=](twidget::WidgetGestureClaim claim) {
 				claimed(serial, claim);
 			}));
 	if (!accepted) {
+		_widget = nullptr;
 		return false;
 	}
-	_widget = base::make_weak(widget);
 	_core = base::make_weak(core);
 	_last = global;
 	_owner = Owner::Pending;
@@ -121,8 +142,9 @@ bool WidgetTouch::begin(QPoint global) {
 	// press after the core's and deciding later steps before forwarding
 	// keeps bubble cancellation ahead of the corresponding core input.
 	_pressAt = Now();
-	_pressLead = widget->gesturePoint(at);
+	_pressLead = at.lead;
 	_claiming = true;
+	_claimedSwipe = false;
 	_resetSpeed();
 	return true;
 }
@@ -272,21 +294,40 @@ QPoint WidgetTouch::mediaPoint(
 		- view->mediaTopLeft();
 }
 
+bool WidgetTouch::shown() const {
+	return _page.core || _widget;
+}
+
+bool WidgetTouch::claimsSwipe() const {
+	return (_owner == Owner::Pending || _owner == Owner::Widget)
+		&& _claimedSwipe;
+}
+
+WidgetTouch::Move WidgetTouch::moveAt(QPoint global) const {
+	const auto widget = _widget.get();
+	const auto at = widget ? mediaPoint(widget, global) : QPoint();
+	return {
+		.lead = widget ? widget->gesturePoint(at) : _page.lead(global),
+		.css = widget ? widget->cssPoint(at) : _page.css(global),
+		.at = Now(),
+		.modifiers = Modifiers(),
+	};
+}
+
 void WidgetTouch::step(QPoint global) {
 	if (_released) {
 		return;
 	}
 	if (_owner == Owner::Menu) {
-		if (!_widget) {
+		if (!shown()) {
 			lose();
 		}
 		return;
 	} else if (_owner != Owner::Pending && _owner != Owner::Widget) {
 		return;
 	}
-	const auto widget = _widget.get();
 	const auto core = held();
-	if (!widget || !core) {
+	if (!shown() || !core) {
 		lose();
 		return;
 	}
@@ -294,13 +335,7 @@ void WidgetTouch::step(QPoint global) {
 		return;
 	}
 	_last = global;
-	const auto at = mediaPoint(widget, global);
-	const auto move = Move{
-		.lead = widget->gesturePoint(at),
-		.css = widget->cssPoint(at),
-		.at = Now(),
-		.modifiers = Modifiers(),
-	};
+	const auto move = moveAt(global);
 	if (_claiming) {
 		_moves.push_back(move);
 	} else {
@@ -317,20 +352,13 @@ void WidgetTouch::release(QPoint global) {
 	if (_owner != Owner::Pending && _owner != Owner::Widget) {
 		return;
 	}
-	const auto widget = _widget.get();
 	const auto core = held();
-	if (!widget || !core) {
+	if (!shown() || !core) {
 		lose();
 		return;
 	}
 	_last = global;
-	const auto at = mediaPoint(widget, global);
-	const auto move = Move{
-		.lead = widget->gesturePoint(at),
-		.css = widget->cssPoint(at),
-		.at = Now(),
-		.modifiers = Modifiers(),
-	};
+	const auto move = moveAt(global);
 	if (_claiming) {
 		_releaseMove = move;
 	} else {
@@ -343,6 +371,8 @@ void WidgetTouch::claimed(uint64 serial, twidget::WidgetGestureClaim claim) {
 		return;
 	}
 	_claiming = false;
+	_claimedSwipe = claim.x
+		&& (_pressLead.x() >= twidget::gesture::EDGE_STRIP_PX);
 	const auto end = base::take(_endGlobal);
 	const auto release = base::take(_releaseMove);
 	const auto live = [&]() -> RendererCore* {
@@ -350,7 +380,7 @@ void WidgetTouch::claimed(uint64 serial, twidget::WidgetGestureClaim claim) {
 			return nullptr;
 		}
 		const auto core = held();
-		if (!_widget || !core) {
+		if (!shown() || !core) {
 			lose();
 			return nullptr;
 		}
@@ -455,7 +485,7 @@ void WidgetTouch::hold() {
 		return;
 	} else if (_owner != Owner::Pending) {
 		return;
-	} else if (!_widget || !held()) {
+	} else if (!shown() || !held()) {
 		lose();
 		return;
 	}

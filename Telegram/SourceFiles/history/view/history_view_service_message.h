@@ -61,6 +61,9 @@ public:
 		QPoint position,
 		int delta,
 		Qt::ScrollPhase phase) override;
+	[[nodiscard]] bool canConsumeHorizontalScroll(
+		QPoint position,
+		int delta) const override;
 
 	void animateReaction(Ui::ReactionFlyAnimationArgs &&args) override;
 

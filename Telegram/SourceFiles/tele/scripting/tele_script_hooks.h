@@ -76,6 +76,9 @@ void BeforeResult(
 	const MTP::Response &message,
 	Fn<void(const MTP::Response&)> deliver);
 
+[[nodiscard]] bool ScriptsHoldSend(
+	not_null<Main::Session*> session,
+	PeerId peerId);
 [[nodiscard]] bool InterceptSendMessage(
 	not_null<Main::Session*> session,
 	const Api::MessageToSend &message,
@@ -145,6 +148,7 @@ struct ScriptCommandRow {
 void SetupScripts(not_null<Main::Session*> session);
 void StartAppScripts(rpl::lifetime &lifetime);
 void FinishAppScripts();
+void TurnOffAllScripts();
 [[nodiscard]] std::unique_ptr<Instance> AttachAppScript(
 	not_null<Main::Session*> session,
 	not_null<Instance*> app,
@@ -219,6 +223,10 @@ void SetScriptEnabled(
 	not_null<Main::Session*> session,
 	const QString &id,
 	bool enabled);
+void WhenScriptStarted(
+	not_null<Main::Session*> session,
+	const QString &id,
+	Fn<void()> done);
 void ApproveScript(not_null<Main::Session*> session, const QString &id);
 void RevokeScriptGrant(
 	not_null<Main::Session*> session,
@@ -318,6 +326,7 @@ void ClearScriptLog(not_null<Main::Session*> session, const QString &id);
 	const QString &target);
 void ReloadScript(not_null<Main::Session*> session, const QString &id);
 void RescanScripts(not_null<Main::Session*> session);
+void ScriptFilesChanged();
 void EvaluateInScript(
 	not_null<Main::Session*> session,
 	const QString &target,

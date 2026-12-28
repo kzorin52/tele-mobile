@@ -292,7 +292,7 @@ void SettingsWidget::setupPathAndFormat(
 
 void SettingsWidget::addLocationLabel(
 		not_null<Ui::VerticalLayout*> container) {
-#if !defined OS_MAC_STORE && !defined Q_OS_IOS
+#if !defined OS_MAC_STORE && !defined DESKTOP_APP_MOBILE
 	auto pathLink = value() | rpl::map([](const Settings &data) {
 		return data.path;
 	}) | rpl::distinct_until_changed(
@@ -344,7 +344,7 @@ void SettingsWidget::addFormatAndLocation(
 			? u"Downloads/"_q + File::DefaultDownloadPathFolder(_session)
 			: tr::lng_download_path_temp(tr::now)
 			: path;
-		return Platform::IsIOS()
+		return Platform::IsMobile()
 			? tr::marked(text)
 			: tr::link(QDir::toNativeSeparators(text));
 	});

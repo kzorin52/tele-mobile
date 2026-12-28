@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/toast/toast.h"
 #include "ui/painter.h"
 #include "ui/ui_phone_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "ui/ui_utility.h"
 #include "window/themes/window_theme.h"
 #include "window/section_memento.h"
@@ -300,6 +301,10 @@ void SectionWidget::showAnimated(
 		const SectionSlideParams &params) {
 	validateSubsectionTabs();
 	if (_showAnimation) {
+		return;
+	} else if (Ui::PhoneMode() && direction != SlideDirection::FromBottom) {
+		showFast();
+		Tele::Mobile::SlidePage(this, direction, params.oldContentCache);
 		return;
 	}
 

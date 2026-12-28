@@ -1,7 +1,7 @@
 #include "tele/scripting/tele_script_hooks.h"
+#include "tele/scripting/tele_script_quick.h"
 #include "tele/tele_message_menu.h"
 
-#include "base/platform/base_platform_info.h"
 #include "data/data_document.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
@@ -130,7 +130,7 @@ void AppendTools(
 			[=] { ViewMessageTl(show, peer, id); },
 			&st::menuIconInfo);
 	}
-	if (server && Logs::DebugEnabled() && !Platform::IsIOS()) {
+	if (server && Logs::DebugEnabled()) {
 		const auto query = MtpInspectorQuery(item);
 		menu->addAction(
 			MtpInspectorActionText(),
@@ -193,6 +193,7 @@ void InsertMessageTools(
 			item->originalText().text,
 			item->history()->peer->isForum() ? item->topicRootId() : MsgId(),
 			item->sublistPeerId());
+		Scripting::AppendQuickActions(menu, item);
 	}
 	ApplyMenuLayout(menu, {
 		.kind = MenuKind::Message,

@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 #include "webrtc/webrtc_device_common.h"
 #include "window/section_widget.h"
+#include "tele/mobile/mobile_quick_action.h"
 #include "tele/tele_recent_emoji.h"
 
 namespace Core {
@@ -215,6 +216,8 @@ Settings::Settings()
 , _floatPlayerCorner(RectPart::TopRight)
 , _dialogsWithChatWidthRatio(DefaultDialogsWidthRatio())
 , _dialogsNoChatWidthRatio(DefaultDialogsWidthRatio())
+, _chatQuickAction(static_cast<HistoryView::DoubleClickQuickAction>(
+	Tele::Mobile::QuickActionFromStored(0)))
 , _videoQuality({ .height = kInitialVideoQuality }) {
 }
 
@@ -529,7 +532,7 @@ QByteArray Settings::serialize() const {
 
 		stream
 			<< qint32(0) // old hardwareAcceleratedVideo
-			<< qint32(_chatQuickAction)
+			<< Tele::Mobile::StoredQuickAction(_chatQuickAction)
 			<< qint32(_hardwareAcceleratedVideo ? 1 : 0)
 			<< qint32(_suggestAnimatedEmoji ? 1 : 0)
 			<< qint32(_cornerReaction.current() ? 1 : 0)
@@ -708,7 +711,8 @@ bool Settings::addFromSerialized(
 	qint32 accountsOrderCount = 0;
 	std::vector<uint64> accountsOrder;
 	qint32 hardwareAcceleratedVideo = _hardwareAcceleratedVideo ? 1 : 0;
-	qint32 chatQuickAction = static_cast<qint32>(_chatQuickAction);
+	qint32 chatQuickAction = Tele::Mobile::StoredQuickAction(
+		_chatQuickAction);
 	qint32 suggestAnimatedEmoji = _suggestAnimatedEmoji ? 1 : 0;
 	qint32 cornerReply = _cornerReply.current() ? 1 : 0;
 	qint32 cornerReaction = _cornerReaction.current() ? 1 : 0;
@@ -1202,7 +1206,7 @@ bool Settings::addFromSerialized(
 	_moderateModeEnabled = (moderateModeEnabled == 1);
 	_songVolume = std::clamp(songVolume / 1e6, 0., 1.);
 	_videoVolume = std::clamp(videoVolume / 1e6, 0., 1.);
-	_askDownloadPath = (askDownloadPath == 1) && !Platform::IsIOS();
+	_askDownloadPath = (askDownloadPath == 1) && !Platform::IsMobile();
 	_downloadPath = downloadPath;
 	_downloadPathBookmark = downloadPathBookmark;
 	_soundNotify = (soundNotify == 1);
@@ -1392,7 +1396,7 @@ bool Settings::addFromSerialized(
 	{
 		using Quick = HistoryView::DoubleClickQuickAction;
 		const auto uncheckedChatQuickAction = static_cast<Quick>(
-			chatQuickAction);
+			Tele::Mobile::QuickActionFromStored(chatQuickAction));
 		switch (uncheckedChatQuickAction) {
 		case Quick::None:
 		case Quick::Reply:

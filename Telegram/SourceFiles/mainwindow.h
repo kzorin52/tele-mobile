@@ -89,7 +89,7 @@ public:
 			r.boundingRect().size()));
 	}
 
-	void showMainMenu();
+	void showMainMenu(anim::type animated = anim::type::normal);
 	void fixOrder() override;
 
 	[[nodiscard]] QPixmap grabForSlideAnimation();

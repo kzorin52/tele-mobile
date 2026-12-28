@@ -7,7 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/discrete_sliders.h"
 
+#include "base/platform/base_platform_info.h"
 #include "ui/effects/ripple_animation.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_widgets.h"
 
@@ -25,6 +27,62 @@ void DiscreteSlider::setActiveSection(int index) {
 	_activeIndex = index;
 	activateCallback();
 	setSelectedSection(index);
+}
+
+QAccessible::Role DiscreteSlider::accessibilityRole() {
+	return ::Platform::IsMobile()
+		? QAccessible::PageTabList
+		: RpWidget::accessibilityRole();
+}
+
+QAccessible::Role DiscreteSlider::accessibilityChildRole() const {
+	return QAccessible::PageTab;
+}
+
+int DiscreteSlider::accessibilityChildCount() const {
+	return ::Platform::IsMobile()
+		? int(_sections.size())
+		: RpWidget::accessibilityChildCount();
+}
+
+QString DiscreteSlider::accessibilityChildName(int index) const {
+	return (index >= 0 && index < _sections.size())
+		? _sections[index].label.toString()
+		: QString();
+}
+
+QAccessible::State DiscreteSlider::accessibilityChildState(int index) const {
+	auto result = QAccessible::State();
+	result.selectable = true;
+	result.selected = (index == _activeIndex);
+	return result;
+}
+
+QRect DiscreteSlider::accessibilityChildRect(int index) const {
+	return (index >= 0 && index < _sections.size())
+		? QRect(_sections[index].left, 0, _sections[index].width, height())
+		: QRect();
+}
+
+bool DiscreteSlider::accessibilityChildSupportsActions(int index) const {
+	return true;
+}
+
+quintptr DiscreteSlider::accessibilityChildIdentity(int index) const {
+	return quintptr(index + 1);
+}
+
+int DiscreteSlider::accessibilityChildIndexByIdentity(
+		quintptr identity) const {
+	const auto index = int(identity) - 1;
+	return (index < _sections.size()) ? index : -1;
+}
+
+void DiscreteSlider::accessibilityChildActivate(quintptr identity) {
+	const auto index = accessibilityChildIndexByIdentity(identity);
+	if (index >= 0) {
+		setActiveSection(index);
+	}
 }
 
 void DiscreteSlider::activateCallback() {
@@ -154,9 +212,13 @@ void DiscreteSlider::refresh() {
 }
 
 DiscreteSlider::Range DiscreteSlider::getFinalActiveRange() const {
-	const auto raw = (_sections.empty() || _selected < 0)
+	return activeRangeFor(_selected);
+}
+
+DiscreteSlider::Range DiscreteSlider::activeRangeFor(int index) const {
+	const auto raw = (index < 0 || index >= int(_sections.size()))
 		? nullptr
-		: &_sections[_selected];
+		: &_sections[index];
 	if (!raw) {
 		return { 0, 0 };
 	}
@@ -166,7 +228,37 @@ DiscreteSlider::Range DiscreteSlider::getFinalActiveRange() const {
 	return { raw->left + ((raw->width - width) / 2), width };
 }
 
+void DiscreteSlider::slideActive(int from, int to, float64 progress) {
+	_sliding = Sliding{ from, to, progress };
+	update();
+}
+
+float64 DiscreteSlider::activeShare(int index) const {
+	if (!_sliding) {
+		return (index == _activeIndex) ? 1. : 0.;
+	}
+	return (index == _sliding->to)
+		? _sliding->progress
+		: (index == _sliding->from)
+		? (1. - _sliding->progress)
+		: 0.;
+}
+
+void DiscreteSlider::stopSliding() {
+	_sliding = std::nullopt;
+	finishAnimating();
+}
+
 DiscreteSlider::Range DiscreteSlider::getCurrentActiveRange() const {
+	if (_sliding) {
+		const auto was = activeRangeFor(_sliding->from);
+		const auto now = activeRangeFor(_sliding->to);
+		const auto progress = _sliding->progress;
+		return {
+			anim::interpolate(was.left, now.left, progress),
+			anim::interpolate(was.width, now.width, progress),
+		};
+	}
 	const auto to = getFinalActiveRange();
 	return {
 		int(base::SafeRound(_a_left.value(to.left))),
@@ -221,7 +313,8 @@ void DiscreteSlider::mouseReleaseEvent(QMouseEvent *e) {
 			_sections[pressed].ripple->lastStop();
 		}
 	}
-	if (_selectOnPress || index == pressed) {
+	const auto inside = !Ui::PhoneMode() || rect().contains(e->pos());
+	if (_selectOnPress || (index == pressed && inside)) {
 		setActiveSection(index);
 	}
 }

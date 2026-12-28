@@ -64,6 +64,7 @@ struct MenuInfo {
 	MenuKind kind,
 	const QString &key);
 [[nodiscard]] QString MenuItemLabel(const MenuItemInfo &item);
+[[nodiscard]] QString MenuSubmenuTitle(const QString &title);
 [[nodiscard]] const style::icon *MenuItemIcon(const MenuItemInfo &item);
 [[nodiscard]] const style::icon *MenuSubmenuIcon(const QString &name);
 [[nodiscard]] bool IsScriptMenuKey(const QString &key);

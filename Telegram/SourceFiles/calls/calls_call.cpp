@@ -33,6 +33,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "webrtc/webrtc_environment.h"
 #include "webrtc/webrtc_video_track.h"
 #include "window/window_controller.h"
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/platform_system_calls.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include <tgcalls/Instance.h>
 #include <tgcalls/VideoCaptureInterface.h>
@@ -221,6 +224,14 @@ uint64 ComputeFingerprint(bytes::const_span authKey) {
 	return enabled ? State::Active : State::Inactive;
 }
 
+[[nodiscard]] bool RingsOutsideApp() {
+#ifdef DESKTOP_APP_MOBILE
+	return Platform::SystemCalls::Supported();
+#else // DESKTOP_APP_MOBILE
+	return false;
+#endif // DESKTOP_APP_MOBILE
+}
+
 void ConvertStereoToMono(std::vector<uint8_t> &samples) {
 	constexpr auto kSample = sizeof(int16_t);
 	const auto frames = samples.size() / (2 * kSample);
@@ -275,7 +286,9 @@ Call::Call(
 	} else {
 		const auto &config = _user->session().serverConfig();
 		_discardByTimeoutTimer.callOnce(config.callRingTimeoutMs);
-		startWaitingTrack();
+		if (!RingsOutsideApp()) {
+			startWaitingTrack();
+		}
 	}
 	const auto percent = _user->session().local().readPref<int>(
 		PlaybackVolumeKey(_user),
@@ -326,7 +339,9 @@ Call::Call(
 , _videoOutgoing(
 	std::make_unique<Webrtc::VideoTrack>(
 		StartVideoState(video))) {
-	startWaitingTrack();
+	if (!RingsOutsideApp()) {
+		startWaitingTrack();
+	}
 	setupOutgoingVideo();
 }
 
@@ -449,6 +464,12 @@ void Call::startIncoming() {
 	}).fail([=](const MTP::Error &error) {
 		handleRequestError(error.type());
 	}).send();
+}
+
+void Call::ringInApp() {
+	if (isIncomingWaiting() && !_waitingTrack) {
+		startWaitingTrack();
+	}
 }
 
 void Call::applyUserConfirmation() {

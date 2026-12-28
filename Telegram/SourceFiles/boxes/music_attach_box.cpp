@@ -1124,7 +1124,7 @@ void GlobalMusicSearchSection::showContextMenu(
 		const auto filepath = document->filepath(true);
 		if (!filepath.isEmpty()) {
 			_contextMenu->addAction(
-				(Platform::IsIOS()
+				(Platform::IsMobile()
 					? Tele::Mobile::ShowInFolderText()
 					: Platform::IsMac()
 					? tr::lng_context_show_in_finder(tr::now)

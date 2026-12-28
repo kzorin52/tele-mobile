@@ -100,6 +100,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "tele/mobile/mobile_mode.h"
 #include "tele/mobile/mobile_texts.h"
+#include "tele/mobile/touch_hold.h"
 #include "tele/mobile/touch_input.h"
 #include "tele/tele_avatar_shape.h"
 #include "tele/tele_chats_selection.h"
@@ -1268,6 +1269,11 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			not_null<Row*> row,
 			bool selected,
 			bool mayBeActive) {
+		const auto held = Tele::Mobile::HeldTransform(
+			p,
+			row.get(),
+			QRect(0, 0, width(), row->height()),
+			context.currentBg);
 		const auto &key = row->key();
 		const auto active = ::Tele::ChatsSelectionActive(
 			this,
@@ -2828,6 +2834,7 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 				origin,
 				QSize(width(), _pressed->height()),
 				updateCallback);
+			Tele::Mobile::PressHold(row, width(), updateCallback);
 		}
 		_dragStart = e->pos();
 	} else if (base::in_range(_hashtagPressed, 0, _hashtagResults.size()) && !_hashtagDeletePressed) {
@@ -2865,6 +2872,7 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 				origin,
 				QSize(width(), row->height()),
 				updateCallback);
+			Tele::Mobile::PressHold(row, width(), updateCallback);
 		}
 	} else if (base::in_range(_peerSearchPressed, 0, _peerSearchResults.size())) {
 		auto &result = _peerSearchResults[_peerSearchPressed];
@@ -4296,7 +4304,7 @@ void InnerWidget::fillSearchResultMenu(
 		} else {
 			const auto filepath = document->filepath(true);
 			if (!filepath.isEmpty()) {
-				menu->addAction((Platform::IsIOS()
+				menu->addAction((Platform::IsMobile()
 					? Tele::Mobile::ShowInFolderText()
 					: Platform::IsMac()
 					? tr::lng_context_show_in_finder(tr::now)
@@ -4538,6 +4546,8 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 					not_null<QTouchEvent*> e) {
 				processTouchEvent(e);
 			});
+		} else if (fromMouse) {
+			Tele::Mobile::DragIntoPopup(_menu.get(), e->globalPos());
 		}
 		_menu->popup(e->globalPos());
 		e->accept();

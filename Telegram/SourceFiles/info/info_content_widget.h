@@ -111,6 +111,9 @@ public:
 	bool hasTopBarShadow() const;
 
 	virtual void setInnerFocus();
+	[[nodiscard]] virtual bool swipesToPreviousTab(QPoint global) {
+		return false;
+	}
 	virtual void showFinished() {
 	}
 	virtual void enableBackButton() {
@@ -177,6 +180,7 @@ public:
 	using SwipeInterceptor = Fn<Ui::Controls::SwipeHandlerFinishData(
 		Ui::Controls::SwipeHandlerInitData)>;
 	void setSwipeInterceptor(SwipeInterceptor interceptor);
+	void setSwipeHandoff(Ui::Controls::SwipeHandoff handoff);
 
 protected:
 	template <typename Widget>
@@ -274,6 +278,7 @@ private:
 
 	Ui::Controls::SwipeBackResult _swipeBackData;
 	SwipeInterceptor _swipeInterceptor;
+	Ui::Controls::SwipeHandoff _swipeHandoff;
 	rpl::lifetime _swipeHandlerLifetime;
 
 };

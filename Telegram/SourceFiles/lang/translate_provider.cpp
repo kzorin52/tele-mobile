@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/translate_provider.h"
 
 #include "base/options.h"
+#include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_msg_id.h"
@@ -17,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/translate_mtproto_provider.h"
 #include "lang/translate_url_provider.h"
 #include "platform/platform_translate_provider.h"
+#include "tele/mobile/mobile_translate.h"
 #include "tele/scripting/tele_script_ai.h"
 
 namespace {
@@ -44,7 +46,10 @@ std::unique_ptr<TranslateProvider> CreateTranslateProvider(
 	}
 	if (Core::App().settings().usePlatformTranslation()
 		&& Platform::IsTranslateProviderAvailable()) {
-		return Platform::CreateTranslateProvider();
+		auto local = Platform::CreateTranslateProvider();
+		return Platform::IsMobile()
+			? Tele::Mobile::WithServerTranslation(session, std::move(local))
+			: std::move(local);
 	}
 	return CreateMTProtoTranslateProvider(session);
 }

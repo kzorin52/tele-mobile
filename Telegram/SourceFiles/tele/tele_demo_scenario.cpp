@@ -67,13 +67,16 @@ namespace {
 	result.about = object.value(u"about"_q).toString();
 	result.avatar = ResolvePath(base, object.value(u"avatar"_q).toString());
 	result.story = ResolvePath(base, object.value(u"story"_q).toString());
+	result.widget = ResolvePath(base, object.value(u"widget"_q).toString());
 	result.status = object.value(u"status"_q).toString();
 	result.members = Strings(object.value(u"members"_q));
+	result.webApp = object.value(u"webApp"_q).toString();
 	result.color = object.value(u"color"_q).toInt(-1);
 	result.subscribers = object.value(u"subscribers"_q).toInt(0);
 	result.verified = object.value(u"verified"_q).toBool();
 	result.premium = object.value(u"premium"_q).toBool();
 	result.admin = object.value(u"admin"_q).toBool();
+	result.forum = object.value(u"forum"_q).toBool();
 	return result;
 }
 
@@ -116,12 +119,24 @@ namespace {
 	result.time = object.value(u"time"_q).toVariant().toString();
 	result.reply = object.value(u"reply"_q).toString();
 	result.media = ResolvePath(base, object.value(u"media"_q).toString());
+	result.topic = object.value(u"topic"_q).toString();
+	result.comments = object.value(u"comments"_q).toString();
 	result.duration = object.value(u"duration"_q).toInt(0);
 	result.reactions = ParseReactions(object.value(u"reactions"_q));
 	result.views = object.value(u"views"_q).toInt(-1);
 	result.out = object.value(u"out"_q).toBool()
 		|| (result.from == u"me"_q);
 	result.edited = object.value(u"edited"_q).toBool();
+	result.invoice = object.value(u"invoice"_q).toString();
+	result.embed = object.value(u"embed"_q).toString();
+	for (const auto &item : object.value(u"buttons"_q).toArray()) {
+		const auto button = item.toObject();
+		result.buttons.push_back({
+			.text = button.value(u"text"_q).toString(),
+			.url = button.value(u"url"_q).toString(),
+			.webApp = button.value(u"webApp"_q).toString(),
+		});
+	}
 	return result;
 }
 
@@ -142,6 +157,7 @@ namespace {
 	result.text = object.value(u"text"_q).toString();
 	result.reply = object.value(u"reply"_q).toString();
 	result.label = object.value(u"label"_q).toString();
+	result.call = object.value(u"call"_q).toString();
 	result.typing = object.value(u"typing"_q).toInt(0);
 	result.read = object.value(u"read"_q).toBool();
 	const auto react = object.value(u"react"_q);
@@ -335,6 +351,7 @@ std::optional<Scenario> LoadScenario(const QString &path, QString *error) {
 		chat.unread = object.value(u"unread"_q).toInt(0);
 		chat.pinned = object.value(u"pinned"_q).toBool();
 		chat.muted = object.value(u"muted"_q).toBool();
+		chat.archived = object.value(u"archived"_q).toBool();
 		chat.outboxRead = object.value(u"outboxRead"_q).toBool(true);
 		for (const auto &message : object.value(u"messages"_q).toArray()) {
 			chat.messages.push_back(ParseMessage(message, base));
@@ -356,13 +373,21 @@ std::optional<Scenario> LoadScenario(const QString &path, QString *error) {
 		}
 		result.events.push_back(std::move(event));
 	}
+	for (const auto &script : Strings(root.value(u"scripts"_q))) {
+		result.scripts.push_back(ResolvePath(base, script));
+	}
+	result.scriptsOn = Strings(root.value(u"scriptsOn"_q));
 	result.options = root.value(u"options"_q).toObject();
+	result.mapsToken = root.value(u"mapsToken"_q).toString();
+	result.wallet = root.value(u"wallet"_q).toObject();
 	result.theme = root.value(u"theme"_q).toString();
 	const auto window = root.value(u"window"_q).toObject();
 	result.width = window.value(u"width"_q).toInt(0);
 	result.height = window.value(u"height"_q).toInt(0);
 	result.sendDelay = root.value(u"sendDelay"_q).toInt(result.sendDelay);
 	result.readDelay = root.value(u"readDelay"_q).toInt(result.readDelay);
+	result.loadDelay = root.value(u"loadDelay"_q).toInt(result.loadDelay);
+	result.offline = root.value(u"offline"_q).toInt(result.offline);
 	result.notifications = root.value(u"notifications"_q).toBool();
 	result.scale = root.value(u"scale"_q).toInt(0);
 	result.infoPanel = root.value(u"infoPanel"_q).toBool();

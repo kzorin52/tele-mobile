@@ -596,7 +596,7 @@ void FitToggleNow(not_null<Ui::Menu::Toggle*> item) {
 	return base::make_unique_q<Ui::Menu::Action>(
 		parent,
 		st,
-		(node.title == u"Submenu"_q) ? Lower(node.title) : LowerOnly(node.title),
+		MenuSubmenuTitle(node.title),
 		nullptr,
 		node.icon,
 		node.icon);

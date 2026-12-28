@@ -32,7 +32,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwidget.h"
 #include "settings/sections/settings_calls.h"
 #include "settings/settings_common.h"
-#include "tele/tele_calls.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
@@ -886,9 +885,6 @@ void ClearCallsBox(
 void ShowCallsBox(
 		not_null<::Window::SessionController*> window,
 		bool highlightStartCall) {
-	if (Tele::CallsUnavailable()) {
-		return;
-	}
 	class CallsDelegate final : public PeerListContentDelegateSimple {
 	public:
 		void showDescriptionIn(not_null<PeerListContent*> content) {

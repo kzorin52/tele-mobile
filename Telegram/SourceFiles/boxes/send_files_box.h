@@ -380,6 +380,8 @@ private:
 	object_ptr<Ui::ScrollArea> _scroll;
 	QPointer<Ui::VerticalLayout> _inner;
 	std::deque<Block> _blocks;
+	int _previewMaxHeight = 0;
+	int _checksRowShift = 0;
 	Fn<void()> _whenReadySend;
 	bool _preparing = false;
 

@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "styles/palette.h"
+#include "tele/mobile/page_motion.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/layers/show.h"
@@ -163,6 +164,18 @@ MarkdownDocumentWidget::MarkdownDocumentWidget(QWidget *parent)
 	}, _highlightReadyLifetime);
 
 	watchFormattedDateVisibility();
+
+	Tele::Mobile::RegisterHorizontal(this, [=](
+			Tele::Mobile::DragRequest request) {
+		using Use = Tele::Mobile::HorizontalUse;
+		return (_article && _article->canConsumeHorizontalScroll(
+			ArticlePointFromWidget(
+				mapFromGlobal(request.global),
+				zoomScale()),
+			request.toRight ? 1 : -1))
+			? Use::Center
+			: Use::None;
+	});
 }
 
 MarkdownDocumentWidget::~MarkdownDocumentWidget() {
@@ -638,7 +651,29 @@ void MarkdownDocumentWidget::wheelEvent(QWheelEvent *e) {
 	}
 }
 
+bool MarkdownDocumentWidget::takeScrollTouch(
+		not_null<QWidget*> scroll,
+		not_null<QTouchEvent*> e) {
+	if (_cancellingScrollTouch) {
+		return false;
+	}
+	const auto was = _activeTouchHorizontalScroll;
+	touchEvent(e);
+	if (!was
+		&& _activeTouchHorizontalScroll
+		&& e->type() == QEvent::TouchUpdate) {
+		_cancellingScrollTouch = true;
+		auto cancel = QTouchEvent(QEvent::TouchCancel, e->pointingDevice());
+		QCoreApplication::sendEvent(scroll, &cancel);
+		_cancellingScrollTouch = false;
+	}
+	return was || _activeTouchHorizontalScroll;
+}
+
 void MarkdownDocumentWidget::touchEvent(QTouchEvent *e) {
+	if (_cancellingScrollTouch) {
+		return;
+	}
 	if (e->type() == QEvent::TouchCancel) {
 		_pendingTouchHorizontalScrollPoint = std::nullopt;
 		if (!_activeTouchHorizontalScroll) {

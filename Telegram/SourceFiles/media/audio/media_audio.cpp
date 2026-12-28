@@ -18,9 +18,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/media_common.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "webrtc/webrtc_environment.h"
-#ifdef Q_OS_IOS
-#include "platform/ios/audio_session_ios.h"
-#endif // Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
+#include "platform/platform_audio_session.h"
+#endif // DESKTOP_APP_MOBILE
 
 #include <al.h>
 #include <alc.h>
@@ -83,9 +83,9 @@ void DestroyPlaybackDevice() {
 	if (AudioDevice) {
 		alcCloseDevice(AudioDevice);
 		AudioDevice = nullptr;
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::AudioSession::Close();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	}
 	AudioFrequency = Player::kDefaultFrequency;
 }
@@ -94,11 +94,11 @@ void DestroyPlaybackDevice() {
 bool CreatePlaybackDevice() {
 	if (AudioDevice) return true;
 
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	if (!Platform::AudioSession::Open()) {
 		return false;
 	}
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 	AudioDeviceLastUsedId = Current().playbackDeviceId();
 
 	const auto id = AudioDeviceLastUsedId.isDefault()
@@ -107,9 +107,9 @@ bool CreatePlaybackDevice() {
 	AudioDevice = alcOpenDevice(id.empty() ? nullptr : id.c_str());
 	if (!AudioDevice) {
 		LOG(("Audio Error: Could not create default playback device, refreshing.."));
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::AudioSession::Close();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 		crl::on_main([] {
 			const auto type = Webrtc::DeviceType::Playback;
 			Core::App().mediaDevices().forceRefresh(type);
@@ -165,13 +165,13 @@ void Start(not_null<Instance*> instance) {
 		qEnvironmentVariable("ALSOFT_LOGLEVEL", u"(not set)"_q)));
 
 	MixerInstance = new Player::Mixer(instance);
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 	Platform::AudioSession::Start([=] {
 		if (!Core::Quitting()) {
 			Player::internal::DetachFromDevice(instance);
 		}
 	});
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 }
 
 // Thread: Main.
@@ -772,9 +772,9 @@ void Mixer::play(
 	AudioMsgId stopped;
 	{
 		QMutexLocker lock(&AudioMutex);
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 		Platform::AudioSession::RequirePlayback();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 		Audio::AttachToDevice();
 		if (!AudioDevice) return;
 
@@ -979,9 +979,9 @@ void Mixer::resume(const AudioMsgId &audio, bool fast) {
 		case State::Pausing:
 		case State::Paused:
 		case State::PausedAtEnd: {
-#ifdef Q_OS_IOS
+#ifdef DESKTOP_APP_MOBILE
 			Platform::AudioSession::RequirePlayback();
-#endif // Q_OS_IOS
+#endif // DESKTOP_APP_MOBILE
 			if (track->state.state == State::Paused) {
 				// This calls Audio::AttachToDevice().
 				resetFadeStartPosition(type);

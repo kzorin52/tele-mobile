@@ -83,8 +83,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_reaction_process.h"
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
+#include "tele/mobile/mobile_motion.h"
+#include "tele/mobile/mobile_window.h"
+#include "ui/ui_phone_mode.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/mobile/touch_input.h"
+#include "tele/mobile/touch_hold.h"
+#include "tele/mobile/touch_select.h"
+#include "tele/mobile/touch_tap.h"
 #include "tele/mobile/touch_text.h"
 #include "tgw/tgw_touch.h"
 #include "ui/chat/chat_style.h"
@@ -638,8 +645,25 @@ ListWidget::ListWidget(
 		[=](const QCursor &cursor) { setCursor(cursor); },
 		[=] { mouseActionUpdate(QCursor::pos()); setCursor(_cursor); },
 		[=] { return window()->isActiveWindow(); }) {
+	Tele::Mobile::RegisterHorizontal(this, [=](
+			Tele::Mobile::DragRequest request) {
+		using Use = Tele::Mobile::HorizontalUse;
+		if (canConsumeHorizontalScroll(
+				mapFromGlobal(request.global),
+				request.toRight ? 1 : -1)) {
+			return Use::Center;
+		}
+		mouseActionUpdate(request.global);
+		return dynamic_cast<VoiceSeekClickHandler*>(
+			ClickHandler::getActive().get())
+			? Use::Center
+			: Use::None;
+	});
+
 	refreshPendingOrder();
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	setupTouchSelection();
+	setupTouchTap();
 	setupTouchText();
 	setMouseTracking(true);
 	setAccessibleName(tr::lng_sr_message_list(tr::now));
@@ -1313,7 +1337,9 @@ void ListWidget::scrollTo(
 		_delegate->listScrollTo(scrollTop);
 		return;
 	}
-	const auto transition = (type == AnimatedScroll::Full)
+	const auto transition = Tele::Mobile::Enabled()
+		? anim::easeOutQuint
+		: (type == AnimatedScroll::Full)
 		? anim::sineInOut
 		: anim::easeOutCubic;
 	const auto consumed = [=] {
@@ -1331,7 +1357,9 @@ void ListWidget::scrollTo(
 			[=] { scrollToAnimationCallback(FullMsgId(), 0); },
 			-delta,
 			0,
-			duration ? duration : st::slideDuration,
+			(duration
+				? duration
+				: Tele::Mobile::ListScrollDuration(st::slideDuration)),
 			transition);
 		return;
 	}
@@ -1361,7 +1389,9 @@ void ListWidget::scrollTo(
 		[=] { scrollToAnimationCallback(attachToId, relativeFinish); },
 		relativeStart,
 		relativeFinish,
-		duration ? duration : st::slideDuration,
+		(duration
+				? duration
+				: Tele::Mobile::ListScrollDuration(st::slideDuration)),
 		transition);
 }
 
@@ -1850,6 +1880,7 @@ void ListWidget::visibleTopBottomUpdated(
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;
 	markReadMetricsStale();
+	updateTouchSelection();
 
 	// Unload userpics.
 	if (_userpics.size() > kClearUserpicsAfter) {
@@ -3270,7 +3301,7 @@ void ListWidget::scrollToBottomForSending() {
 			Data::MaxMessagePosition,
 			anim::type::normal,
 			nullptr,
-			st::itemRevealDuration);
+			Tele::Mobile::ListRevealDuration(st::itemRevealDuration));
 	}
 }
 
@@ -3314,7 +3345,10 @@ void ListWidget::startItemRevealAnimations() {
 					[=] { revealItemsCallback(); },
 					0.,
 					1.,
-					reveal ? reveal->duration : st::itemRevealDuration,
+					(reveal
+						? reveal->duration
+						: Tele::Mobile::ListRevealDuration(
+							st::itemRevealDuration)),
 					reveal ? anim::linear : anim::easeOutQuint);
 				if (view->data()->out()) {
 					_delegate->listChatTheme()->rotateComplexGradientBackground();
@@ -3598,6 +3632,19 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 	const auto markingAsViewed = markingMessagesRead();
 	const auto markingContentRead = markingContentsRead();
 	const auto interactionsWindow = controllerOrNull();
+	if (Ui::PhoneMode()) {
+		const auto bar = (_bar.element && !_bar.hidden)
+			? _bar.element->Get<UnreadBar>()
+			: nullptr;
+		Tele::Mobile::SetSideBand(
+			this,
+			(bar
+				? (itemTop(_bar.element)
+					+ _bar.element->displayedDateHeight()
+					+ UnreadBar::marginTop())
+				: 0),
+			bar ? (bar->height() - UnreadBar::marginTop()) : 0);
+	}
 	const auto guard = gsl::finally([&] {
 		if (_translateTracker) {
 			_delegate->listAddTranslatedItems(_translateTracker.get());
@@ -4537,15 +4584,19 @@ void ListWidget::mouseDoubleClickEvent(QMouseEvent *e) {
 		&& (_overElement->data()->isRegular()
 			|| CanReplyToEphemeral(_overElement->data()))) {
 		mouseActionCancel();
-		switch (CurrentQuickAction()) {
-		case DoubleClickQuickAction::Reply: {
-			replyToMessageRequestNotify({ _overElement->data()->fullId() });
-		} break;
-		case DoubleClickQuickAction::React: {
-			toggleFavoriteReaction(_overElement);
-		} break;
-		default: break;
-		}
+		performQuickAction(_overElement);
+	}
+}
+
+void ListWidget::performQuickAction(not_null<Element*> view) {
+	switch (CurrentQuickAction()) {
+	case DoubleClickQuickAction::Reply: {
+		replyToMessageRequestNotify({ view->data()->fullId() });
+	} break;
+	case DoubleClickQuickAction::React: {
+		toggleFavoriteReaction(view);
+	} break;
+	default: break;
 	}
 }
 
@@ -4976,6 +5027,8 @@ void ListWidget::onTouchScrollTimer() {
 			_touchTime += elapsed;
 		}
 		touchDeaccelerate(elapsed);
+	} else {
+		_touchScrollTimer.cancel();
 	}
 }
 
@@ -5076,6 +5129,100 @@ void ListWidget::touchDeaccelerate(int32 elapsed) {
 		: std::min(0, y + elapsed));
 }
 
+void ListWidget::setupTouchTap() {
+	_touchTap = std::make_unique<Tele::Mobile::MessageTap>([=](QPoint global) {
+		const auto bridge = Tgw::TouchBridge();
+		const auto weak = base::make_weak(this);
+		const auto delayed = !_touchInProgress && _touchTapDelayed;
+		mouseActionStart(global, Qt::LeftButton, true);
+		const auto dismiss = Tele::Mobile::Enabled()
+			&& !ClickHandler::getPressed();
+		mouseActionFinish(global, Qt::LeftButton);
+		if (dismiss) {
+			Tele::Mobile::DismissInput();
+		}
+		if (weak && delayed) {
+			Ui::SendTouchLeave(this);
+		}
+	}, [=](QPoint global) {
+		const auto bridge = Tgw::TouchBridge();
+		if (const auto view = _overElement) {
+			mouseActionCancel();
+			performQuickAction(view);
+		}
+	});
+}
+
+void ListWidget::setupTouchSelection() {
+	_touchSelection = std::make_unique<Tele::Mobile::TouchSelection>(
+		Tele::Mobile::TouchSelection::Args{
+		.list = this,
+		.itemAt = [=](int y) {
+			const auto view = strictFindItemByY(y);
+			return view ? view->data().get() : nullptr;
+		},
+		.selected = [=](not_null<HistoryItem*> item) {
+			return isSelectedAsGroup(_selected, item);
+		},
+		.toggle = [=](not_null<HistoryItem*> item, bool selected) {
+			const auto action = selected
+				? SelectAction::Select
+				: SelectAction::Deselect;
+			changeSelectionAsGroup(_selected, item, action);
+			pushSelectedItems();
+			update();
+		},
+		.resolve = [=](FullMsgId id) {
+			return session().data().message(id);
+		},
+	});
+}
+
+void ListWidget::updateTouchSelection() {
+	if (!_touchSelection->active()) {
+		return;
+	}
+	_touchSelection->update(_touchPos, _visibleTop, _visibleBottom);
+	const auto zone = Tele::Mobile::TouchSelection::ScrollZone();
+	_selectScroll.checkDeltaScroll(
+		mapFromGlobal(_touchPos),
+		_visibleTop + zone,
+		_visibleBottom - zone);
+}
+
+void ListWidget::pressTouched() {
+	if (!Tele::Mobile::Enabled()) {
+		return;
+	}
+	const auto point = mapFromGlobal(_touchPos);
+	if (const auto view = strictFindItemByY(point.y())) {
+		const auto itemId = view->data()->fullId();
+		const auto repaint = crl::guard(this, [=] {
+			if (const auto item = session().data().message(itemId)) {
+				if (const auto view = viewForItem(item)) {
+					repaintItem(view);
+				}
+			}
+		});
+		Tele::Mobile::PressHold(
+			view,
+			view->innerGeometry().width(),
+			repaint);
+	}
+}
+
+void ListWidget::touchTapped(QPoint global) {
+	if (Tele::Mobile::Enabled()) {
+		mouseActionUpdate(global);
+	}
+	const auto view = _overElement;
+	_touchTapDelayed = view
+		&& !inSelectionMode().inSelectionMode
+		&& !hasSelectedText()
+		&& Tele::Mobile::WaitsForSecondTap(view, ClickHandler::getActive());
+	_touchTap->end(global, _touchTapDelayed);
+}
+
 bool ListWidget::startTouchSeek() {
 	const auto delta = _touchPos - _touchStart;
 	if (!Tele::Mobile::Enabled()
@@ -5110,6 +5257,10 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 		_touchMaybeSelecting = false;
 		mouseActionCancel();
 		_widgetTouch->cancel();
+		_touchTap->cancel();
+		if (_touchSelection->finish()) {
+			_selectScroll.cancel();
+		}
 		_touchElastic.finish(true);
 		return;
 	}
@@ -5145,11 +5296,13 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			_touchScroll = false;
 			if (!_widgetTouch->begin(_touchPos)) {
 				_touchMaybeSelecting = true;
-				_touchSelectTimer.callOnce(QApplication::startDragTime());
+				_touchSelectTimer.callOnce(Tele::Mobile::HoldTime());
+				pressTouched();
 			}
 		}
 		_touchSelect = _touchSeek = false;
 		_touchStart = _touchPrevPos = _touchPos;
+		_touchTap->begin(_touchPos);
 	} break;
 
 	case QEvent::TouchUpdate: {
@@ -5157,6 +5310,8 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 		const auto widget = _widgetTouch->update(_touchPos);
 		if (widget == false) {
 			return;
+		} else if (_touchSelection->active()) {
+			updateTouchSelection();
 		} else if (_touchSelect || _touchSeek) {
 			mouseActionUpdate(_touchPos);
 		} else if (!_touchScroll
@@ -5164,6 +5319,10 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 				>= QApplication::startDragDistance())) {
 			_touchSelectTimer.cancel();
 			if (startTouchSeek()) {
+				return;
+			} else if (inSelectionMode().inSelectionMode
+				&& _touchSelection->start(_touchStart, _touchPos)) {
+				updateTouchSelection();
 				return;
 			}
 			_touchMaybeSelecting = false;
@@ -5196,7 +5355,9 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			< QApplication::startDragDistance();
 		const auto widget = _widgetTouch->end(_touchPos);
 		_touchScroll = widget.value_or(_touchScroll);
-		if (base::take(_touchSeek)) {
+		if (_touchSelection->finish()) {
+			_selectScroll.cancel();
+		} else if (base::take(_touchSeek)) {
 			mouseActionFinish(_touchPos, Qt::LeftButton);
 		} else if (_touchSelect) {
 			if (notMoved || _touchMaybeSelecting.current()) {
@@ -5233,13 +5394,7 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 				_touchPrevPosValid = false;
 			}
 		} else if (notMoved && !widget) { // One short tap is like left mouse click.
-			mouseActionStart(_touchPos, Qt::LeftButton, true);
-			const auto dismiss = Tele::Mobile::Enabled()
-				&& !ClickHandler::getPressed();
-			mouseActionFinish(_touchPos, Qt::LeftButton);
-			if (dismiss) {
-				Tele::Mobile::DismissInput();
-			}
+			touchTapped(_touchPos);
 		}
 		if (weak) {
 			_touchSelectTimer.cancel();

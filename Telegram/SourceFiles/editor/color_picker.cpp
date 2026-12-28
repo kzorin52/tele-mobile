@@ -18,9 +18,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/rp_widget.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_editor.h"
+#include "styles/style_mobile_touch.h"
 
 #include <QConicalGradient>
 
@@ -35,6 +37,8 @@ constexpr auto kMaxBrushWidth = 25.;
 constexpr auto kCircleDuration = crl::time(200);
 constexpr auto kSizeControlSwitchDuration = crl::time(140);
 constexpr auto kColorButtonSwitchDuration = crl::time(140);
+constexpr auto kPhonePaletteColumns = 6;
+constexpr auto kPhonePaletteBg = QColor(58, 58, 60, 236);
 
 inline float64 InterpolateF(float64 a, float64 b, float64 b_ratio) {
 	return a + float64(b - a) * b_ratio;
@@ -386,6 +390,15 @@ ColorPicker::ColorPicker(
 	}
 	updateToolSelection(false);
 	_paletteWrap->setVisible(false);
+	if (Ui::PhoneMode()) {
+		_paletteWrap->paintOn([=](QPainter &p) {
+			auto hq = PainterHighQualityEnabler(p);
+			const auto radius = st::mobileTouchTarget / 2.;
+			p.setPen(Qt::NoPen);
+			p.setBrush(kPhonePaletteBg);
+			p.drawRoundedRect(_paletteWrap->rect(), radius, radius);
+		});
+	}
 	_sizeControl->resize(
 		st::photoEditorBrushSizeControlHitPadding * 2
 			+ st::photoEditorBrushSizeControlExpandShift
@@ -788,20 +801,15 @@ void ColorPicker::rebuildPalette() {
 	if (!hasCurrent) {
 		colors.push_back(_brush.color);
 
-		const auto &padding = st::photoEditorButtonBarPadding;
 		const auto size = st::photoEditorColorPaletteItemSize;
 		const auto gap = st::photoEditorColorPaletteGap;
-		const auto barWidth = std::min(
-				st::photoEditorButtonBarWidth,
-				_parent->width())
-			- rect::m::sum::h(padding)
-			- st::photoEditorUndoButton.width
-			- st::photoEditorRedoButton.width;
+		const auto barWidth = paletteBarWidth();
 		const auto count = int(colors.size());
 		const auto paletteWidth = count * size
 			+ (count - 1) * gap
 			+ (gap + size) * 2;
-		if (paletteWidth > barWidth && colors.size() > 2) {
+		if ((Ui::PhoneMode() || paletteWidth > barWidth)
+			&& colors.size() > 2) {
 			colors.erase(colors.end() - 2);
 		}
 	}
@@ -873,8 +881,58 @@ void ColorPicker::rebuildPalette() {
 	updatePaletteGeometry();
 }
 
+int ColorPicker::paletteBarWidth() const {
+	return std::min(st::photoEditorButtonBarWidth, _parent->width())
+		- rect::m::sum::h(st::photoEditorButtonBarPadding)
+		- st::photoEditorUndoButton.width
+		- st::photoEditorRedoButton.width;
+}
+
+void ColorPicker::updatePhonePaletteGeometry() {
+	auto items = std::vector<not_null<QWidget*>>();
+	for (const auto &button : _paletteButtons) {
+		items.push_back(button.get());
+	}
+	if (_palettePlus) {
+		items.push_back(_palettePlus.get());
+	}
+	if (_paletteEyedropper) {
+		items.push_back(_paletteEyedropper.get());
+	}
+	const auto size = st::mobileEditorColor;
+	const auto cell = QSize(
+		std::min(
+			st::mobileTouchTarget,
+			paletteBarWidth() / kPhonePaletteColumns),
+		st::mobileTouchTarget);
+	const auto rows = (int(items.size()) + kPhonePaletteColumns - 1)
+		/ kPhonePaletteColumns;
+	for (auto i = 0; i != int(items.size()); ++i) {
+		items[i]->setGeometry(
+			((i % kPhonePaletteColumns) * cell.width()
+				+ (cell.width() - size) / 2),
+			((i / kPhonePaletteColumns) * cell.height()
+				+ (cell.height() - size) / 2),
+			size,
+			size);
+	}
+	_paletteWrap->resize(
+		cell.width() * kPhonePaletteColumns,
+		cell.height() * rows);
+	if (!_colorButtonCenter.isNull()) {
+		_paletteWrap->move(
+			_colorButtonCenter.x() - _paletteWrap->width() / 2,
+			(_colorButtonCenter.y()
+				+ cell.height() / 2
+				- _paletteWrap->height()));
+	}
+}
+
 void ColorPicker::updatePaletteGeometry() {
 	if (!_paletteWrap) {
+		return;
+	} else if (Ui::PhoneMode()) {
+		updatePhonePaletteGeometry();
 		return;
 	}
 	const auto size = st::photoEditorColorPaletteItemSize;

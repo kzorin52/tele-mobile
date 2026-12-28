@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/unique_qptr.h"
 #include "ui/effects/animations.h"
 #include "ui/abstract_button.h"
 #include "ui/rp_widget.h"
@@ -60,12 +61,15 @@ private:
 	void refreshBubble(bool iconChanged);
 	[[nodiscard]] RecordBubbleFrame bubbleFrame() const;
 	void initVoiceRoundIcon(int index);
+	void refreshTail();
 
 	std::unique_ptr<Ui::Paint::Blobs> _blobs;
 	std::unique_ptr<Ui::RpWidgetWrap> _overlay;
 	bool _overlayShown = false;
 	bool _overlayFailed = false;
 	std::array<std::unique_ptr<Lottie::Icon>, 2> _voiceRoundIcons;
+	base::unique_qptr<Ui::RpWidget> _tail;
+	QPoint _tailCenter;
 
 	crl::time _lastUpdateTime = 0;
 	crl::time _blobsHideLastTime = 0;

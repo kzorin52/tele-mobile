@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/view/media_view_playback_progress.h"
 #include "tele/mobile/mobile_mode.h"
 #include "tele/tele_volumes.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/text/format_song_document_name.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/buttons.h"
@@ -38,6 +39,86 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Media {
 namespace Player {
+namespace {
+
+constexpr auto kPhoneButton = 40;
+constexpr auto kPhoneButtonNarrow = 34;
+constexpr auto kPhoneNarrow = 400;
+constexpr auto kPhoneHeightAdd = 14;
+
+[[nodiscard]] int HeightAdd() {
+	return Ui::PhoneMode() ? style::ConvertScale(kPhoneHeightAdd) : 0;
+}
+
+[[nodiscard]] int BarHeight() {
+	return st::mediaPlayerHeight + HeightAdd();
+}
+
+[[nodiscard]] int PhoneButtonWidth() {
+	const auto size = Ui::PhoneViewport();
+	const auto narrow = std::min(size.width(), size.height())
+		< style::ConvertScale(kPhoneNarrow);
+	return style::ConvertScale(narrow ? kPhoneButtonNarrow : kPhoneButton);
+}
+
+[[nodiscard]] const style::IconButton &Fitted(const style::IconButton &st) {
+	if (!Ui::PhoneMode()) {
+		return st;
+	}
+	static auto cache = base::flat_map<
+		const style::IconButton*,
+		std::unique_ptr<style::IconButton>>();
+	auto &result = cache[&st];
+	if (!result) {
+		result = std::make_unique<style::IconButton>(st);
+		const auto width = std::max(PhoneButtonWidth(), st.width);
+		const auto shift = QPoint((width - st.width) / 2, HeightAdd() / 2);
+		result->width = width;
+		result->height += HeightAdd();
+		result->iconPosition += shift;
+		result->rippleAreaPosition += shift;
+	}
+	return *result;
+}
+
+[[nodiscard]] const style::MediaPlayerPlayButton &PlayButtonStyle() {
+	if (!Ui::PhoneMode()) {
+		return st::mediaPlayerPlayButton;
+	}
+	static const auto result = [] {
+		auto result = st::mediaPlayerPlayButton;
+		const auto width = PhoneButtonWidth();
+		const auto shift = QPoint(
+			(width - result.size.width()) / 2,
+			HeightAdd() / 2);
+		result.size = QSize(width, result.size.height() + HeightAdd());
+		result.iconPosition += shift;
+		result.rippleAreaPosition += shift;
+		return result;
+	}();
+	return result;
+}
+
+[[nodiscard]] const style::MediaSpeedButton &SpeedButtonStyle() {
+	if (!Ui::PhoneMode()) {
+		return st::mediaPlayerSpeedButton;
+	}
+	static const auto result = [] {
+		auto result = st::mediaPlayerSpeedButton;
+		const auto width = PhoneButtonWidth();
+		const auto side = (width - result.size.width()) / 2;
+		result.size = QSize(width, result.size.height() + HeightAdd());
+		result.padding += QMargins(
+			side,
+			HeightAdd() / 2,
+			side,
+			HeightAdd() - HeightAdd() / 2);
+		return result;
+	}();
+	return result;
+}
+
+} // namespace
 
 Widget::Widget(
 	QWidget *parent,
@@ -49,12 +130,12 @@ Widget::Widget(
 , _nameLabel(this, st::mediaPlayerName)
 , _rightControls(this, object_ptr<Ui::RpWidget>(this))
 , _timeLabel(rightControls(), st::mediaPlayerTime)
-, _playPause(this, st::mediaPlayerPlayButton)
-, _volumeToggle(rightControls(), st::mediaPlayerVolumeToggle)
-, _repeatToggle(rightControls(), st::mediaPlayerRepeatButton)
-, _orderToggle(rightControls(), st::mediaPlayerOrderButton)
-, _speedToggle(rightControls(), st::mediaPlayerSpeedButton)
-, _close(this, st::mediaPlayerClose)
+, _playPause(this, PlayButtonStyle())
+, _volumeToggle(rightControls(), Fitted(st::mediaPlayerVolumeToggle))
+, _repeatToggle(rightControls(), Fitted(st::mediaPlayerRepeatButton))
+, _orderToggle(rightControls(), Fitted(st::mediaPlayerOrderButton))
+, _speedToggle(rightControls(), SpeedButtonStyle())
+, _close(this, Fitted(st::mediaPlayerClose))
 , _shadow(this)
 , _playbackSlider(this, st::mediaPlayerPlayback)
 , _volume(std::in_place, dropdownsParent.get())
@@ -89,7 +170,7 @@ Widget::Widget(
 
 	setAttribute(Qt::WA_OpaquePaintEvent);
 	setMouseTracking(true);
-	resize(width(), st::mediaPlayerHeight + st::lineWidth);
+	resize(width(), BarHeight() + st::lineWidth);
 
 	setupRightControls();
 
@@ -457,7 +538,7 @@ void Widget::updateControlsWrapVisibility() {
 void Widget::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 	auto fill = e->rect().intersected(
-		QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth));
+		QRect(0, 0, width(), BarHeight() + st::lineWidth));
 	if (!fill.isEmpty()) {
 		p.fillRect(fill, st::mediaPlayerBg);
 	}
@@ -619,10 +700,10 @@ void Widget::updateLabelsGeometry() {
 		- left
 		- getNameRight();
 	_nameLabel->resizeToNaturalWidth(widthForName);
-	_nameLabel->moveToLeft(left, st::mediaPlayerNameTop - st::mediaPlayerName.style.font->ascent);
+	_nameLabel->moveToLeft(left, st::mediaPlayerNameTop + HeightAdd() / 2 - st::mediaPlayerName.style.font->ascent);
 
 	const auto right = getTimeRight();
-	_timeLabel->moveToRight(right, st::mediaPlayerNameTop - st::mediaPlayerTime.font->ascent);
+	_timeLabel->moveToRight(right, st::mediaPlayerNameTop + HeightAdd() / 2 - st::mediaPlayerTime.font->ascent);
 
 	updateControlsWrapGeometry();
 }
@@ -812,13 +893,13 @@ void Widget::handlePlaylistUpdate() {
 
 void Widget::createPrevNextButtons() {
 	if (!_previousTrack) {
-		_previousTrack.create(this, st::mediaPlayerPreviousButton);
+		_previousTrack.create(this, Fitted(st::mediaPlayerPreviousButton));
 		_previousTrack->show();
 		_previousTrack->setClickedCallback([=]() {
 			instance()->previous(_type);
 		});
 		_previousTrack->setAccessibleName(tr::lng_shortcuts_media_previous(tr::now));
-		_nextTrack.create(this, st::mediaPlayerNextButton);
+		_nextTrack.create(this, Fitted(st::mediaPlayerNextButton));
 		_nextTrack->show();
 		_nextTrack->setClickedCallback([=]() {
 			instance()->next(_type);

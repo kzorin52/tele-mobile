@@ -2,13 +2,16 @@
 
 #include "tele/scripting/tele_script_fs.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/timer.h"
 #include "core/file_utilities.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/session/session_show.h"
 #include "settings/settings_common.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/scripting/tele_script_box.h"
+#include "tele/scripting/tele_script_editor.h"
 #include "tele/scripting/tele_script_hooks.h"
 #include "tele/scripting/tele_script_package.h"
 #include "tele/scripting/tele_script_permissions.h"
@@ -256,7 +259,7 @@ void ScriptIcon::paint(QPainter &p, const ScriptState &state, QRect rect) {
 	if (emoji && length == text.size()) {
 		const auto &pixmap = Ui::Emoji::SinglePixmap(
 			emoji,
-			rect.height() / 2);
+			(rect.height() / 2) * style::DevicePixelRatio());
 		const auto size = pixmap.size() / pixmap.devicePixelRatio();
 		p.drawPixmap(
 			rect.x() + (rect.width() - size.width()) / 2,
@@ -712,6 +715,7 @@ struct Manager {
 	std::shared_ptr<Main::SessionShow> show;
 	QString query;
 	Filter filter = Filter::All;
+	Fn<void(Fn<void()>)> leave;
 };
 
 struct Opened {
@@ -786,7 +790,87 @@ void Toast(const std::shared_ptr<Manager> &manager, const QString &text) {
 	manager->show->showToast(text);
 }
 
+void ShowList(std::shared_ptr<Manager> manager);
 void ShowScript(std::shared_ptr<Manager> manager, const QString &id);
+
+void Leave(const std::shared_ptr<Manager> &manager, Fn<void()> done) {
+	if (const auto leave = manager->leave) {
+		leave(std::move(done));
+	} else {
+		done();
+	}
+}
+
+void ShowEditor(std::shared_ptr<Manager> manager, const QString &path) {
+	const auto name = QFileInfo(path).fileName();
+	auto editor = MakeScriptEditor(manager->panel, {
+		.path = path,
+		.toast = [=](const QString &text) { Toast(manager, text); },
+		.saved = [=] {
+			ScriptFilesChanged();
+			Toast(manager, Lower(u"Saved %1."_q).arg(name));
+		},
+	});
+	if (!editor.widget) {
+		return;
+	}
+	const auto weak = QPointer<QWidget>(editor.widget.get());
+	const auto save = editor.save;
+	manager->leave = [=, changed = editor.changed](Fn<void()> done) {
+		const auto finish = [=] {
+			manager->leave = nullptr;
+			done();
+		};
+		if (!weak || !changed()) {
+			finish();
+			return;
+		}
+		manager->show->show(Ui::MakeConfirmBox({
+			.text = Lower(u"Save your changes to %1?"_q).arg(name),
+			.confirmed = [=](Fn<void()> close) {
+				close();
+				if (!weak || save()) {
+					finish();
+				}
+			},
+			.cancelled = [=](Fn<void()> close) {
+				close();
+				finish();
+			},
+			.confirmText = Lower(u"Save"_q),
+			.cancelText = Lower(u"Discard"_q),
+			.strictCancel = true,
+		}));
+	};
+	manager->show->hideLayer(anim::type::instant);
+	manager->panel->setTitle(rpl::single(name));
+	manager->panel->setBackAllowed(true);
+	manager->panel->showInner(std::move(editor.widget));
+}
+
+void EditScript(std::shared_ptr<Manager> manager, const ScriptState &state) {
+	const auto files = state.folder
+		? ScriptEditorFiles(state.root, state.path)
+		: QStringList{ state.path };
+	if (files.size() == 1) {
+		ShowEditor(manager, files.front());
+		return;
+	}
+	const auto root = state.root;
+	manager->show->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(Lower(u"Edit a file"_q)));
+		for (const auto &path : files) {
+			Settings::AddButtonWithIcon(
+				box->verticalLayout(),
+				rpl::single(QDir(root).relativeFilePath(path)),
+				st::settingsButtonNoIcon
+			)->setClickedCallback([=] {
+				ShowEditor(manager, path);
+			});
+		}
+		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+	}));
+}
 
 void EnableScript(
 		const std::shared_ptr<Manager> &manager,
@@ -891,6 +975,7 @@ void InstallPackage(
 	const auto write = [=] {
 		const auto error = InstallScriptPackage(id, package);
 		if (error.isEmpty()) {
+			ScriptFilesChanged();
 			SetScriptSource(id, source, etag, peek.version);
 		}
 		Toast(manager, error.isEmpty()
@@ -936,6 +1021,7 @@ void Install(
 	const auto write = [=] {
 		const auto error = InstallScript(name, bytes);
 		if (error.isEmpty()) {
+			ScriptFilesChanged();
 			SetScriptSource(
 				shown,
 				source,
@@ -1046,32 +1132,52 @@ void FillMenu(
 	add(Lower(u"Install from a link"_q), [=] {
 		InstallFromLink(manager, QString());
 	}, &st::menuIconLink);
-	add(Lower(u"Open the scripts folder"_q), [=] {
-		PrepareScriptsFolder();
-		QDesktopServices::openUrl(QUrl::fromLocalFile(ScriptsFolder()));
-	}, &st::menuIconShowInFolder);
-	add(Lower(u"Rescan the scripts folder"_q), [=] {
-		RescanScripts(manager->session);
-		Toast(manager, Lower(u"Rescanned the scripts folder."_q));
-	}, &st::menuIconRestore);
-	add(Lower(u"Change the folder"_q), [=] {
-		FileDialog::GetFolder(
-			manager->panel.get(),
-			Lower(u"Scripts folder"_q),
-			QDir::toNativeSeparators(QDir::cleanPath(ScriptsFolder())),
-			[=](QString &&result) {
-				if (!result.isEmpty()) {
-					SetScriptsFolder(result);
-				}
-			});
-	}, &st::menuIconEdit);
-	if (ScriptsFolder() != DefaultScriptsFolder()) {
-		add(Lower(u"Use the default folder"_q), [=] {
-			SetScriptsFolder(QString());
+	if (Mobile::Enabled()) {
+		add(Lower(u"New script"_q), [=] {
+			manager->show->show(Box(NewScriptBox, [=](const QString &path) {
+				ScriptFilesChanged();
+				Leave(manager, [=] { ShowEditor(manager, path); });
+			}));
+		}, &st::menuIconEdit);
+	}
+	if constexpr (!::Platform::IsMobile()) {
+		add(Lower(u"Open the scripts folder"_q), [=] {
+			PrepareScriptsFolder();
+			QDesktopServices::openUrl(QUrl::fromLocalFile(ScriptsFolder()));
+		}, &st::menuIconShowInFolder);
+		add(Lower(u"Rescan the scripts folder"_q), [=] {
+			RescanScripts(manager->session);
+			Toast(manager, Lower(u"Rescanned the scripts folder."_q));
 		}, &st::menuIconRestore);
+		add(Lower(u"Change the folder"_q), [=] {
+			FileDialog::GetFolder(
+				manager->panel.get(),
+				Lower(u"Scripts folder"_q),
+				QDir::toNativeSeparators(QDir::cleanPath(ScriptsFolder())),
+				[=](QString &&result) {
+					if (!result.isEmpty()) {
+						SetScriptsFolder(result);
+					}
+				});
+		}, &st::menuIconEdit);
+		if (ScriptsFolder() != DefaultScriptsFolder()) {
+			add(Lower(u"Use the default folder"_q), [=] {
+				SetScriptsFolder(QString());
+			}, &st::menuIconRestore);
+		}
 	}
 	add(Lower(u"MTProto console"_q), [=] {
-		ShowMtpConsole(manager->show);
+		if constexpr (::Platform::IsMobile()) {
+			const auto session = manager->session;
+			Leave(manager, [=] {
+				manager->panel->hideGetDuration();
+				if (const auto window = session->tryResolveWindow()) {
+					ShowMtpConsole(window->uiShow());
+				}
+			});
+		} else {
+			ShowMtpConsole(manager->show);
+		}
 	}, &st::menuIconExperimental);
 }
 
@@ -1114,11 +1220,16 @@ void FillList(
 	Ui::AddSkip(content);
 	Ui::AddDividerText(
 		content,
-		rpl::single(Lower(u"Scripts live in %1 and run separately for each "
-			"account. A new one stays off until you turn it on here; "
-			"saving a script restarts it. Files and folders starting "
-			"with _ are skipped, keep shared helpers there."_q).arg(
-				ShownPath(ScriptsFolder()))));
+		rpl::single(::Platform::IsMobile()
+			? Lower(u"Scripts run separately for each account. A new one "
+				"stays off until you turn it on here; saving a script "
+				"restarts it. They pause while tele is in the "
+				"background."_q)
+			: Lower(u"Scripts live in %1 and run separately for each "
+				"account. A new one stays off until you turn it on here; "
+				"saving a script restarts it. Files and folders starting "
+				"with _ are skipped, keep shared helpers there."_q).arg(
+					ShownPath(ScriptsFolder()))));
 
 	const auto ids = content->lifetime().make_state<std::vector<QString>>();
 	const auto rows = content->lifetime().make_state<
@@ -1150,7 +1261,10 @@ void FillList(
 				MakeMascotEmptyState(
 					list,
 					MascotFace::Look,
-					rpl::single(all.empty()
+					rpl::single((all.empty() && ::Platform::IsMobile())
+						? Lower(u"No scripts yet. Install one or write your "
+							"own from the \u22ee menu."_q)
+						: all.empty()
 						? Lower(u"No scripts yet. Put a .ts or .js file, or "
 							"a folder with an index.ts, into the scripts "
 							"folder, or install one from the \u22ee menu."_q)
@@ -1320,7 +1434,14 @@ void ConfirmUpdate(
 	auto paragraphs = QStringList();
 	const auto versioned = !state->version.isEmpty()
 		&& !peek.version.isEmpty();
-	paragraphs.push_back(package
+	paragraphs.push_back(::Platform::IsMobile()
+		? (versioned
+			? Lower(u"Update %1 from %2 to %3?"_q).arg(
+				state->name,
+				state->version,
+				peek.version)
+			: Lower(u"Update %1?"_q).arg(state->name))
+		: package
 		? (versioned
 			? Lower(u"Update %1 from %2 to %3? Its folder is replaced and "
 				"the old one goes to the recycle bin."_q).arg(
@@ -1356,6 +1477,7 @@ void ConfirmUpdate(
 				Toast(manager, error);
 				return;
 			}
+			ScriptFilesChanged();
 			SetScriptSource(id, source, etag, version);
 			Toast(manager, version.isEmpty()
 				? Lower(u"Updated %1."_q).arg(name)
@@ -1574,16 +1696,28 @@ void AddActions(
 			ReloadScript(session, id);
 		});
 	}
+	if (Mobile::Enabled()) {
+		Settings::AddButtonWithIcon(
+			body,
+			rpl::single(Lower(u"Edit the code"_q)),
+			st::settingsButtonNoIcon
+		)->setClickedCallback([=] {
+			EditScript(manager, state);
+		});
+	} else {
+		Settings::AddButtonWithIcon(
+			body,
+			rpl::single(Lower(u"Open the file"_q)),
+			st::settingsButtonNoIcon
+		)->setClickedCallback([=] {
+			QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+		});
+	}
 	Settings::AddButtonWithIcon(
 		body,
-		rpl::single(Lower(u"Open the file"_q)),
-		st::settingsButtonNoIcon
-	)->setClickedCallback([=] {
-		QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-	});
-	Settings::AddButtonWithIcon(
-		body,
-		rpl::single(Lower(u"Show in folder"_q)),
+		rpl::single(::Platform::IsMobile()
+			? Lower(u"Share the file"_q)
+			: Lower(u"Show in folder"_q)),
 		st::settingsButtonNoIcon
 	)->setClickedCallback([=] {
 		File::ShowInFolder(path);
@@ -1595,8 +1729,11 @@ void AddActions(
 		st::settingsAttentionButton
 	)->setClickedCallback([=] {
 		manager->show->show(Ui::MakeConfirmBox({
-			.text = Lower(u"Remove %1? Its file goes to the recycle bin, "
-				"its storage stays until you clear it."_q).arg(name),
+			.text = (::Platform::IsMobile()
+				? Lower(u"Remove %1? Its file is deleted, its storage stays "
+					"until you clear it."_q)
+				: Lower(u"Remove %1? Its file goes to the recycle bin, its "
+					"storage stays until you clear it."_q)).arg(name),
 			.confirmed = [=](Fn<void()> closeBox) {
 				closeBox();
 				const auto error = RemoveScript(session, id);
@@ -1610,10 +1747,13 @@ void AddActions(
 					return;
 				}
 				manager->show->show(Ui::MakeConfirmBox({
-					.text = Lower(u"Also delete the files %1 kept in its "
-						"file area? They are in %2."_q).arg(
-							name,
-							QDir::toNativeSeparators(area)),
+					.text = (::Platform::IsMobile()
+						? Lower(u"Also delete the files %1 kept in its file "
+							"area?"_q).arg(name)
+						: Lower(u"Also delete the files %1 kept in its "
+							"file area? They are in %2."_q).arg(
+								name,
+								QDir::toNativeSeparators(area))),
 					.confirmed = [=](Fn<void()> closeArea) {
 						crl::async([=] {
 							QDir(area).removeRecursively();
@@ -2001,17 +2141,19 @@ void ShowScriptsManager(not_null<Window::SessionController*> controller) {
 	panel->setInnerSize(
 		QSize(style::ConvertScale(360), style::ConvertScale(420)),
 		true);
-	const auto wanted = LastSize().isEmpty()
-		? (panel->size() + QSize(
-			style::ConvertScale(80),
-			style::ConvertScale(220)))
-		: LastSize();
-	const auto grow = wanted - panel->size();
-	panel->setGeometry(panel->geometry().marginsAdded(QMargins(
-		grow.width() / 2,
-		grow.height() / 2,
-		grow.width() - grow.width() / 2,
-		grow.height() - grow.height() / 2)));
+	if constexpr (!::Platform::IsMobile()) {
+		const auto wanted = LastSize().isEmpty()
+			? (panel->size() + QSize(
+				style::ConvertScale(80),
+				style::ConvertScale(220)))
+			: LastSize();
+		const auto grow = wanted - panel->size();
+		panel->setGeometry(panel->geometry().marginsAdded(QMargins(
+			grow.width() / 2,
+			grow.height() / 2,
+			grow.width() - grow.width() / 2,
+			grow.height() - grow.height() / 2)));
+	}
 	const auto manager = std::make_shared<Manager>(Manager{
 		.session = session,
 		.panel = panel,
@@ -2026,7 +2168,11 @@ void ShowScriptsManager(not_null<Window::SessionController*> controller) {
 	});
 	panel->closeRequests(
 	) | rpl::on_next([=] {
-		panel->hideGetDuration();
+		Leave(manager, [=] { panel->hideGetDuration(); });
+	}, panel->lifetime());
+	panel->backRequests(
+	) | rpl::on_next([=] {
+		Leave(manager, [=] { ShowList(manager); });
 	}, panel->lifetime());
 	panel->closeEvents(
 	) | rpl::on_next([=] {

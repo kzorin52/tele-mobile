@@ -18,6 +18,7 @@ class QMouseEvent;
 namespace Tgw {
 class RendererCore;
 class Runtime;
+class WidgetTouch;
 } // namespace Tgw
 
 namespace Ui {
@@ -126,6 +127,9 @@ private:
 		not_null<QMouseEvent*> e);
 	[[nodiscard]] base::EventFilterResult pointerReleased(
 		not_null<QMouseEvent*> e);
+	void setupTouch();
+	[[nodiscard]] base::EventFilterResult touchEvent(
+		not_null<QTouchEvent*> e);
 	void pointerLeft();
 	void cancelInput();
 	void updateCursor();
@@ -151,6 +155,7 @@ private:
 	base::unique_qptr<Ui::PopupMenu> _menu;
 	Fn<void()> _primed;
 	std::unique_ptr<Tgw::Runtime> _runtime;
+	std::unique_ptr<Tgw::WidgetTouch> _touch;
 	base::weak_ptr<Tgw::RendererCore> _pressed;
 	base::weak_ptr<Tgw::RendererCore> _entered;
 	std::array<QImage, 4> _corners;

@@ -350,6 +350,22 @@ private:
 	void shiftPhoneFooter();
 	[[nodiscard]] bool phoneTouches() const;
 	[[nodiscard]] bool phoneZoomed() const;
+	[[nodiscard]] QColor backdropColor() const;
+	void setPhoneBackdrop(float64 value);
+	void flyPhoneContent(QRectF from, QRect to, bool closing);
+	[[nodiscard]] QRect phoneOrigin() const;
+	void showPhoneFlight();
+	void restorePhoneBackdrop();
+	[[nodiscard]] Entity phoneNeighbour(int delta) const;
+	[[nodiscard]] float64 phonePageStep() const;
+	void preparePhoneNeighbours();
+	void setPhonePageShift(float64 raw);
+	void releasePhonePage(float64 velocity);
+	void finishPhonePaging();
+	void resetPhonePaging();
+	void paintPhoneNeighbours(not_null<Renderer*> renderer);
+	void resetPhoneFlight();
+	void dismissPhone(bool down);
 	void animatePhoneContent(Fn<void()> change);
 	void scalePhoneContent(
 		QRect from,
@@ -359,7 +375,7 @@ private:
 	void togglePhoneControls();
 	void phoneTap(QPoint position);
 	void phoneHold();
-	void finishPhoneDrag(QPoint shift);
+	void finishPhoneDrag(QPoint shift, QVector2D velocity);
 	void handlePhoneTouch(not_null<QTouchEvent*> e);
 	void handleDocumentClick();
 
@@ -910,6 +926,24 @@ private:
 	float64 _phonePinchDistance = 0.;
 	bool _phoneDragZoomed = false;
 	bool _phoneDragHorizontal = false;
+	Ui::RpWidget *_phoneStrip = nullptr;
+	Ui::Animations::Simple _phoneFlight;
+	bool _phoneClosing = false;
+	bool _phoneHidControls = false;
+	struct PhoneNeighbour {
+		std::shared_ptr<Data::PhotoMedia> photo;
+		std::shared_ptr<Data::DocumentMedia> document;
+		QSize size;
+		int rotation = 0;
+		bool valid = false;
+	};
+	std::array<PhoneNeighbour, 2> _phoneNeighbours;
+	Ui::Animations::Simple _phonePaging;
+	float64 _phonePageShift = 0.;
+	int _phonePageDelta = 0;
+	int _phoneDragSkip = 0;
+	bool _phoneFlying = false;
+	float64 _phoneBackdrop = 1.;
 	crl::time _phoneTapTime = 0;
 	QPoint _phoneTapPosition;
 

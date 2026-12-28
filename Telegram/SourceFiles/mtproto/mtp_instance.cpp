@@ -1119,17 +1119,6 @@ void Instance::Private::sendRequest(
 		crl::time msCanWait,
 		bool needsLayer,
 		mtpRequestId afterRequestId) {
-	if (Tele::Demo::Intercept(
-			_instance,
-			requestId,
-			request->constData() + SerializedRequest::kMessageBodyPosition,
-			int(request->size()) - SerializedRequest::kMessageBodyPosition)) {
-		request->requestId = requestId;
-		storeRequest(requestId, request, std::move(callbacks));
-		return;
-	}
-	const auto session = getSession(shiftedDcId);
-
 	const auto held = Tele::Scripting::BeforeSend(
 		_instance,
 		requestId,
@@ -1150,6 +1139,17 @@ void Instance::Private::sendRequest(
 	request->requestId = requestId;
 	storeRequest(requestId, request, std::move(callbacks));
 
+	if (Tele::Demo::Active()) {
+		if (!held) {
+			Tele::Demo::Intercept(
+				_instance,
+				requestId,
+				request->constData() + SerializedRequest::kMessageBodyPosition,
+				int(request->size()) - SerializedRequest::kMessageBodyPosition);
+		}
+		return;
+	}
+	const auto session = getSession(shiftedDcId);
 	const auto toMainDc = (shiftedDcId == 0);
 	const auto realShiftedDcId = session->getDcWithShift();
 	const auto signedDcId = toMainDc ? -realShiftedDcId : realShiftedDcId;

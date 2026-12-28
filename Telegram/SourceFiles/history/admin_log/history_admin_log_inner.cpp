@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_selection.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/touch_hold.h"
 #include "tele/mobile/touch_text.h"
 #include "tgw/tgw_touch.h"
 #include "ui/boxes/confirm_box.h"
@@ -2339,7 +2340,7 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					}
 				}
 				if (!lnkDocument->filepath(true).isEmpty()) {
-					_menu->addAction(Platform::IsIOS() ? Tele::Mobile::ShowInFolderText() : Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
+					_menu->addAction(Platform::IsMobile() ? Tele::Mobile::ShowInFolderText() : Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
 						showContextInFolder(lnkDocument);
 					}, &st::menuIconShowInFolder);
 				}
@@ -3498,6 +3499,8 @@ void InnerWidget::onTouchScrollTimer() {
 			_touchTime += elapsed;
 		}
 		touchDeaccelerate(elapsed);
+	} else {
+		_touchScrollTimer.cancel();
 	}
 }
 
@@ -3545,6 +3548,8 @@ void InnerWidget::touchEvent(QTouchEvent *e) {
 		_touchSelectTimer.cancel();
 		_touchScroll = _touchSelect = false;
 		_touchScrollState = Ui::TouchScrollState::Manual;
+		_touchScrollTimer.cancel();
+		touchResetSpeed();
 		mouseActionCancel();
 		_widgetTouch->cancel();
 		return;
@@ -3577,7 +3582,7 @@ void InnerWidget::touchEvent(QTouchEvent *e) {
 		} else {
 			_touchScroll = false;
 			if (!_widgetTouch->begin(_touchPos)) {
-				_touchSelectTimer.callOnce(QApplication::startDragTime());
+				_touchSelectTimer.callOnce(Tele::Mobile::HoldTime());
 			}
 		}
 		_touchSelect = false;

@@ -167,8 +167,8 @@ void PasscodeLockWidget::setupSystemUnlockInfo() {
 	};
 	auto text = Platform::IsWindows()
 		? tr::lng_passcode_winhello()
-		: Platform::IsIOS()
-		? Tele::Mobile::FaceIdAfterPasscode()
+		: Platform::IsMobile()
+		? Tele::Mobile::BiometricsAfterPasscode()
 		: macos();
 	const auto info = Ui::CreateChild<Ui::FlatLabel>(
 		this,
@@ -205,7 +205,7 @@ void PasscodeLockWidget::setupSystemUnlock() {
 		_systemUnlockAllowed.value(
 		) | rpl::on_next([=](SystemUnlockType type) {
 			const auto icon = (type == SystemUnlockType::Biometrics
-				&& !::Platform::IsIOS())
+				&& !::Platform::IsMobile())
 				? &st::passcodeSystemTouchID
 				: (type == SystemUnlockType::Companion)
 				? &st::passcodeSystemAppleWatch

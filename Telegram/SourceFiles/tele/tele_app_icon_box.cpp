@@ -1,5 +1,6 @@
 #include "tele/tele_app_icon_box.h"
 
+#include "base/platform/base_platform_info.h"
 #include "lang/lang_keys.h"
 #include "tele/tele_app_icons.h"
 #include "tele/tele_lowercase.h"
@@ -223,12 +224,19 @@ void AppIconBox(not_null<Ui::GenericBox*> box) {
 	};
 	const auto state = box->lifetime().make_state<State>();
 	state->preset = CurrentIconPreset();
+	if constexpr (::Platform::IsMobile()) {
+		state->preset.dark = state->preset.light;
+		state->preset.variant = u"squircle"_q;
+	}
 	state->variant = state->preset.variant;
 	state->separate = (state->preset.dark != state->preset.light);
 	state->selected = state->preset.light;
 
+	constexpr auto phone = ::Platform::IsMobile();
 	const auto names = IconPresetNames();
-	const auto variants = IconPresetVariants();
+	const auto variants = phone
+		? std::vector<QString>{ u"squircle"_q }
+		: IconPresetVariants();
 	const auto has = [&](const QString &variant) {
 		return ranges::contains(variants, variant);
 	};
@@ -276,35 +284,37 @@ void AppIconBox(not_null<Ui::GenericBox*> box) {
 		}, check->lifetime());
 		Ui::AddSkip(box->verticalLayout());
 	}
-	const auto separate = box->addRow(object_ptr<Ui::Checkbox>(
-		box,
-		Lower(u"Different icon for the dark theme"_q),
-		state->separate.current(),
-		st::defaultBoxCheckbox));
-	const auto tabs = box->addRow(
-		object_ptr<Ui::SlideWrap<Ui::SettingsSlider>>(
+	if (!phone) {
+		const auto separate = box->addRow(object_ptr<Ui::Checkbox>(
 			box,
-			object_ptr<Ui::SettingsSlider>(box, st::defaultTabsSlider)),
-		st::boxRowPadding + QMargins(0, st::boxRowPadding.left() / 2, 0, 0));
-	tabs->entity()->addSection(Lower(u"Light theme"_q));
-	tabs->entity()->addSection(Lower(u"Dark theme"_q));
-	tabs->toggle(state->separate.current(), anim::type::instant);
-	tabs->entity()->sectionActivated() | rpl::on_next([=](int index) {
-		state->editingDark = (index == 1);
-		state->selected = state->editingDark
-			? state->preset.dark
-			: state->preset.light;
-	}, tabs->lifetime());
-	separate->checkedChanges() | rpl::on_next([=](bool checked) {
-		state->separate = checked;
-		tabs->toggle(checked, anim::type::normal);
-		if (!checked) {
-			state->preset.dark = state->preset.light;
-			state->editingDark = false;
-			tabs->entity()->setActiveSectionFast(0);
-			state->selected = state->preset.light;
-		}
-	}, separate->lifetime());
+			Lower(u"Different icon for the dark theme"_q),
+			state->separate.current(),
+			st::defaultBoxCheckbox));
+		const auto tabs = box->addRow(
+			object_ptr<Ui::SlideWrap<Ui::SettingsSlider>>(
+				box,
+				object_ptr<Ui::SettingsSlider>(box, st::defaultTabsSlider)),
+			st::boxRowPadding + QMargins(0, st::boxRowPadding.left() / 2, 0, 0));
+		tabs->entity()->addSection(Lower(u"Light theme"_q));
+		tabs->entity()->addSection(Lower(u"Dark theme"_q));
+		tabs->toggle(state->separate.current(), anim::type::instant);
+		tabs->entity()->sectionActivated() | rpl::on_next([=](int index) {
+			state->editingDark = (index == 1);
+			state->selected = state->editingDark
+				? state->preset.dark
+				: state->preset.light;
+		}, tabs->lifetime());
+		separate->checkedChanges() | rpl::on_next([=](bool checked) {
+			state->separate = checked;
+			tabs->toggle(checked, anim::type::normal);
+			if (!checked) {
+				state->preset.dark = state->preset.light;
+				state->editingDark = false;
+				tabs->entity()->setActiveSectionFast(0);
+				state->selected = state->preset.light;
+			}
+		}, separate->lifetime());
+	}
 
 	Ui::AddSkip(box->verticalLayout());
 	const auto inner = st::boxWideWidth

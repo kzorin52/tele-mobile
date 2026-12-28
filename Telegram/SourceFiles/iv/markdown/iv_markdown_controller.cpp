@@ -28,9 +28,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/rp_window.h"
 #include "ui/wrap/fade_wrap.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 
+#include "tele/mobile/page_motion.h"
 #include "tele/tele_quick_view.h"
+#include "window/window_slide_animation.h"
 #include "styles/style_iv.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_window.h"
@@ -50,6 +53,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Iv::Markdown {
 namespace {
+
+constexpr auto kPhonePagesKept = 4;
 
 constexpr auto kZoomStep = int(10);
 constexpr auto kZoomDropdownHideDelay = 3 * crl::time(1000);
@@ -885,9 +890,10 @@ void Controller::updateHistoryButtons() {
 			button->entity()->clearState();
 		}
 	};
-	_back->toggle(canGoBack || canGoForward, anim::type::normal);
+	const auto phone = Ui::PhoneMode();
+	_back->toggle(phone || canGoBack || canGoForward, anim::type::normal);
 	_forward->toggle(canGoForward, anim::type::normal);
-	updateButton(_back, canGoBack, st::ivBackIconDisabled);
+	updateButton(_back, phone || canGoBack, st::ivBackIconDisabled);
 	updateButton(_forward, canGoForward, st::ivForwardIconDisabled);
 	if (_window) {
 		updateTitleGeometry(_window->body()->width());
@@ -906,7 +912,9 @@ void Controller::refreshTitle() {
 }
 
 void Controller::updateTitleGeometry(int newWidth) const {
-	_subtitleWrap->setGeometry(0, 0, newWidth, st::ivSubtitleHeight);
+	const auto insets = Ui::PhoneInsets();
+	const auto top = insets.top();
+	_subtitleWrap->setGeometry(0, 0, newWidth, top + st::ivSubtitleHeight);
 	const auto progressBack = _back
 		? _subtitleBackShift.value(_back->toggled() ? 1. : 0.)
 		: 0.;
@@ -917,22 +925,27 @@ void Controller::updateTitleGeometry(int newWidth) const {
 		? (_back->width() + st::ivSubtitleSkip - st::ivSubtitleLeft)
 		: 0);
 	const auto forwardAdded = _forward ? _forward->width() : 0;
-	const auto left = int(st::ivSubtitleLeft
+	const auto left = int(insets.left()
+		+ st::ivSubtitleLeft
 		+ anim::interpolate(0, backAdded, progressBack)
 		+ anim::interpolate(0, forwardAdded, progressForward));
-	_subtitle->resizeToWidth(newWidth - left - _menuToggle->width());
-	_subtitle->moveToLeft(left, st::ivSubtitleTop);
+	_subtitle->resizeToWidth(
+		newWidth - left - _menuToggle->width() - insets.right());
+	_subtitle->moveToLeft(left, top + st::ivSubtitleTop);
 	if (_back) {
-		_back->moveToLeft(0, 0);
+		_back->moveToLeft(insets.left(), top);
 	}
 	if (_forward) {
 		_forward->moveToLeft(
-			_back ? int(_back->width() * progressBack) : 0,
-			0);
+			insets.left() + (_back ? int(_back->width() * progressBack) : 0),
+			top);
 	}
-	_menuToggle->moveToRight(0, 0);
+	_menuToggle->moveToRight(insets.right(), top);
 	_titleShadow->resizeToWidth(newWidth);
-	_titleShadow->move(0, st::ivSubtitleHeight);
+	_titleShadow->move(0, top + st::ivSubtitleHeight);
+	if (_search) {
+		_search->moveBar(0, top + st::ivSubtitleHeight);
+	}
 }
 
 void Controller::openSource() {
@@ -988,7 +1001,9 @@ void Controller::showMenu() {
 
 	_menu->setForcedOrigin(Ui::PanelAnimation::Origin::TopRight);
 	_menu->popup(_window->body()->mapToGlobal(
-		QPoint(_window->body()->width(), 0) + st::ivMenuPosition));
+		QPoint(
+			_window->body()->width() - Ui::PhoneInsets().right(),
+			Ui::PhoneInsets().top()) + st::ivMenuPosition));
 }
 
 void Controller::createZoomDropdown() {
@@ -1093,6 +1108,17 @@ void Controller::createPreview() {
 			break;
 		}
 	};
+	const auto wasIndex = _preview ? _shownHistoryIndex : -1;
+	const auto wasPage = (wasIndex >= 0)
+		? Tele::Mobile::CapturePage(_window.get())
+		: QPixmap();
+	if (!wasPage.isNull()) {
+		_phonePages[wasIndex] = wasPage;
+		for (auto i = begin(_phonePages); i != end(_phonePages);) {
+			const auto far = std::abs(i->first - _historyIndex);
+			i = (far > kPhonePagesKept) ? _phonePages.erase(i) : (i + 1);
+		}
+	}
 	_preview = nullptr;
 	const auto preparedForHistory = (_preparedContent && historyEnabled(options))
 		? std::make_shared<MarkdownArticleContent>(*_preparedContent)
@@ -1125,6 +1151,14 @@ void Controller::createPreview() {
 
 	_preview->show();
 	updateHistoryButtons();
+	if (!wasPage.isNull() && wasIndex != _historyIndex) {
+		Tele::Mobile::SlidePage(
+			_window.get(),
+			((_historyIndex > wasIndex)
+				? Window::SlideDirection::FromRight
+				: Window::SlideDirection::FromLeft),
+			wasPage);
+	}
 	MarkdownPreviewSearchSourcesChanges(
 		_preview.get()
 	) | rpl::on_next([=] {
@@ -1171,7 +1205,7 @@ void Controller::createSearchController() {
 		_window->body()->widthValue(),
 		std::move(host));
 	_searchBarHeight = _search->barHeightValue();
-	_search->moveBar(0, st::ivSubtitleHeight);
+	_search->moveBar(0, Ui::PhoneInsets().top() + st::ivSubtitleHeight);
 	_search->raiseBar();
 	_titleShadow->raise();
 }
@@ -1207,6 +1241,10 @@ void Controller::createWindow() {
 		_subtitleWrap.get(),
 		object_ptr<Ui::IconButton>(_subtitleWrap.get(), st::ivBack));
 	_back->entity()->setClickedCallback([=] {
+		if (Ui::PhoneMode() && _historyIndex <= 0) {
+			close();
+			return;
+		}
 		stepHistory(-1);
 	});
 	_forward.create(
@@ -1266,7 +1304,9 @@ void Controller::createWindow() {
 	_container->paintRequest() | rpl::on_next([=](QRect clip) {
 		QPainter(_container).fillRect(clip, st::windowBg);
 	}, _container->lifetime());
-	updateTitleGeometry(window->body()->width());
+	Ui::PhoneInsetsValue() | rpl::on_next([=] {
+		updateTitleGeometry(window->body()->width());
+	}, _subtitle->lifetime());
 
 	createLayerManager();
 	createPreview();
@@ -1309,7 +1349,32 @@ void Controller::createWindow() {
 	});
 
 	_titleShadow->raise();
+	setupPhoneBack();
+	const auto wasPage = Tele::Mobile::CaptureMain();
 	window->show();
+	Tele::Mobile::SlidePage(
+		window,
+		Window::SlideDirection::FromRight,
+		wasPage);
+}
+
+void Controller::setupPhoneBack() {
+	using namespace Tele::Mobile;
+	RegisterBack(_window->body(), [=](DragRequest) {
+		if (_historyIndex > 0) {
+			const auto i = _phonePages.find(_historyIndex - 1);
+			return std::make_optional(BackStep{
+				.under = [page = (i != end(_phonePages))
+					? i->second
+					: QPixmap()] { return page; },
+				.commit = [=] { stepHistory(-1); },
+			});
+		}
+		return std::make_optional(BackStep{
+			.under = [] { return CaptureMain(); },
+			.commit = [=] { close(); },
+		});
+	});
 }
 
 std::unique_ptr<Controller> TryOpenLocalFile(

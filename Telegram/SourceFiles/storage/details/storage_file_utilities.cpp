@@ -861,6 +861,19 @@ bool ReadFile(
 	return false;
 }
 
+bool FileUnreadable(const QString &name, const QString &basePath) {
+	for (const auto suffix : { 's', '0', '1' }) {
+		auto file = QFile(basePath + name + suffix);
+		auto first = char();
+		if (file.exists()
+			&& (!file.open(QIODevice::ReadOnly)
+				|| file.read(&first, 1) < 0)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool DecryptLocal(
 		EncryptedDescriptor &result,
 		const QByteArray &encrypted,

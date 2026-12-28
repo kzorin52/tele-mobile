@@ -110,8 +110,10 @@ void AbstractSingleMediaPreview::preparePreview(QImage preview) {
 	auto maxW = 0;
 	auto maxH = 0;
 	if (_animated && drawBackground()) {
-		auto limitW = st::sendMediaPreviewSize;
-		auto limitH = st::confirmMaxHeight;
+		auto limitW = AttachPreviewWidth();
+		auto limitH = std::min(
+			st::confirmMaxHeight,
+			AttachPreviewMaxHeight());
 		maxW = std::max(preview.width(), 1);
 		maxH = std::max(preview.height(), 1);
 		if (maxW * limitH > maxH * limitW) {
@@ -136,13 +138,15 @@ void AbstractSingleMediaPreview::preparePreview(QImage preview) {
 	if (!originalWidth || !originalHeight) {
 		originalWidth = originalHeight = 1;
 	}
-	_previewWidth = st::sendMediaPreviewSize;
+	_previewWidth = AttachPreviewWidth();
 	if (preview.width() < _previewWidth) {
 		_previewWidth = std::max(preview.width(), kMinPreviewWidth);
 	}
-	auto maxthumbh = std::min(
+	auto maxthumbh = std::min({
 		int(base::SafeRound(1.5 * _previewWidth)),
-		st::confirmMaxHeight);
+		st::confirmMaxHeight,
+		AttachPreviewMaxHeight(),
+	});
 	_previewHeight = int(base::SafeRound(originalHeight
 		* float64(_previewWidth)
 		/ originalWidth));
@@ -153,7 +157,7 @@ void AbstractSingleMediaPreview::preparePreview(QImage preview) {
 		accumulate_max(_previewWidth, kMinPreviewWidth);
 		_previewHeight = maxthumbh;
 	}
-	_previewLeft = (st::boxWideWidth - _previewWidth) / 2;
+	_previewLeft = (AttachBoxWidth() - _previewWidth) / 2;
 	if (_previewHeight < _minThumbH) {
 		_previewTop = (_minThumbH - _previewHeight) / 2;
 	}

@@ -47,6 +47,7 @@ public:
 	void stop();
 
 	[[nodiscard]] bool showing() const;
+	[[nodiscard]] bool answering() const;
 	void hold(rpl::lifetime &lifetime);
 
 private:

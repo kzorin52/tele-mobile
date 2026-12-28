@@ -28,6 +28,7 @@ MTP::DedicatedLoader::Location GetDownloadLocation(int id);
 bool UnpackDictionary(const QString &path, int langId);
 [[nodiscard]] bool DictionaryDownloaded(int langId);
 [[nodiscard]] bool IsSystemDictionary(int langId);
+[[nodiscard]] bool OnlySystemDictionaries();
 [[nodiscard]] bool DictionaryExists(int langId);
 bool RemoveDictionary(int langId);
 [[nodiscard]] bool IsEn(int langId);

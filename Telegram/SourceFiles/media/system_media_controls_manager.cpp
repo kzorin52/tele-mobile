@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/system_media_controls_manager.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/platform/base_platform_system_media_controls.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -197,7 +198,7 @@ void SystemMediaControlsManager::applyPlayerTrack(AudioMsgId::Type audioType) {
 	if (audioType == AudioMsgId::Type::Voice) {
 		if (const auto item = document->owner().message(
 				current.contextId())) {
-			constexpr auto kUserpicSize = 50;
+			constexpr auto kUserpicSize = Platform::IsMobile() ? 300 : 50;
 			const auto forwarded = item->Get<HistoryMessageForwarded>();
 			const auto peer = (forwarded && forwarded->originalSender)
 				? forwarded->originalSender

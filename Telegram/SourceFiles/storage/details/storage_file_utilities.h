@@ -114,6 +114,9 @@ bool ReadFile(
 	FileReadDescriptor &result,
 	const QString &name,
 	const QString &basePath);
+[[nodiscard]] bool FileUnreadable(
+	const QString &name,
+	const QString &basePath);
 
 bool DecryptLocal(
 	EncryptedDescriptor &result,

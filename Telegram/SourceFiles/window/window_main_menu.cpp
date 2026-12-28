@@ -769,15 +769,13 @@ void MainMenu::setupMenu() {
 		)->setClickedCallback([=] {
 			controller->show(PrepareContactsBox(controller));
 		});
-		if (!::Platform::IsIOS()) {
-			Tele::MarkSideMenuItem(_menu, u"calls"_q);
-			addAction(
-				tr::lng_menu_calls(),
-				{ &st::menuIconPhone }
-			)->setClickedCallback([=] {
-				::Calls::ShowCallsBox(controller);
-			});
-		}
+		Tele::MarkSideMenuItem(_menu, u"calls"_q);
+		addAction(
+			tr::lng_menu_calls(),
+			{ &st::menuIconPhone }
+		)->setClickedCallback([=] {
+			::Calls::ShowCallsBox(controller);
+		});
 		Tele::MarkSideMenuItem(_menu, u"saved"_q);
 		addAction(
 			tr::lng_saved_messages(),
@@ -1120,6 +1118,9 @@ base::EventFilterResult MainMenu::redirectToInnerChecked(not_null<QEvent*> e) {
 }
 
 void MainMenu::setupSwipe() {
+	if (Ui::PhoneMode()) {
+		return;
+	}
 	const auto outer = _controller->widget()->body();
 	base::install_event_filter(this, outer, [=](not_null<QEvent*> e) {
 		const auto type = e->type();

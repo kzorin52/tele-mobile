@@ -3018,7 +3018,8 @@ bool GroupCall::tryCreateController() {
 		.initialInputDeviceId = captureDeviceIdInitial.value.toStdString(),
 		.initialOutputDeviceId = playbackDeviceIdInitial.value.toStdString(),
 		.createAudioDeviceModule = Webrtc::AudioDeviceModuleCreator(
-			saveSetDeviceIdCallback),
+			saveSetDeviceIdCallback,
+			!_rtmp && !videoStream()),
 		.videoCapture = _cameraCapture,
 		.videoContentType = tgcalls::VideoContentType::Generic,
 		.initialEnableNoiseSuppression
@@ -3087,6 +3088,8 @@ bool GroupCall::tryCreateScreencast() {
 		.videoCodecPreferences = lookupVideoCodecPreferences(),
 		.e2eEncryptDecrypt = e2eEncryptDecrypt(),
 	};
+
+	descriptor.iosInAppScreencast = Platform::IsIOS();
 
 	LOG(("Call Info: Creating group screen instance"));
 	_screenInstance = Group::CreateInstance(

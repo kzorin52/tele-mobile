@@ -68,6 +68,7 @@ private:
 	int _height = 0;
 	int _columnWidth = 0;
 	int _textLines = 1;
+	int _maxTextLines = 2;
 
 };
 

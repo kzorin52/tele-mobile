@@ -205,6 +205,8 @@ public:
 	[[nodiscard]] bool isPeerTrustedPayment(PeerId peerId);
 	void markPeerTrustedOpenWebView(PeerId peerId);
 	[[nodiscard]] bool isPeerTrustedOpenWebView(PeerId peerId);
+	void setPeerTrustedRunWidgets(PeerId peerId, bool trusted);
+	[[nodiscard]] bool isPeerTrustedRunWidgets(PeerId peerId);
 	void markPeerTrustedPayForMessage(PeerId peerId, int starsPerMessage);
 	[[nodiscard]] bool isPeerTrustedPayForMessage(
 		PeerId peerId,
@@ -276,6 +278,7 @@ private:
 		NoOpenGame        = (1 << 0),
 		Payment           = (1 << 1),
 		OpenWebView       = (1 << 2),
+		RunWidgets        = (1 << 3),
 	};
 	friend inline constexpr bool is_flag_type(PeerTrustFlag) { return true; };
 

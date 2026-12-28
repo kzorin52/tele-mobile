@@ -501,7 +501,13 @@ private:
 		QEventPoint::State state,
 		QPointF position);
 
+	void sendSecond(
+		not_null<QWindow*> window,
+		QEventPoint::State state);
+
 	const not_null<QPointingDevice*> _device;
+	QPointF _first;
+	std::optional<QPointF> _second;
 	bool _down = false;
 
 };
@@ -541,10 +547,19 @@ bool MouseToTouch::eventFilter(QObject *object, QEvent *event) {
 		if (_down) {
 			send(window, QEventPoint::State::Updated, position);
 		}
+	} else if (type == QEvent::MouseButtonRelease
+		&& mouse->button() == Qt::RightButton) {
+		if (_second) {
+			sendSecond(window, QEventPoint::State::Released);
+			_second = std::nullopt;
+		}
 	} else if (type == QEvent::MouseButtonRelease) {
 		if (std::exchange(_down, false)) {
 			send(window, QEventPoint::State::Released, position);
 		}
+	} else if (mouse->button() == Qt::RightButton && _down) {
+		_second = position + QPointF(0, 150);
+		sendSecond(window, QEventPoint::State::Pressed);
 	} else if (mouse->button() == Qt::LeftButton && !_down) {
 		_down = true;
 		send(window, QEventPoint::State::Pressed, position);
@@ -552,13 +567,40 @@ bool MouseToTouch::eventFilter(QObject *object, QEvent *event) {
 	return true;
 }
 
+void MouseToTouch::sendSecond(
+		not_null<QWindow*> window,
+		QEventPoint::State state) {
+	auto points = QList<QEventPoint>{
+		QEventPoint(2, state, *_second, *_second),
+	};
+	if (_down) {
+		points.push_front(QEventPoint(
+			1,
+			QEventPoint::State::Stationary,
+			_first,
+			_first));
+	}
+	QWindowSystemInterface::handleTouchEvent(
+		window,
+		_device,
+		QWindowSystemInterfacePrivate::toNativeTouchPoints(points, window));
+}
+
 void MouseToTouch::send(
 		not_null<QWindow*> window,
 		QEventPoint::State state,
 		QPointF position) {
-	const auto points = QList<QEventPoint>{
+	_first = position;
+	auto points = QList<QEventPoint>{
 		QEventPoint(1, state, position, position),
 	};
+	if (_second) {
+		points.push_back(QEventPoint(
+			2,
+			QEventPoint::State::Stationary,
+			*_second,
+			*_second));
+	}
 	QWindowSystemInterface::handleTouchEvent(
 		window,
 		_device,
@@ -567,8 +609,12 @@ void MouseToTouch::send(
 #endif // DESKTOP_APP_DISABLE_PRIVATE_QT_API
 
 class FrameMeter final : public QObject {
+public:
+	FrameMeter();
+
 private:
 	bool eventFilter(QObject *object, QEvent *event) override;
+	void timerEvent(QTimerEvent *event) override;
 	void report(crl::profile_time now);
 
 	crl::profile_time _reported = 0;
@@ -579,11 +625,30 @@ private:
 	crl::profile_time _touchSpent = 0;
 	int _frames = 0;
 	int _touches = 0;
+	int _requests = 0;
+	int _requestsWere = 0;
 	bool _inside = false;
 
 };
 
+FrameMeter::FrameMeter() {
+	startTimer(1000);
+}
+
+void FrameMeter::timerEvent(QTimerEvent *event) {
+	const auto requests = base::take(_requests);
+	if (requests || _requestsWere) {
+		fprintf(stderr, "requests %d/s\n", requests);
+	}
+	_requestsWere = requests;
+}
+
 bool FrameMeter::eventFilter(QObject *object, QEvent *event) {
+	if (!_inside
+		&& event->type() == QEvent::UpdateRequest
+		&& object->isWindowType()) {
+		++_requests;
+	}
 	if (!_inside
 		&& event->type() == QEvent::TouchUpdate
 		&& object->isWindowType()) {

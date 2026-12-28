@@ -107,7 +107,7 @@ base::options::toggle OptionNewWindowsSizeAsFirst({
 	.id = kOptionNewWindowsSizeAsFirst,
 	.name = "Adjust size of new chat windows",
 	.description = "Open new windows with a size of the main window.",
-	.scope = [] { return !Platform::IsIOS(); },
+	.scope = [] { return !Platform::IsMobile(); },
 });
 
 base::options::toggle OptionDisableTouchbar({
@@ -523,7 +523,7 @@ Window::SessionController *MainWindow::sessionController() const {
 bool MainWindow::hideNoQuit() {
 	if (Core::Quitting()) {
 		return false;
-	} else if (Platform::IsIOS() && isPrimary()) {
+	} else if (Platform::IsMobile() && isPrimary()) {
 		return true;
 	}
 	const auto workMode = Core::App().settings().workMode();
@@ -584,7 +584,7 @@ bool MainWindow::computeIsActive() const {
 	return isActiveWindow()
 		&& isVisible()
 		&& !(windowState() & Qt::WindowMinimized)
-		&& (!Platform::IsIOS()
+		&& (!Platform::IsMobile()
 			|| QGuiApplication::applicationState() == Qt::ApplicationActive);
 }
 
@@ -807,7 +807,7 @@ QString MainWindow::nativeTitleSuffix() const {
 }
 
 void MainWindow::updateMinimumSize() {
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		return;
 	}
 	setMinimumSize(QSize(computeMinWidth(), computeMinHeight()));
@@ -901,7 +901,7 @@ QRect MainWindow::countInitialGeometry(WindowPosition position) {
 
 void MainWindow::firstShow() {
 	updateMinimumSize();
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		show();
 		return;
 	}
@@ -1080,7 +1080,7 @@ QRect MainWindow::computeDesktopRect() const {
 }
 
 void MainWindow::savePosition(Qt::WindowState state) {
-	if (Platform::IsIOS() || !isVisible() || !positionInited()) {
+	if (Platform::IsMobile() || !isVisible() || !positionInited()) {
 		return;
 	}
 
@@ -1251,7 +1251,7 @@ WindowPosition MainWindow::countPositionForSave() {
 }
 
 void MainWindow::applySavedPosition(const Core::WindowPosition &position) {
-	if constexpr (Platform::IsIOS()) {
+	if constexpr (Platform::IsMobile()) {
 		return;
 	}
 	const auto geometry = countInitialGeometry(

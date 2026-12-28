@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_views.h"
 #include "apiwrap.h"
 #include "base/options.h"
+#include "base/platform/base_platform_info.h"
 #include "boxes/peer_list_controllers.h"
 #include "calls/group/calls_group_call.h"
 #include "calls/calls_call.h"
@@ -91,6 +92,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_top_bar_wrap.h"
 #include "tele/secret/secret_chats.h"
 #include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/page_motion.h"
 #include "tele/mobile/mobile_window.h"
 #include "ui/ui_phone_mode.h"
 #include "tele/tele_changelog_chat.h"
@@ -152,6 +154,8 @@ base::options::toggle OptionUseNewChatView({
 const char kForceComposeSearchOneColumn[] = "force-compose-search-one-column";
 const char kOptionUseNewChatView[] = "use-modern-chat-view";
 
+constexpr auto kPhonePagesKept = 4;
+
 enum StackItemType {
 	HistoryStackItem,
 	SectionStackItem,
@@ -184,6 +188,13 @@ public:
 		return _lifetime;
 	}
 
+	void setPage(QPixmap page) {
+		_page = std::move(page);
+	}
+	[[nodiscard]] const QPixmap &page() const {
+		return _page;
+	}
+
 	[[nodiscard]] virtual StackItemType type() const = 0;
 	[[nodiscard]] rpl::producer<> removeRequests() const {
 		return rpl::merge(
@@ -196,6 +207,7 @@ private:
 	[[nodiscard]] virtual rpl::producer<> sectionRemoveRequests() const = 0;
 
 	PeerData *_peer = nullptr;
+	QPixmap _page;
 	QPointer<Window::SectionWidget> _thirdSectionWeak;
 	std::shared_ptr<Window::SectionMemento> _thirdSectionMemento;
 	rpl::event_stream<> _thirdSectionRemoveRequests;
@@ -311,6 +323,7 @@ MainWidget::MainWidget(
 , _changelogs(Core::Changelogs::Create(&controller->session())) {
 	if (_dialogs) {
 		setupConnectingWidget();
+		setupPhoneBack();
 	}
 
 	_history->cancelRequests(
@@ -1075,7 +1088,17 @@ void MainWidget::setCurrentCall(Calls::Call *call) {
 		call->stateValue(
 		) | rpl::on_next([=](Calls::Call::State state) {
 			using State = Calls::Call::State;
-			if (state != State::Established) {
+			const auto shown = Platform::IsMobile()
+				? (state != State::Failed
+					&& state != State::FailedHangingUp
+					&& state != State::HangingUp
+					&& state != State::MigrationHangingUp
+					&& state != State::Ended
+					&& state != State::EndedByOtherDevice
+					&& state != State::Busy
+					&& state != State::WaitingUserConfirmation)
+				: (state == State::Established);
+			if (!shown) {
 				destroyCallTopBar();
 			} else if (!_callTopBar) {
 				createCallTopBar(call, nullptr);
@@ -2013,6 +2036,12 @@ bool MainWidget::saveSectionInStack(
 		return true;
 	}
 	const auto raw = _stack.back().get();
+	if (Tele::Mobile::Enabled()) {
+		raw->setPage(Tele::Mobile::CaptureLast());
+		if (_stack.size() > kPhonePagesKept) {
+			_stack[_stack.size() - 1 - kPhonePagesKept]->setPage({});
+		}
+	}
 	raw->setThirdSectionWeak(_thirdSection.data());
 	raw->removeRequests(
 	) | rpl::on_next([=] {
@@ -2101,6 +2130,10 @@ Window::SectionSlideParams MainWidget::prepareShowAnimation(
 		bool willHaveTopBarShadow,
 		bool fromBottom) {
 	Window::SectionSlideParams result;
+	if (Tele::Mobile::Enabled() && !fromBottom) {
+		result.oldContentCache = Tele::Mobile::CapturePage(this);
+		return result;
+	}
 	result.withTopBarShadow = willHaveTopBarShadow;
 	if (_mainSection) {
 		if (!_mainSection->hasTopBarShadow()) {
@@ -2533,6 +2566,38 @@ void MainWidget::showNonPremiumLimitToast(bool download) {
 		.filter = std::move(filter),
 		.attach = RectPart::Top,
 		.duration = 5 * crl::time(1000),
+	});
+}
+
+void MainWidget::setupPhoneBack() {
+	using namespace Tele::Mobile;
+	RegisterBack(this, [=](DragRequest) -> std::optional<BackStep> {
+		const auto list = [=](QWidget *widget) {
+			return [=, weak = QPointer<QWidget>(widget)] {
+				return weak
+					? CaptureList(_controller->widget(), weak.data())
+					: QPixmap();
+			};
+		};
+		if (!isOneColumn()) {
+			return std::nullopt;
+		} else if (isMainSectionShown()) {
+			return BackStep{
+				.under = _stack.empty()
+					? Fn<QPixmap()>(list(firstColumn()))
+					: [page = _stack.back()->page()] { return page; },
+				.commit = [=] {
+					_controller->showBackFromStack(anim::type::instant);
+				},
+			};
+		} else if (_firstSection
+			&& windowId().type != Window::SeparateType::News) {
+			return BackStep{
+				.under = list(_dialogs.get()),
+				.commit = [=] { closeFirstSection(anim::type::instant); },
+			};
+		}
+		return std::nullopt;
 	});
 }
 

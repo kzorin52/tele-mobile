@@ -1,0 +1,118 @@
+diff --git a/src/plugins/platforms/ios/qiosplatformaccessibility.mm b/src/plugins/platforms/ios/qiosplatformaccessibility.mm
+index 9793b38..1352bb9 100644
+--- a/src/plugins/platforms/ios/qiosplatformaccessibility.mm
++++ b/src/plugins/platforms/ios/qiosplatformaccessibility.mm
+@@ -29,10 +29,8 @@ QIOSPlatformAccessibility::~QIOSPlatformAccessibility()
+ 
+ void invalidateCache(QAccessibleInterface *iface)
+ {
+-    if (!iface || !iface->isValid()) {
+-        qWarning() << "invalid accessible interface: " << iface;
++    if (!iface)
+         return;
+-    }
+ 
+     // This will invalidate everything regardless of what window the
+     // interface belonged to. We might want to revisit this strategy later.
+diff --git a/src/plugins/platforms/ios/quiaccessibilityelement.mm b/src/plugins/platforms/ios/quiaccessibilityelement.mm
+index a08b58e..86a38fe 100644
+--- a/src/plugins/platforms/ios/quiaccessibilityelement.mm
++++ b/src/plugins/platforms/ios/quiaccessibilityelement.mm
+@@ -15,6 +15,25 @@
+ 
+ QT_NAMESPACE_ALIAS_OBJC_CLASS(QMacAccessibilityElement);
+ 
++static QString scrollAction(UIAccessibilityScrollDirection direction)
++{
++    switch (direction) {
++    case UIAccessibilityScrollDirectionRight:
++        return QAccessibleActionInterface::scrollRightAction();
++    case UIAccessibilityScrollDirectionLeft:
++        return QAccessibleActionInterface::scrollLeftAction();
++    case UIAccessibilityScrollDirectionUp:
++        return QAccessibleActionInterface::scrollUpAction();
++    case UIAccessibilityScrollDirectionDown:
++        return QAccessibleActionInterface::scrollDownAction();
++    case UIAccessibilityScrollDirectionNext:
++        return QAccessibleActionInterface::nextPageAction();
++    case UIAccessibilityScrollDirectionPrevious:
++        return QAccessibleActionInterface::previousPageAction();
++    }
++    return QString();
++}
++
+ @implementation QMacAccessibilityElement
+ 
+ - (instancetype)initWithId:(QAccessible::Id)anId withAccessibilityContainer:(id)view
+@@ -50,10 +69,6 @@ QT_NAMESPACE_ALIAS_OBJC_CLASS(QMacAccessibilityElement);
+             element = [[self alloc] initWithId:anId withAccessibilityContainer:platformWindow->view()];
+             if (cache->insertElement(anId, element))
+                 [element release];
+-        } else {
+-            qWarning() << "Could not create a11y element for" << iface
+-                << "with window" << window
+-                << "and platform window" << (window ? window->handle() : nullptr);
+         }
+     }
+     return element;
+@@ -265,6 +280,27 @@ QT_NAMESPACE_ALIAS_OBJC_CLASS(QMacAccessibilityElement);
+         action->doAction(QAccessibleActionInterface::decreaseAction());
+ }
+ 
++- (void)accessibilityElementDidBecomeFocused
++{
++    QAccessibleInterface *iface = QAccessible::accessibleInterface(self.axid);
++    if (!iface || !iface->isValid() || iface->role() != QAccessible::ListItem)
++        return;
++
++    QAccessibleActionInterface *action = iface->actionInterface();
++    if (!action || !action->actionNames().contains(QAccessibleActionInterface::setFocusAction()))
++        return;
++
++    // Bring a list item that is scrolled out of view back into it.
++    const QPoint center = iface->rect().center();
++    for (auto *parent = iface->parent(); parent; parent = parent->parent()) {
++        const QRect rect = parent->rect();
++        if (rect.isValid() && !rect.contains(center)) {
++            action->doAction(QAccessibleActionInterface::setFocusAction());
++            return;
++        }
++    }
++}
++
+ - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction
+ {
+     QAccessibleInterface *iface = QAccessible::accessibleInterface(self.axid);
+@@ -274,29 +310,10 @@ QT_NAMESPACE_ALIAS_OBJC_CLASS(QMacAccessibilityElement);
+     }
+ 
+     QAccessibleActionInterface *action = iface->actionInterface();
+-    if (!action)
++    if (!action || !action->actionNames().contains(scrollAction(direction)))
+         return NO;
+-    switch (direction) {
+-    case UIAccessibilityScrollDirectionRight:
+-        action->doAction(QAccessibleActionInterface::scrollRightAction());
+-        return YES;
+-    case UIAccessibilityScrollDirectionLeft:
+-        action->doAction(QAccessibleActionInterface::scrollLeftAction());
+-        return YES;
+-    case UIAccessibilityScrollDirectionUp:
+-        action->doAction(QAccessibleActionInterface::scrollUpAction());
+-        return YES;
+-    case UIAccessibilityScrollDirectionDown:
+-        action->doAction(QAccessibleActionInterface::scrollDownAction());
+-        return YES;
+-    case UIAccessibilityScrollDirectionNext:
+-        action->doAction(QAccessibleActionInterface::nextPageAction());
+-        return YES;
+-    case UIAccessibilityScrollDirectionPrevious:
+-        action->doAction(QAccessibleActionInterface::previousPageAction());
+-        return YES;
+-    }
+-    return NO;
++    action->doAction(scrollAction(direction));
++    return YES;
+ }
+ 
+ - (NSString *)accessibilityLanguage

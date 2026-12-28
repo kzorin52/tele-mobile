@@ -2,8 +2,6 @@
 
 #include "base/event_filter.h"
 #include "tele/mobile/mobile_mode.h"
-#include "ui/controls/swipe_handler.h"
-#include "ui/controls/swipe_handler_data.h"
 #include "ui/rp_widget.h"
 #include "styles/style_chat.h"
 #include "styles/style_intro.h"
@@ -14,13 +12,10 @@
 namespace Tele::Mobile {
 namespace {
 
-constexpr auto kBackDistance = 100;
-
-enum class Drag {
+enum class Move {
 	None,
 	Pressed,
 	Scroll,
-	Back,
 };
 
 [[nodiscard]] int MinimalHeight() {
@@ -35,12 +30,10 @@ private:
 	[[nodiscard]] int scrollMax() const;
 	void scrollTo(int value);
 	void revealFocused();
-	void showBack(QPoint shift);
 	[[nodiscard]] bool mouse(not_null<QMouseEvent*> e);
 
 	const IntroDescriptor _d;
-	Ui::Controls::SwipeBackResult _back;
-	Drag _drag = Drag::None;
+	Move _drag = Move::None;
 	QPoint _start;
 	int _startScroll = 0;
 
@@ -96,54 +89,28 @@ void Intro::revealFocused() {
 		std::max(top - skip, 0)));
 }
 
-void Intro::showBack(QPoint shift) {
-	if (!_back.callback) {
-		_back = Ui::Controls::SetupSwipeBack(_d.widget, [] {
-			return std::pair(
-				st::historyForwardChooseBg->c,
-				st::historyForwardChooseFg->c);
-		});
-	}
-	const auto distance = style::ConvertScale(kBackDistance);
-	_back.callback({
-		.ratio = std::clamp(shift.x() / float64(distance), 0., 1.),
-		.translation = -shift.x(),
-	});
-}
-
 bool Intro::mouse(not_null<QMouseEvent*> e) {
 	const auto position = e->globalPosition().toPoint();
 	const auto shift = position - _start;
 	switch (e->type()) {
 	case QEvent::MouseButtonPress:
-		_drag = Drag::Pressed;
+		_drag = Move::Pressed;
 		_start = position;
 		_startScroll = *_d.scroll;
 		return false;
 	case QEvent::MouseMove:
-		if (_drag == Drag::Pressed
+		if (_drag == Move::Pressed
 			&& shift.manhattanLength() >= QApplication::startDragDistance()) {
 			_drag = (std::abs(shift.y()) >= std::abs(shift.x()))
-				? Drag::Scroll
-				: (shift.x() > 0 && _d.hasBack())
-				? Drag::Back
-				: Drag::None;
+				? Move::Scroll
+				: Move::None;
 		}
-		if (_drag == Drag::Scroll) {
+		if (_drag == Move::Scroll) {
 			scrollTo(_startScroll - shift.y());
-		} else if (_drag == Drag::Back) {
-			showBack(shift);
 		}
-		return (_drag == Drag::Scroll) || (_drag == Drag::Back);
-	case QEvent::MouseButtonRelease: {
-		const auto drag = std::exchange(_drag, Drag::None);
-		_back = {};
-		if (drag == Drag::Back
-			&& shift.x() >= style::ConvertScale(kBackDistance)) {
-			_d.back();
-		}
-		return (drag == Drag::Scroll) || (drag == Drag::Back);
-	}
+		return (_drag == Move::Scroll);
+	case QEvent::MouseButtonRelease:
+		return std::exchange(_drag, Move::None) == Move::Scroll;
 	default: return false;
 	}
 }

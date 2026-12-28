@@ -44,6 +44,8 @@ void FillWalletReplaceKeyOffer(
 	not_null<Ui::GenericBox*> box,
 	Fn<void()> replace);
 
+[[nodiscard]] Qt::InputMethodHints WalletSecretInputHints();
+
 struct WalletKeyImport {
 	Fn<bool()> active;
 	Fn<bool(int section)> select;

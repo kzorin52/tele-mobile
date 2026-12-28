@@ -16,7 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 
 namespace Ui::BotWebView::LinuxShell {
 namespace {

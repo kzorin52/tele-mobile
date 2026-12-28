@@ -154,7 +154,7 @@ struct Skips {
 }
 
 [[nodiscard]] bool Enabled() {
-	return !::Platform::IsIOS() && ((MaxAge() > 0) || (MaxSize() > 0));
+	return !::Platform::IsMobile() && ((MaxAge() > 0) || (MaxSize() > 0));
 }
 
 [[nodiscard]] bool Inside(const QString &path, const QString &folder) {

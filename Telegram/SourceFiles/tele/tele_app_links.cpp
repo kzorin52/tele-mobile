@@ -17,7 +17,7 @@
 #include <shlwapi.h>
 #elif defined Q_OS_MACOS
 #include <CoreServices/CoreServices.h>
-#elif !defined Q_OS_IOS
+#elif !defined DESKTOP_APP_MOBILE
 #include <gio/gio.h>
 #endif
 
@@ -263,7 +263,7 @@ void MigrateLegacy() {
 	return result;
 }
 
-#ifndef Q_OS_IOS
+#ifndef DESKTOP_APP_MOBILE
 bool StartProcess(const QString &program, const QStringList &arguments) {
 	const auto info = QFileInfo(program);
 	return QProcess::startDetached(
@@ -290,7 +290,7 @@ bool StartProcess(const QString &program, const QStringList &arguments) {
 	return !program.isEmpty() && StartProcess(program, parts);
 }
 
-#endif // !Q_OS_IOS
+#endif // !DESKTOP_APP_MOBILE
 
 #ifdef Q_OS_WIN
 
@@ -626,7 +626,7 @@ struct KnownApp {
 		: QString();
 }
 
-#elif defined Q_OS_IOS
+#elif defined DESKTOP_APP_MOBILE
 
 [[nodiscard]] bool LaunchCustom(
 		const AppLinkChoice &choice,

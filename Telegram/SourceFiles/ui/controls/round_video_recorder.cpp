@@ -185,6 +185,7 @@ public:
 
 	[[nodiscard]] RoundVideoResult finish();
 	void restart(RoundVideoPartial partial);
+	void setMirrored(bool mirrored);
 
 private:
 	static constexpr auto kMaxStreams = 2;
@@ -265,6 +266,7 @@ private:
 	WriteBytesWrap _result;
 	crl::time _resultDuration = 0;
 	bool _finished = false;
+	bool _mirrored = true;
 
 	ushort _maxLevelSinceLastUpdate = 0;
 	crl::time _lastUpdateDuration = 0;
@@ -526,6 +528,10 @@ RoundVideoResult RoundVideoRecorder::Private::appendToPrevious(
 		RoundVideoResult video) {
 	if (!_previous.duration) {
 		return video;
+	} else if (!video.duration) {
+		video.content = base::take(_previous.content);
+		video.duration = base::take(_previous.duration);
+		return video;
 	}
 	const auto cleanup = gsl::finally([&] {
 		_forConcat1 = {};
@@ -674,6 +680,10 @@ void RoundVideoRecorder::Private::restart(RoundVideoPartial partial) {
 	_timeoutTimer.callOnce(kInitTimeout);
 }
 
+void RoundVideoRecorder::Private::setMirrored(bool mirrored) {
+	_mirrored = mirrored;
+}
+
 void RoundVideoRecorder::Private::fail(Error error) {
 	deinitEncoding();
 	_updates.fire_error_copy(error);
@@ -780,7 +790,9 @@ void RoundVideoRecorder::Private::encodeVideoFrame(
 		_videoFrame->data,
 		_videoFrame->linesize);
 
-	mirrorYUV420P(_videoFrame.get());
+	if (_mirrored) {
+		mirrorYUV420P(_videoFrame.get());
+	}
 	drawLogoOnYUV420P(_videoFrame.get());
 
 	_videoFrame->pts = mcstimestamp - _videoFirstTimestamp;
@@ -1168,6 +1180,25 @@ auto RoundVideoRecorder::updated() -> rpl::producer<Update, Error> {
 	}));
 }
 
+void RoundVideoRecorder::setMirrored(bool mirrored) {
+	if (_mirrored == mirrored) {
+		return;
+	}
+	_mirrored = mirrored;
+	_skipFrames = kSkipFrames;
+	_private.with([=](Private &that) {
+		that.setMirrored(mirrored);
+	});
+}
+
+rpl::producer<bool> RoundVideoRecorder::capturingValue() const {
+	return _capturing.value();
+}
+
+rpl::lifetime &RoundVideoRecorder::lifetime() {
+	return _preview->lifetime();
+}
+
 void RoundVideoRecorder::hide(Fn<void(RoundVideoResult)> done) {
 	if (const auto onstack = _descriptor.hiding) {
 		onstack(this);
@@ -1257,14 +1288,14 @@ void RoundVideoRecorder::prepareFrame(bool blurred) {
 				QSize(kBlurredSize, kBlurredSize),
 				Qt::KeepAspectRatio,
 				Qt::FastTransformation),
-			kRadius).mirrored(true, false);
+			kRadius).mirrored(_mirrored, false);
 		preparePlaceholder(image);
 		_placeholderUpdates.fire(std::move(image));
 	} else {
 		auto scaled = copy.scaled(
 			QSize(_side, _side) * ratio,
 			Qt::KeepAspectRatio,
-			Qt::SmoothTransformation).mirrored(true, false);
+			Qt::SmoothTransformation).mirrored(_mirrored, false);
 		_framePrepared = Images::Circle(std::move(scaled));
 		_framePrepared.setDevicePixelRatio(ratio);
 	}
@@ -1434,9 +1465,12 @@ void RoundVideoRecorder::setup() {
 			if (_skipFrames > 0) {
 				--_skipFrames;
 			} else {
-				_frameOriginal = info.original;
+				_frameOriginal = info.rotation
+					? info.original.transformed(
+						QTransform().rotate(info.rotation))
+					: info.original;
 				const auto ts = info.mcstimestamp;
-				_private.with([copy = info.original, ts](Private &that) {
+				_private.with([copy = _frameOriginal, ts](Private &that) {
 					that.push(ts, copy);
 				});
 			}
@@ -1457,6 +1491,7 @@ void RoundVideoRecorder::fade(bool visible) {
 		return;
 	}
 	_visible = visible;
+	_capturing = _visible && !_paused;
 	const auto from = visible ? 0. : 1.;
 	const auto to = visible ? 1. : 0.;
 	_fadeAnimation.start([=] {
@@ -1497,6 +1532,7 @@ void RoundVideoRecorder::pause(Fn<void(RoundVideoResult)> done) {
 		});
 	}
 	_paused = true;
+	_capturing = false;
 	prepareFrame(true);
 	_progressReceived = false;
 	_fadeContentAnimation.start(updater(), 1., 0., kFadeDuration);
@@ -1523,6 +1559,7 @@ void RoundVideoRecorder::resume(RoundVideoPartial partial) {
 		that.restart(std::move(partial));
 	});
 	_paused = false;
+	_capturing = _visible;
 	_cachedPreviewFrame = lookupPreviewFrame();
 	if (const auto preview = base::take(_silentPreview)) {
 		preview->subscribeToUpdates(nullptr);

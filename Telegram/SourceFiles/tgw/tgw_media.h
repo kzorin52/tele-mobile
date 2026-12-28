@@ -108,6 +108,7 @@ public:
 private:
 	WidgetFields _fields;
 	mutable std::optional<QByteArray> _html;
+	rpl::lifetime _lifetime;
 
 };
 

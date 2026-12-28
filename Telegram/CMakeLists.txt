@@ -20,7 +20,7 @@ add_subdirectory(lib_qr)
 add_subdirectory(lib_translate)
 add_subdirectory(lib_webrtc)
 add_subdirectory(lib_webview)
-if (DESKTOP_APP_IOS)
+if (DESKTOP_APP_MOBILE)
     include(cmake/host_tools.cmake)
 else()
     add_subdirectory(codegen)
@@ -81,7 +81,7 @@ if (DESKTOP_APP_TEST_APPS OR TDESKTOP_BUILD_UPDATE_TESTS)
         endif()
     endif()
 endif()
-if (NOT DESKTOP_APP_IOS)
+if (NOT DESKTOP_APP_MOBILE)
     include(cmake/test_calls_broadcast.cmake)
     include(cmake/test_core_settings.cmake)
     include(cmake/test_export_formats.cmake)
@@ -574,7 +574,6 @@ PRIVATE
     calls/group/calls_group_common.h
     calls/group/calls_group_engine.cpp
     calls/group/calls_group_engine.h
-    calls/group/calls_group_engine_ios.cpp
     calls/group/calls_group_invite_controller.cpp
     calls/group/calls_group_invite_controller.h
     calls/group/calls_group_members.cpp
@@ -2007,28 +2006,29 @@ PRIVATE
     payments/payments_non_panel_process.h
     payments/payments_reaction_process.cpp
     payments/payments_reaction_process.h
-    platform/ios/audio_session_ios.h
+    platform/ios/app_icon_ios.mm
     platform/ios/audio_session_ios.mm
-    platform/ios/file_utilities_ios.h
-    platform/ios/file_utilities_ios.mm
-    platform/ios/integration_ios.h
-    platform/ios/integration_ios.mm
-    platform/ios/launcher_ios.h
-    platform/ios/launcher_ios.mm
-    platform/ios/lifecycle_ios.h
     platform/ios/lifecycle_ios.mm
-    platform/ios/main_window_ios.h
+    platform/ios/local_translation_ios.mm
     platform/ios/main_window_ios.mm
-    platform/ios/media_picker_ios.h
     platform/ios/media_picker_ios.mm
-    platform/ios/notifications_manager_ios.h
-    platform/ios/overlay_widget_ios.h
-    platform/ios/overlay_widget_ios.mm
-    platform/ios/specific_ios.h
+    platform/ios/mobile_notifications_ios.mm
+    platform/ios/mobile_push_ios.mm
+    platform/ios/pasteboard_ios.h
+    platform/ios/pasteboard_ios.mm
+    platform/ios/qr_code_ios.mm
     platform/ios/specific_ios.mm
-    platform/ios/translate_provider_ios.h
-    platform/ios/tray_ios.h
-    platform/ios/webauthn_ios.mm
+    platform/ios/system_calls_ios.mm
+    platform/ios/system_pip_ios.mm
+    platform/ios/system_events_ios.h
+    platform/ios/system_events_ios.mm
+    platform/ios/wallet_keys_ios.mm
+    platform/ios/web_app_device_ios.mm
+    platform/ios/widget_guard_ios.h
+    platform/ios/widget_helper_ios.cpp
+    platform/ios/widget_machine_ios.h
+    platform/ios/widget_sandbox_ios.cpp
+    platform/ios/widget_sandbox_ios.h
     platform/linux/file_utilities_linux.cpp
     platform/linux/file_utilities_linux.h
     platform/linux/launcher_linux.cpp
@@ -2092,6 +2092,47 @@ PRIVATE
     platform/mac/widget_helper_mac.mm
     platform/mac/widget_helper_store_mac.mm
     platform/mac/window_title_mac.mm
+    platform/mobile/audio_session_mobile.cpp
+    platform/mobile/audio_session_mobile.h
+    platform/mobile/file_utilities_mobile.cpp
+    platform/mobile/file_utilities_mobile.h
+    platform/mobile/helpers_mobile.h
+    platform/mobile/integration_mobile.cpp
+    platform/mobile/integration_mobile.h
+    platform/mobile/launcher_mobile.cpp
+    platform/mobile/launcher_mobile.h
+    platform/mobile/lifecycle_mobile.cpp
+    platform/mobile/lifecycle_mobile.h
+    platform/mobile/locked_start_mobile.cpp
+    platform/mobile/main_window_mobile.cpp
+    platform/mobile/main_window_mobile.h
+    platform/mobile/notification_settings_mobile.cpp
+    platform/mobile/notification_settings_mobile.h
+    platform/mobile/notifications_manager_mobile.cpp
+    platform/mobile/notifications_manager_mobile.h
+    platform/mobile/overlay_widget_mobile.cpp
+    platform/mobile/overlay_widget_mobile.h
+    platform/mobile/handler_queue_mobile.h
+    platform/mobile/push_mobile.cpp
+    platform/mobile/push_mobile.h
+    platform/mobile/push_payload_mobile.cpp
+    platform/mobile/push_payload_mobile.h
+    platform/mobile/pushed_calls_mobile.cpp
+    platform/mobile/pushed_calls_mobile.h
+    platform/mobile/specific_mobile.cpp
+    platform/mobile/specific_mobile.h
+    platform/mobile/translate_provider_mobile.cpp
+    platform/mobile/start_url_mobile.cpp
+    platform/mobile/start_url_mobile.h
+    platform/mobile/translate_provider_mobile.h
+    platform/mobile/tray_mobile.h
+    platform/mobile/unsent_drafts_mobile.cpp
+    platform/mobile/unsent_drafts_mobile.h
+    platform/mobile/unsent_reply_mobile.cpp
+    platform/mobile/unsent_reply_mobile.h
+    platform/mobile/video_pip_mobile.cpp
+    platform/mobile/video_pip_mobile.h
+    platform/mobile/webauthn_mobile.cpp
     platform/mac/touchbar_host_mac.h
     platform/mac/touchbar_host_mac.mm
     platform/mac/touchbar_picker_host_mac.h
@@ -2141,16 +2182,29 @@ PRIVATE
     platform/win/windows_taskbar_buttons.h
     platform/win/windows_toast_activator.cpp
     platform/win/windows_toast_activator.h
+    platform/platform_app_icon.h
+    platform/platform_local_translation.h
+    platform/platform_audio_session.h
+    platform/platform_call_audio.h
     platform/platform_file_utilities.cpp
     platform/platform_file_utilities.h
     platform/platform_launcher.h
+    platform/platform_lifecycle.h
     platform/platform_integration.cpp
     platform/platform_integration.h
     platform/platform_main_window.h
+    platform/platform_media_picker.h
+    platform/platform_wallet_keys.h
+    platform/platform_web_app_device.h
+    platform/platform_mobile_notifications.h
+    platform/platform_mobile_push.h
     platform/platform_notifications_manager.h
     platform/platform_overlay_widget.cpp
     platform/platform_overlay_widget.h
+    platform/platform_qr_code.h
     platform/platform_specific.h
+    platform/platform_system_calls.h
+    platform/platform_system_pip.h
     platform/platform_system_intl.h
     platform/platform_translate_provider.h
     platform/platform_tray.h
@@ -2588,6 +2642,8 @@ PRIVATE
     tgw/tgw_remote.h
     tgw/tgw_render_thread.cpp
     tgw/tgw_render_thread.h
+    tgw/tgw_permission.cpp
+    tgw/tgw_permission.h
     tgw/tgw_renderer.cpp
     tgw/tgw_renderer.h
     tgw/tgw_renderer_input.cpp
@@ -2790,6 +2846,8 @@ PRIVATE
     wallet/wallet_content.h
     wallet/wallet_custody.cpp
     wallet/wallet_custody.h
+    wallet/wallet_device_mobile.cpp
+    wallet/wallet_device_mobile.h
     wallet/wallet_diamond_flight.cpp
     wallet/wallet_diamond_flight.h
     wallet/wallet_engine.cpp
@@ -3025,6 +3083,8 @@ PRIVATE
     tele/scripting/tele_script_buttons.h
     tele/scripting/tele_script_compose.cpp
     tele/scripting/tele_script_compose.h
+    tele/scripting/tele_script_editor.cpp
+    tele/scripting/tele_script_editor.h
     tele/scripting/tele_script_engine.cpp
     tele/scripting/tele_script_engine.h
     tele/scripting/tele_script_hooks.cpp
@@ -3038,7 +3098,6 @@ PRIVATE
     tele/scripting/tele_script_menus_ui.h
     tele/scripting/tele_script_native.cpp
     tele/scripting/tele_script_native.h
-    tele/scripting/tele_script_none_ios.cpp
     tele/scripting/tele_script_package.cpp
     tele/scripting/tele_script_package.h
     tele/scripting/tele_script_navigation.cpp
@@ -3093,6 +3152,10 @@ PRIVATE
     tele/scripting/tele_script_messages.h
     tele/scripting/tele_script_peers.cpp
     tele/scripting/tele_script_peers.h
+    tele/scripting/tele_script_guard.cpp
+    tele/scripting/tele_script_guard.h
+    tele/scripting/tele_script_pause.cpp
+    tele/scripting/tele_script_pause.h
     tele/scripting/tele_script_permissions.cpp
     tele/scripting/tele_script_permissions.h
     tele/scripting/tele_script_quick.cpp
@@ -3237,11 +3300,15 @@ PRIVATE
     tele/tele_deleted_section.h
     tele/tele_demo.cpp
     tele/tele_demo.h
+    tele/tele_demo_call.cpp
+    tele/tele_demo_call.h
     tele/tele_demo_off.cpp
     tele/tele_demo_responder.cpp
     tele/tele_demo_responder.h
     tele/tele_demo_scenario.cpp
     tele/tele_demo_scenario.h
+    tele/tele_demo_wallet.cpp
+    tele/tele_demo_wallet.h
     tele/tele_demo_window.cpp
     tele/tele_demo_window.h
     tele/tele_edit_diff.cpp
@@ -3415,21 +3482,46 @@ PRIVATE
     tele/tele_no_ai.h
     tele/tele_no_money.cpp
     tele/tele_no_money.h
+    tele/mobile/calls_mobile.cpp
+    tele/mobile/calls_mobile.h
+    tele/mobile/mobile_banner.cpp
+    tele/mobile/mobile_banner.h
+    tele/mobile/mobile_camera.cpp
+    tele/mobile/mobile_camera.h
     tele/mobile/mobile_intro.cpp
     tele/mobile/mobile_intro.h
     tele/mobile/mobile_mode.cpp
     tele/mobile/mobile_mode.h
+    tele/mobile/web_app_device_mobile.cpp
+    tele/mobile/web_app_device_mobile.h
+    tele/mobile/webview_setup_mobile.cpp
+    tele/mobile/webview_setup_mobile.h
     tele/mobile/mobile_shell.cpp
     tele/mobile/mobile_shell.h
     tele/mobile/mobile_window.cpp
     tele/mobile/mobile_window.h
+    tele/mobile/touch_hold.cpp
+    tele/mobile/touch_hold.h
+    tele/mobile/drag_gesture.cpp
+    tele/mobile/drag_gesture.h
+    tele/mobile/media_origin.cpp
+    tele/mobile/media_origin.h
+    tele/mobile/page_motion.cpp
+    tele/mobile/page_motion.h
+    tele/mobile/reveal_input.cpp
+    tele/mobile/reveal_input.h
     tele/mobile/touch_input.cpp
     tele/mobile/touch_input.h
+    tele/mobile/mobile_motion.h
+    tele/mobile/mobile_quick_action.h
+    tele/mobile/touch_select.cpp
+    tele/mobile/touch_select.h
+    tele/mobile/touch_tap.cpp
+    tele/mobile/touch_tap.h
     tele/mobile/touch_text.cpp
     tele/mobile/touch_text.h
     tele/mobile/touch_voice.cpp
     tele/mobile/touch_voice.h
-    tele/mobile/mobile_embed_url.h
     tele/mobile/mobile_media_ui.cpp
     tele/mobile/mobile_media_ui.h
     tele/mobile/mobile_record_permission.cpp
@@ -3438,8 +3530,8 @@ PRIVATE
     tele/mobile/mobile_settings.h
     tele/mobile/mobile_texts.cpp
     tele/mobile/mobile_texts.h
-    tele/mobile/mobile_web_apps.cpp
-    tele/mobile/mobile_web_apps.h
+    tele/mobile/mobile_translate.cpp
+    tele/mobile/mobile_translate.h
     tele/tele_notices.cpp
     tele/tele_notices.h
     tele/tele_notices_mentions.cpp
@@ -3685,10 +3777,14 @@ if (TELE_DEMO)
 else()
     remove_target_sources(Telegram ${src_loc}
         tele/tele_demo.cpp
+        tele/tele_demo_call.cpp
+        tele/tele_demo_call.h
         tele/tele_demo_responder.cpp
         tele/tele_demo_responder.h
         tele/tele_demo_scenario.cpp
         tele/tele_demo_scenario.h
+        tele/tele_demo_wallet.cpp
+        tele/tele_demo_wallet.h
         tele/tele_demo_window.cpp
         tele/tele_demo_window.h
     )
@@ -3707,8 +3803,8 @@ if (NOT build_macstore)
     )
 endif()
 
-if (DESKTOP_APP_IOS)
-    include(cmake/ios_cut_features.cmake)
+if (DESKTOP_APP_MOBILE)
+    include(cmake/mobile_cut_features.cmake)
 endif()
 
 if (DESKTOP_APP_USE_PACKAGED)
@@ -3734,17 +3830,17 @@ PRIVATE
     qrc/telegram/picker.qrc
     qrc/telegram/telegram.qrc
     qrc/telegram/sounds.qrc
+    qrc/telegram/tgw.qrc
     winrc/Telegram.rc
     winrc/Telegram.manifest
     langs/lang.strings
     langs/cloud_lang.strings
     numbers.txt
 )
-if (NOT DESKTOP_APP_IOS)
+if (NOT DESKTOP_APP_MOBILE)
     nice_target_sources(Telegram ${res_loc}
     PRIVATE
         qrc/tele/monaco.qrc
-        qrc/telegram/tgw.qrc
     )
 endif()
 
@@ -4104,10 +4200,16 @@ endif()
 
 target_prepare_qrc(Telegram)
 
-if (NOT DESKTOP_APP_IOS
-    AND (APPLE
-        OR WIN32
-        OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+if (DESKTOP_APP_IOS)
+    include(cmake/lib_widget_helper_rust.cmake)
+    target_link_libraries(Telegram
+    PRIVATE
+        tdesktop::lib_widget_sandbox_platform
+        tdesktop::lib_widget_helper_rust
+    )
+elseif (APPLE
+    OR WIN32
+    OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     include(cmake/telegram_widget_helper.cmake)
 endif()
 

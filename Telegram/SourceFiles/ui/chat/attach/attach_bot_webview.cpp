@@ -2294,7 +2294,7 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 		return false;
 	}
 
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined DESKTOP_APP_MOBILE
 	if (!_externalShell) {
 		_widget->allowChildFullScreenControls(
 			!raw->widget()->inherits("QWindowContainer"));
@@ -2350,6 +2350,7 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 	if (_externalShell) {
 		applyExternalShellFullscreen(_fullscreen.current());
 	} else {
+		const auto reported = _webview->lifetime.make_state<QSize>();
 		rpl::combine(
 			container->geometryValue(),
 			_footerHeight.value()
@@ -2357,6 +2358,13 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 			if (const auto view = raw->widget()) {
 				view->setGeometry(geometry.marginsRemoved({ 0, 0, 0, footer }));
 				crl::on_main(view, [=] {
+					if (::Platform::IsMobile()) {
+						const auto size = view->size();
+						if (std::exchange(*reported, size) == size) {
+							return;
+						}
+						sendSafeArea();
+					}
 					sendViewport();
 					InvokeQueued(view, [=] { sendViewport(); });
 				});
@@ -2424,7 +2432,15 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
 			return;
 		}
 		_delegate->botClientEvent(command, arguments);
-		if (command == "web_app_close") {
+		const auto reply = crl::guard(this, [=](
+				QString event,
+				QJsonObject data) {
+			postEvent(event, data, true);
+		});
+		if (OriginsMatch(parsed->origin, _initialOrigin)
+			&& _delegate->botDeviceCommand(command, arguments, reply)) {
+			return;
+		} else if (command == "web_app_close") {
 			requestClose();
 		} else if (command == "web_app_data_send") {
 			sendDataMessage(arguments);
@@ -2700,11 +2716,15 @@ void Panel::sendFullScreen() {
 }
 
 void Panel::sendSafeArea() {
+	auto area = _widget->fullScreenSafeArea();
+	if (_footerHeight.current()) {
+		area.setBottom(0);
+	}
 	postEvent("safe_area_changed", QJsonObject{
-		{ u"top"_q, 0 },
-		{ u"right"_q, 0 },
-		{ u"bottom"_q, 0 },
-		{ u"left"_q, 0 },
+		{ u"top"_q, area.top() },
+		{ u"right"_q, area.right() },
+		{ u"bottom"_q, area.bottom() },
+		{ u"left"_q, area.left() },
 	});
 }
 
@@ -2717,6 +2737,8 @@ void Panel::sendContentSafeArea() {
 	auto report = 0;
 	if (_externalShell) {
 		report = LinuxShell::Unscaled(top);
+	} else if (::Platform::IsMobile()) {
+		report = top;
 	} else if (const auto screen = QGuiApplication::primaryScreen()) {
 		const auto dpi = screen->logicalDotsPerInch();
 		const auto ratio = screen->devicePixelRatio();
@@ -3661,20 +3683,22 @@ void Panel::layoutButtons() {
 			&& ((_secondaryPosition == RectPart::Top)
 				|| (_secondaryPosition == RectPart::Bottom));
 		const auto padding = st::botWebViewBottomPadding;
+		const auto safe = _widget->fullScreenSafeArea().bottom();
 		const auto height = padding.top()
 			+ (vertical
 				? (_mainButton->height()
 					+ st::botWebViewBottomSkip.y()
 					+ _secondaryButton->height())
 				: one->height())
-			+ padding.bottom();
+			+ padding.bottom()
+			+ safe;
 		_bottomButtonsBg->setGeometry(
 			inner.x(),
 			inner.y() + inner.height() - height,
 			inner.width(),
 			height);
 		auto left = padding.left();
-		auto bottom = height - padding.bottom();
+		auto bottom = height - padding.bottom() - safe;
 		auto available = inner.width() - padding.left() - padding.right();
 		if (!both) {
 			one->resizeToWidth(available);
@@ -3920,7 +3944,10 @@ void Panel::postEvent(const QString &event) {
 	postEvent(event, {});
 }
 
-void Panel::postEvent(const QString &event, EventData data) {
+void Panel::postEvent(
+		const QString &event,
+		EventData data,
+		bool initialOriginOnly) {
 	if (!_webview) {
 		LOG(("BotWebView Error: Post event \"%1\" on crashed webview."
 			).arg(event));
@@ -3937,7 +3964,7 @@ void Panel::postEvent(const QString &event, EventData data) {
 		}
 		return;
 	}
-	const auto originCheck = _sameOrigin
+	const auto originCheck = (_sameOrigin || initialOriginOnly)
 		? OriginCheckScript(_initialOrigin) + " && "
 		: QByteArray();
 	auto written = v::is<QString>(data)

@@ -756,7 +756,7 @@ void EditCaptionBox::setupControls() {
 		rebuildPreview();
 	}, _controls->lifetime());
 
-	_controls->resizeToWidth(st::sendMediaPreviewSize);
+	_controls->resizeToWidth(Ui::AttachPreviewWidth());
 }
 
 void EditCaptionBox::setupEditEventHandler() {
@@ -1242,7 +1242,7 @@ void EditCaptionBox::resizeEvent(QResizeEvent *e) {
 	}
 
 	bottom -= errorHeight;
-	_field->resize(st::sendMediaPreviewSize, _field->height());
+	_field->resize(Ui::AttachPreviewWidth(), _field->height());
 	_field->moveToLeft(
 		st::boxPhotoPadding.left(),
 		bottom - _field->height());
@@ -1250,7 +1250,7 @@ void EditCaptionBox::resizeEvent(QResizeEvent *e) {
 
 	_emojiToggle->moveToLeft(
 		(st::boxPhotoPadding.left()
-			+ st::sendMediaPreviewSize
+			+ Ui::AttachPreviewWidth()
 			- _emojiToggle->width()),
 		_field->y() + st::boxAttachEmojiTop);
 	_emojiToggle->update();
