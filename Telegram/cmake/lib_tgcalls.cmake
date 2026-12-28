@@ -12,6 +12,32 @@ add_library(tdesktop::lib_tgcalls ALIAS lib_tgcalls)
 set(tgcalls_dir ${third_party_loc}/tgcalls)
 set(tgcalls_loc ${tgcalls_dir}/tgcalls)
 
+if (DESKTOP_APP_IOS)
+    nice_target_sources(lib_tgcalls ${tgcalls_loc}
+    PRIVATE
+        Instance.cpp
+        Instance.h
+        desktop_capturer/DesktopCaptureSource.cpp
+        desktop_capturer/DesktopCaptureSource.h
+    )
+    nice_target_sources(lib_tgcalls ${src_loc}
+    PRIVATE
+        calls/platform/ios/calls_tgcalls_ios.cpp
+    )
+    target_compile_definitions(lib_tgcalls
+    PUBLIC
+        TGCALLS_USE_STD_OPTIONAL
+    )
+    target_include_directories(lib_tgcalls
+    PUBLIC
+        ${tgcalls_dir}
+    )
+    remove_target_sources(Telegram ${src_loc}
+        calls/group/calls_group_engine.cpp
+    )
+    return()
+endif()
+
 nice_target_sources(lib_tgcalls ${tgcalls_loc}
 PRIVATE
     Instance.cpp

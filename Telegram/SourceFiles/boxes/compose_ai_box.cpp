@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_compose_with_ai.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "boxes/compose_ai_box_chat_style.h"
 #include "boxes/create_ai_tone_box.h"
 #include "boxes/premium_preview_box.h"
@@ -2349,7 +2350,7 @@ void ComposeAiBox(not_null<Ui::GenericBox*> box, ComposeAiBoxArgs &&args) {
 				panel.tabs,
 				st::popupMenuWithIcons);
 			const auto toneCopy = *found;
-			if (!toneCopy.slug.isEmpty()) {
+			if (!Platform::IsIOS() && !toneCopy.slug.isEmpty()) {
 				const auto shortcutText = Api::AiApplyShortcutText();
 				if (shortcutText.isEmpty()) {
 					const auto resolve = ChatHelpers::ResolveWindowDefault();

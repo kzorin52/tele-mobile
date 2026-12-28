@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/settings_intro.h"
 
+#include "base/platform/base_platform_info.h"
 #include "boxes/abstract_box.h"
 #include "lang/lang_keys.h"
 #include "settings/sections/settings_advanced.h"
@@ -18,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/fade_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/cached_round_corners.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 
@@ -71,7 +73,7 @@ object_ptr<Ui::RpWidget> CreateIntroSettings(
 		SetupUpdate(result);
 		Ui::AddSkip(result);
 	}
-	{
+	if constexpr (!Platform::IsIOS()) {
 		auto wrap = object_ptr<Ui::VerticalLayout>(result);
 		SetupSystemIntegrationContent(
 			window->sessionController(),
@@ -480,7 +482,10 @@ int LayerWidget::resizeGetHeight(int newWidth) {
 	auto windowHeight = parentSize.height();
 	auto newLeft = (windowWidth - newWidth) / 2;
 	if (!newLeft) {
-		_content->updateGeometry({ 0, 0, windowWidth, windowHeight }, 0);
+		_content->updateGeometry(
+			QRect(0, 0, windowWidth, windowHeight).marginsRemoved(
+				Ui::PhoneInsets()),
+			0);
 		auto newGeometry = QRect(0, 0, windowWidth, windowHeight);
 		if (newGeometry != geometry()) {
 			_content->forceContentRepaint();
@@ -491,6 +496,8 @@ int LayerWidget::resizeGetHeight(int newWidth) {
 		_tillTop = _tillBottom = true;
 		return windowHeight;
 	}
+	const auto insets = Ui::PhoneInsets();
+	windowHeight -= insets.top() + insets.bottom();
 	auto newTop = std::clamp(
 		windowHeight / 24,
 		st::infoLayerTopMinimal,
@@ -506,7 +513,9 @@ int LayerWidget::resizeGetHeight(int newWidth) {
 	auto contentWidth = newWidth;
 	auto contentHeight = desiredHeight - contentTop - contentBottom;
 	auto scrollTillBottom = _content->scrollTillBottom(contentHeight);
-	auto additionalScroll = std::min(scrollTillBottom, newBottom);
+	auto additionalScroll = insets.bottom()
+		? 0
+		: std::min(scrollTillBottom, newBottom);
 
 	desiredHeight += additionalScroll;
 	contentHeight += additionalScroll;
@@ -522,7 +531,11 @@ int LayerWidget::resizeGetHeight(int newWidth) {
 		contentWidth,
 		contentHeight }, additionalScroll);
 
-	auto newGeometry = QRect(newLeft, newTop, newWidth, desiredHeight);
+	auto newGeometry = QRect(
+		newLeft,
+		insets.top() + newTop,
+		newWidth,
+		desiredHeight);
 	if (newGeometry != geometry()) {
 		_content->forceContentRepaint();
 	}
@@ -543,6 +556,9 @@ void LayerWidget::paintEvent(QPaintEvent *e) {
 	auto clip = e->rect();
 	auto r = st::boxRadius;
 	const auto &pixmaps = Ui::CachedCornerPixmaps(Ui::BoxCorners);
+	if (_tillTop && Ui::PhoneMode()) {
+		p.fillRect(clip, st::boxBg);
+	}
 	if (!_tillTop && clip.intersects({ 0, 0, width(), r })) {
 		Ui::FillRoundRect(p, 0, 0, width(), r, st::boxBg, {
 			.p = { pixmaps.p[0], pixmaps.p[1], QPixmap(), QPixmap() },

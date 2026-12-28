@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_send.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/mobile/mobile_shell.h"
 #include "ui/chat/chat_style.h"
 #include "ui/image/image_prepare.h"
 #include "ui/widgets/elastic_scroll.h"
@@ -776,7 +777,10 @@ void WelcomeMessagesWidget::checkActivation() {
 }
 
 void WelcomeMessagesWidget::doSetInnerFocus() {
-	if (!_composeControls->focus()) {
+	if (Tele::Mobile::SkipAutoFocus(
+			_composeControls->isEditingMessage()
+				|| _composeControls->focused())
+		|| !_composeControls->focus()) {
 		_inner->setFocus();
 	}
 }

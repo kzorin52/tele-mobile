@@ -27,7 +27,14 @@
 #include <QtCore/QPointer>
 #include <QtCore/QSaveFile>
 #include <QtCore/QTimer>
+#include <QtGui/QPointingDevice>
+#include <QtGui/QWindow>
 #include <QtWidgets/QTextEdit>
+
+#ifndef DESKTOP_APP_DISABLE_PRIVATE_QT_API
+#include <qpa/qwindowsysteminterface.h>
+#include <qpa/qwindowsysteminterface_p.h>
+#endif // DESKTOP_APP_DISABLE_PRIVATE_QT_API
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -482,6 +489,159 @@ private:
 
 };
 
+#ifndef DESKTOP_APP_DISABLE_PRIVATE_QT_API
+class MouseToTouch final : public QObject {
+public:
+	MouseToTouch();
+
+private:
+	bool eventFilter(QObject *object, QEvent *event) override;
+	void send(
+		not_null<QWindow*> window,
+		QEventPoint::State state,
+		QPointF position);
+
+	const not_null<QPointingDevice*> _device;
+	bool _down = false;
+
+};
+
+MouseToTouch::MouseToTouch()
+: _device(new QPointingDevice(
+	u"demo touchscreen"_q,
+	qint64(0x7E1E0001),
+	QInputDevice::DeviceType::TouchScreen,
+	QPointingDevice::PointerType::Finger,
+	QInputDevice::Capability::Position,
+	10,
+	0,
+	QString(),
+	QPointingDeviceUniqueId(),
+	QCoreApplication::instance())) {
+	QWindowSystemInterface::registerInputDevice(_device);
+}
+
+bool MouseToTouch::eventFilter(QObject *object, QEvent *event) {
+	const auto type = event->type();
+	if (!object->isWindowType()
+		|| !event->spontaneous()
+		|| (type != QEvent::MouseButtonPress
+			&& type != QEvent::MouseMove
+			&& type != QEvent::MouseButtonDblClick
+			&& type != QEvent::MouseButtonRelease)) {
+		return false;
+	}
+	const auto mouse = static_cast<QMouseEvent*>(event);
+	if (mouse->deviceType() == QInputDevice::DeviceType::TouchScreen) {
+		return false;
+	}
+	const auto window = static_cast<QWindow*>(object);
+	const auto position = mouse->globalPosition() + QPointF(0.25, 0.25);
+	if (type == QEvent::MouseMove) {
+		if (_down) {
+			send(window, QEventPoint::State::Updated, position);
+		}
+	} else if (type == QEvent::MouseButtonRelease) {
+		if (std::exchange(_down, false)) {
+			send(window, QEventPoint::State::Released, position);
+		}
+	} else if (mouse->button() == Qt::LeftButton && !_down) {
+		_down = true;
+		send(window, QEventPoint::State::Pressed, position);
+	}
+	return true;
+}
+
+void MouseToTouch::send(
+		not_null<QWindow*> window,
+		QEventPoint::State state,
+		QPointF position) {
+	const auto points = QList<QEventPoint>{
+		QEventPoint(1, state, position, position),
+	};
+	QWindowSystemInterface::handleTouchEvent(
+		window,
+		_device,
+		QWindowSystemInterfacePrivate::toNativeTouchPoints(points, window));
+}
+#endif // DESKTOP_APP_DISABLE_PRIVATE_QT_API
+
+class FrameMeter final : public QObject {
+private:
+	bool eventFilter(QObject *object, QEvent *event) override;
+	void report(crl::profile_time now);
+
+	crl::profile_time _reported = 0;
+	crl::profile_time _last = 0;
+	crl::profile_time _spent = 0;
+	crl::profile_time _longest = 0;
+	crl::profile_time _gap = 0;
+	crl::profile_time _touchSpent = 0;
+	int _frames = 0;
+	int _touches = 0;
+	bool _inside = false;
+
+};
+
+bool FrameMeter::eventFilter(QObject *object, QEvent *event) {
+	if (!_inside
+		&& event->type() == QEvent::TouchUpdate
+		&& object->isWindowType()) {
+		_inside = true;
+		const auto started = crl::profile();
+		QCoreApplication::sendEvent(object, event);
+		_touchSpent += crl::profile() - started;
+		++_touches;
+		_inside = false;
+		return true;
+	}
+	if (_inside
+		|| event->type() != QEvent::UpdateRequest
+		|| (object->isWidgetType()
+			&& !static_cast<QWidget*>(object)->isWindow())) {
+		return false;
+	}
+	_inside = true;
+	const auto started = crl::profile();
+	QCoreApplication::sendEvent(object, event);
+	const auto now = crl::profile();
+	_inside = false;
+
+	const auto spent = now - started;
+	if (spent < 100) {
+		return true;
+	}
+	++_frames;
+	_spent += spent;
+	_longest = std::max(_longest, spent);
+	if (_last) {
+		_gap = std::max(_gap, started - _last);
+	}
+	_last = started;
+	if (!_reported) {
+		_reported = started;
+	} else if (now - _reported >= 1000000) {
+		report(now);
+	}
+	return true;
+}
+
+void FrameMeter::report(crl::profile_time now) {
+	fprintf(
+		stderr,
+		"frames %.0f/s avg %.2f ms max %.2f ms gap %.1f ms touches %d avg %.2f ms\n",
+		_frames * 1000000. / (now - _reported),
+		_spent / 1000. / _frames,
+		_longest / 1000.,
+		_gap / 1000.,
+		_touches,
+		_touches ? (_touchSpent / 1000. / _touches) : 0.);
+	_reported = now;
+	_frames = _touches = 0;
+	_touchSpent = 0;
+	_spent = _longest = _gap = 0;
+}
+
 } // namespace
 
 void InstallInputHooks(bool hideCaretWhileTyping) {
@@ -494,6 +654,16 @@ void InstallInputHooks(bool hideCaretWhileTyping) {
 		static const auto hider = new CaretHider();
 		QCoreApplication::instance()->installEventFilter(hider);
 	}
+	if (qEnvironmentVariableIsSet("TELE_DEMO_FRAMES")) {
+		static const auto meter = new FrameMeter();
+		QCoreApplication::instance()->installEventFilter(meter);
+	}
+#ifndef DESKTOP_APP_DISABLE_PRIVATE_QT_API
+	if (qEnvironmentVariableIsSet("TELE_DEMO_TOUCH")) {
+		static const auto touch = new MouseToTouch();
+		QCoreApplication::instance()->installEventFilter(touch);
+	}
+#endif // DESKTOP_APP_DISABLE_PRIVATE_QT_API
 }
 
 void KeepWindowInactive() {

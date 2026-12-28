@@ -93,6 +93,7 @@ public:
 
 	void restart();
 	void restart(ShiftedDcId shiftedDcId);
+	void suspend();
 	int32 dcstate(ShiftedDcId shiftedDcId = 0);
 	QString dctransport(ShiftedDcId shiftedDcId = 0);
 	void ping();

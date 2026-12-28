@@ -4,6 +4,12 @@
 # For license and copyright information please follow this link:
 # https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
+if (DESKTOP_APP_IOS)
+    add_library(td_webauthn INTERFACE)
+    add_library(tdesktop::td_webauthn ALIAS td_webauthn)
+    return()
+endif()
+
 add_library(td_webauthn OBJECT)
 init_non_host_target(td_webauthn)
 add_library(tdesktop::td_webauthn ALIAS td_webauthn)

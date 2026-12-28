@@ -72,6 +72,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h" // giftBoxHiddenMark
+#include "tele/mobile/mobile_texts.h"
 #include "tele/tele_list_dates.h"
 #include "tele/tele_save_selected.h"
 #include "tele/tele_select_many.h"
@@ -1611,7 +1612,9 @@ void ListWidget::showContextMenu(
 						File::ShowInFolder(filepath);
 					});
 				_contextMenu->addAction(
-					(Platform::IsMac()
+					(Platform::IsIOS()
+						? Tele::Mobile::ShowInFolderText()
+						: Platform::IsMac()
 						? tr::lng_context_show_in_finder(tr::now)
 						: tr::lng_context_show_in_folder(tr::now)),
 					std::move(handler),

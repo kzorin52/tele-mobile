@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/themes/window_theme.h"
 
+#include "base/platform/base_platform_info.h"
 #include "apiwrap.h"
 #include "base/crc32hash.h"
 #include "base/never_freed_pointer.h"
@@ -617,6 +618,11 @@ void ChatBackground::start() {
 				> palette.window().color().lightness();
 	}) | rpl::distinct_until_changed(
 	) | rpl::on_next([](bool dark) {
+		if (Platform::IsIOS()
+			&& QGuiApplication::applicationState()
+				== Qt::ApplicationSuspended) {
+			return;
+		}
 		Core::App().settings().setSystemDarkMode(dark);
 	}, _lifetime);
 

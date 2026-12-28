@@ -1,5 +1,6 @@
 #include "settings/settings_tele.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/event_filter.h"
 #include "base/options.h"
 #include "base/timer.h"
@@ -21,6 +22,11 @@
 #include "settings/sections/settings_main.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
+#ifdef Q_OS_IOS
+#include "platform/ios/media_picker_ios.h"
+#endif // Q_OS_IOS
+#include "tele/mobile/mobile_settings.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/scripting/tele_script_manager.h"
 #include "tele/tele_app_icon_box.h"
 #include "tele/tele_app_icons.h"
@@ -77,6 +83,7 @@
 #include "ui/effects/animations.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
+#include "ui/ui_utility.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_entity.h"
@@ -310,7 +317,8 @@ void SetupLink(not_null<Ui::RpWidget*> widget, const QString &id) {
 const base::flat_set<QString> *Picked = nullptr;
 
 [[nodiscard]] bool Shown(const QString &id) {
-	return !Picked || Picked->contains(id);
+	return ::Tele::Mobile::SettingShown(id)
+		&& (!Picked || Picked->contains(id));
 }
 
 void ApplySubRow(
@@ -1270,6 +1278,10 @@ void AddUpdates(SectionBuilder &builder) {
 		return;
 	}
 	builder.addSkip();
+	if constexpr (Platform::IsIOS()) {
+		builder.addDividerText(rpl::single(BuildText()));
+		return;
+	}
 	builder.addDividerText(::Tele::UpdateStatusValue(
 	) | rpl::map([](const ::Tele::UpdateStatus &status) {
 		return UpdateStatusText(status) + u"\n\n"_q + BuildText();
@@ -1489,6 +1501,9 @@ void AddMessageMenu(SectionBuilder &builder) {
 		}
 	}
 	for (const auto kind : ::Tele::MenuKinds()) {
+		if (Platform::IsIOS() && kind == ::Tele::MenuKind::Tray) {
+			continue;
+		}
 		const auto &info = ::Tele::LookupMenu(kind);
 		const auto id = MenuRowId(info.id);
 		const auto button = AddButton(builder, {
@@ -3043,18 +3058,20 @@ void AddPlaybackVolumes(SectionBuilder &builder) {
 
 void FillInterface(SectionBuilder &builder) {
 	AddSkip(builder);
-	AddGroupTitle(builder, u"Title bar"_q);
-	AddTitle(builder);
-	if (::Tele::RoundedWindowCornersSupported()) {
-		AddOptionToggle(
-			builder,
-			::Tele::kOptionRoundedWindowCorners,
-			{ u"round"_q, u"radius"_q, u"frame"_q });
+	if constexpr (!Platform::IsIOS()) {
+		AddGroupTitle(builder, u"Title bar"_q);
+		AddTitle(builder);
+		if (::Tele::RoundedWindowCornersSupported()) {
+			AddOptionToggle(
+				builder,
+				::Tele::kOptionRoundedWindowCorners,
+				{ u"round"_q, u"radius"_q, u"frame"_q });
+		}
+		AddGroupDivider(builder);
+		AddGroupTitle(builder, u"App icon"_q);
+		AddAppIcons(builder);
+		AddGroupDivider(builder);
 	}
-	AddGroupDivider(builder);
-	AddGroupTitle(builder, u"App icon"_q);
-	AddAppIcons(builder);
-	AddGroupDivider(builder);
 	AddGroupTitle(builder, u"Avatars"_q);
 	AddButtonChoice(
 		builder,
@@ -3260,9 +3277,11 @@ void FillChats(SectionBuilder &builder) {
 				::Tele::kOptionNoGestures);
 		});
 	AddGroupDivider(builder);
-	AddGroupTitle(builder, u"Call buttons"_q);
-	AddCallButtons(builder);
-	AddGroupDivider(builder);
+	if constexpr (!Platform::IsIOS()) {
+		AddGroupTitle(builder, u"Call buttons"_q);
+		AddCallButtons(builder);
+		AddGroupDivider(builder);
+	}
 	AddGroupTitle(builder, u"Similar channels"_q);
 	AddOptionToggle(
 		builder,
@@ -3950,12 +3969,14 @@ void FillSending(SectionBuilder &builder) {
 		builder,
 		::Tele::kOptionDraftsMenu,
 		{ u"save"_q, u"discarded"_q });
-	AddGroupDivider(builder);
-	AddGroupTitle(builder, u"Downloads"_q);
-	AddOptionToggle(
-		builder,
-		::Tele::kOptionDownloadsPerChat,
-		{ u"directory"_q, u"path"_q, u"files"_q });
+	if constexpr (!Platform::IsIOS()) {
+		AddGroupDivider(builder);
+		AddGroupTitle(builder, u"Downloads"_q);
+		AddOptionToggle(
+			builder,
+			::Tele::kOptionDownloadsPerChat,
+			{ u"directory"_q, u"path"_q, u"files"_q });
+	}
 	AddSkip(builder);
 }
 
@@ -4499,8 +4520,13 @@ void FillBots(SectionBuilder &builder) {
 void OpenFolder(
 		not_null<Window::SessionController*> controller,
 		const QString &path) {
+#ifdef Q_OS_IOS
+	if (const auto files = ::Tele::DebugLogsToShare(); !files.isEmpty()) {
+		Platform::MediaPicker::Share(files);
+#else // Q_OS_IOS
 	if (QDir(path).exists()) {
 		QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+#endif // Q_OS_IOS
 	} else {
 		controller->showToast(::Tele::Lower(
 			u"There are no debug logs yet, turn them on first."_q));
@@ -4753,10 +4779,12 @@ void FillDebug(SectionBuilder &builder) {
 		::Tele::kOptionScrollStats,
 		{ u"fps"_q, u"frame rate"_q, u"smooth scroll"_q, u"wheel"_q });
 	AddGroupDivider(builder);
-	AddGroupTitle(builder, u"MTProto"_q);
-	AddMtpInspector(builder);
-	AddMtpConsole(builder);
-	AddGroupDivider(builder);
+	if constexpr (!Platform::IsIOS()) {
+		AddGroupTitle(builder, u"MTProto"_q);
+		AddMtpInspector(builder);
+		AddMtpConsole(builder);
+		AddGroupDivider(builder);
+	}
 	AddGroupTitle(builder, u"Fonts"_q);
 	AddOptionToggle(
 		builder,
@@ -4966,7 +4994,9 @@ void FillRoot(SectionBuilder &builder) {
 				SetupCopyLink(button, category.id, QString());
 			}
 		}
-		AddScripts(builder);
+		if constexpr (!Platform::IsIOS()) {
+			AddScripts(builder);
+		}
 	}
 	AddGroupDivider(builder);
 	AddGroupTitle(builder, u"Server"_q);
@@ -5577,7 +5607,9 @@ void NewSection::showFinished() {
 }
 
 void NewSection::setInnerFocus() {
-	if (_searchField) {
+	if (_searchField
+		&& !Tele::Mobile::SkipAutoFocus(
+			Ui::InFocusChain(_searchField))) {
 		_searchField->setFocus();
 	} else {
 		setFocus();
@@ -5795,7 +5827,9 @@ void TeleSection::showFinished() {
 }
 
 void TeleSection::setInnerFocus() {
-	if (_searchField) {
+	if (_searchField
+		&& !Tele::Mobile::SkipAutoFocus(
+			Ui::InFocusChain(_searchField))) {
 		_searchField->setFocus();
 	} else {
 		setFocus();

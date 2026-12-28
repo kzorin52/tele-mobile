@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/event_filter.h"
 #include "base/qt_signal_producer.h"
 #include "boxes/about_box.h"
@@ -59,6 +60,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/delayed_activation.h"
 #include "ui/new_badges.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "ui/unread_badge_paint.h"
 #include "ui/vertical_list.h"
@@ -662,7 +664,10 @@ void MainMenu::setupSetEmojiStatus() {
 }
 
 void MainMenu::parentResized() {
-	resize(st::mainMenuWidth, parentWidget()->height());
+	const auto insets = Ui::PhoneInsets();
+	resize(
+		st::mainMenuWidth,
+		parentWidget()->height() - insets.top() - insets.bottom());
 }
 
 void MainMenu::showFinished() {
@@ -761,13 +766,15 @@ void MainMenu::setupMenu() {
 		)->setClickedCallback([=] {
 			controller->show(PrepareContactsBox(controller));
 		});
-		Tele::MarkSideMenuItem(_menu, u"calls"_q);
-		addAction(
-			tr::lng_menu_calls(),
-			{ &st::menuIconPhone }
-		)->setClickedCallback([=] {
-			::Calls::ShowCallsBox(controller);
-		});
+		if (!::Platform::IsIOS()) {
+			Tele::MarkSideMenuItem(_menu, u"calls"_q);
+			addAction(
+				tr::lng_menu_calls(),
+				{ &st::menuIconPhone }
+			)->setClickedCallback([=] {
+				::Calls::ShowCallsBox(controller);
+			});
+		}
 		Tele::MarkSideMenuItem(_menu, u"saved"_q);
 		addAction(
 			tr::lng_saved_messages(),
@@ -1046,8 +1053,9 @@ void MainMenu::initResetScaleButton() {
 		);
 	}) | rpl::flatten_latest(
 	) | rpl::map([](QRect available) {
-		return (available.width() >= st::windowMinWidth)
-			&& (available.height() >= st::windowMinHeight);
+		return Ui::PhoneMode()
+			|| ((available.width() >= st::windowMinWidth)
+				&& (available.height() >= st::windowMinHeight));
 	}) | rpl::distinct_until_changed(
 	) | rpl::on_next([=](bool good) {
 		if (good) {

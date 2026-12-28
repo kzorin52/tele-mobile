@@ -2768,6 +2768,12 @@ void Session::unregisterHeavyViewPart(not_null<ViewElement*> view) {
 	_heavyViewParts.remove(view);
 }
 
+void Session::unloadHeavyViewParts() {
+	for (const auto &view : base::take(_heavyViewParts)) {
+		view->unloadHeavyPart();
+	}
+}
+
 void Session::unloadHeavyViewParts(
 		not_null<HistoryView::ElementDelegate*> delegate) {
 	if (_heavyViewParts.empty()) {

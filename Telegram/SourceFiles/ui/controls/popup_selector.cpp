@@ -9,6 +9,7 @@
 #include "ui/effects/animation_value.h"
 #include "ui/platform/ui_platform_utility.h"
 #include "ui/style/style_core.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_widgets.h"
@@ -70,7 +71,9 @@ void PopupSelector::popup(const QPoint &p) {
 	}
 
 	auto w = p;
-	const auto r = screen ? screen->availableGeometry() : QRect();
+	const auto r = screen
+		? PhoneAvailableGeometry(parentWidget(), screen->availableGeometry())
+		: QRect();
 	if (!r.isNull()) {
 		if (w.x() + width() > r.x() + r.width()) {
 			w.setX(r.x() + r.width() - width());
@@ -89,7 +92,9 @@ void PopupSelector::popup(const QPoint &p) {
 	show();
 	Platform::ShowOverAll(this);
 	raise();
-	activateWindow();
+	if (!PhoneMode()) {
+		activateWindow();
+	}
 }
 
 QMargins PopupSelector::marginsForShadow() const {

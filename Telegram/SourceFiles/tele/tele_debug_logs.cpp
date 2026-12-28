@@ -7,6 +7,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QLoggingCategory>
 #include <QtCore/QTime>
 
 namespace Tele {
@@ -53,6 +54,29 @@ struct Scan {
 }
 
 } // namespace
+
+void LogFrames() {
+#ifdef Q_OS_IOS
+	if (Logs::DebugEnabled()) {
+		QLoggingCategory::setFilterRules(
+			u"qt.qpa.gl.debug=true\nqt.qpa.frames.debug=true"_q);
+	}
+#endif // Q_OS_IOS
+}
+
+QStringList DebugLogsToShare() {
+	auto result = QStringList();
+	for (const auto &info : QDir(DebugLogsFolder()).entryInfoList(
+			{ u"log*.txt"_q },
+			QDir::Files)) {
+		result.push_back(info.absoluteFilePath());
+	}
+	const auto main = QFileInfo(cWorkingDir() + u"log.txt"_q);
+	if (!result.isEmpty() && main.exists()) {
+		result.push_back(main.absoluteFilePath());
+	}
+	return result;
+}
 
 QString DebugLogsFolder() {
 	return cWorkingDir() + u"DebugLogs"_q;

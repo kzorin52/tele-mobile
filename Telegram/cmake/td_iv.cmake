@@ -187,7 +187,7 @@ PRIVATE
 )
 
 # This test composition relies on ld64 dead stripping.
-if (APPLE AND NOT DESKTOP_APP_USE_PACKAGED
+if (APPLE AND NOT DESKTOP_APP_IOS AND NOT DESKTOP_APP_USE_PACKAGED
     AND TARGET Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin
     AND TARGET Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin_init)
     add_executable(td_iv_article_test)

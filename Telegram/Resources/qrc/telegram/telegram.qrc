@@ -138,16 +138,6 @@
     <file alias="mtp_inspector.css">../../tele_html/mtp_inspector.css</file>
     <file alias="mtp_inspector.html">../../tele_html/mtp_inspector.html</file>
     <file alias="mtp_inspector.js">../../tele_html/mtp_inspector.js</file>
-    <file alias="monaco/LICENSE">../../tele_html/monaco/LICENSE</file>
-    <file alias="monaco/vs/loader.js">../../tele_html/monaco/vs/loader.js</file>
-    <file alias="monaco/vs/editor/editor.main.js">../../tele_html/monaco/vs/editor/editor.main.js</file>
-    <file alias="monaco/vs/editor/editor.main.css">../../tele_html/monaco/vs/editor/editor.main.css</file>
-    <file alias="monaco/vs/base/worker/workerMain.js">../../tele_html/monaco/vs/base/worker/workerMain.js</file>
-    <file alias="monaco/vs/base/browser/ui/codicons/codicon/codicon.ttf">../../tele_html/monaco/vs/base/browser/ui/codicons/codicon/codicon.ttf</file>
-    <file alias="monaco/vs/language/typescript/tsMode.js">../../tele_html/monaco/vs/language/typescript/tsMode.js</file>
-    <file alias="monaco/vs/language/typescript/tsWorker.js">../../tele_html/monaco/vs/language/typescript/tsWorker.js</file>
-    <file alias="monaco/vs/basic-languages/typescript/typescript.js">../../tele_html/monaco/vs/basic-languages/typescript/typescript.js</file>
-    <file alias="monaco/vs/basic-languages/javascript/javascript.js">../../tele_html/monaco/vs/basic-languages/javascript/javascript.js</file>
   </qresource>
   <qresource prefix="/misc">
     <file alias="default_shortcuts-custom.json">../../default_shortcuts-custom.json</file>

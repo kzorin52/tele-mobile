@@ -166,6 +166,8 @@ private:
 	void drawDuration(QPainter &p);
 	void drawRedCircle(QPainter &p);
 	void drawMessage(QPainter &p, float64 recordActive);
+	void setSlide(int slide);
+	[[nodiscard]] bool cancelledBySlide(QPoint globalPosition);
 
 	void startRedCircleAnimation();
 	void installListenStateFilter();
@@ -258,6 +260,8 @@ private:
 	rpl::event_stream<bool> _recordingTipRequests;
 	crl::time _recordingTipRequire = 0;
 	bool _recordingTipRefused = false;
+	bool _slideCancelled = false;
+	int _slide = 0;
 	bool _lockFromBottom = false;
 
 	std::unique_ptr<Ui::RoundVideoRecorder> _videoRecorder;

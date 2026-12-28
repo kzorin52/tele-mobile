@@ -12,7 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rhi/rhi_image.h"
 #include "ui/rhi/rhi_renderer.h"
 
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 #include "media/view/media_view_metal_texture.h"
 #endif
 
@@ -168,7 +168,7 @@ private:
 
 	bool _initialized = false;
 
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 	MetalTextureCache _metalTextureCache;
 #endif
 

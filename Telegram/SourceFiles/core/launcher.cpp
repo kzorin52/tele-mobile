@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/update_checker.h"
 #include "core/sandbox.h"
 #include "core/version.h"
+#include "tele/tele_debug_logs.h"
 #include "tele/tele_launch_flags.h"
 #include "base/concurrent_timer.h"
 
@@ -40,6 +41,7 @@ base::options::toggle OptionHighDpiDownscale({
 		" (another approach, likely better quality).",
 	.scope = [] {
 		return !Platform::IsMac()
+			&& !Platform::IsIOS()
 			&& QLibraryInfo::version() >= QVersionNumber(6, 8);
 	},
 	.restartRequired = true,
@@ -134,6 +136,7 @@ void ComputeDebugMode() {
 	}
 	if (Logs::DebugEnabled()) {
 		QLoggingCategory::setFilterRules("qt.qpa.gl.debug=true");
+		Tele::LogFrames();
 	}
 }
 
@@ -475,7 +478,7 @@ void Launcher::writeInstallBetaVersionsSetting() {
 }
 
 bool Launcher::checkPortableVersionFolder() {
-	return CheckPortableVersionFolder();
+	return Platform::IsIOS() || CheckPortableVersionFolder();
 }
 
 QStringList Launcher::readArguments(int argc, char *argv[]) const {
@@ -605,6 +608,7 @@ void Launcher::processArguments() {
 		{ "-noteleserver"   , KeyFormat::NoValues },
 		{ "-noteleupdate"   , KeyFormat::NoValues },
 		{ "-teleoffline"    , KeyFormat::NoValues },
+		{ "-telemobile"     , KeyFormat::NoValues },
 		{ "-teledemo"       , KeyFormat::OneValue },
 		{ "-tosettings"     , KeyFormat::NoValues },
 		{ "-startintray"    , KeyFormat::NoValues },
@@ -659,7 +663,9 @@ void Launcher::processArguments() {
 	gStartToSettings = parseResult.contains("-tosettings");
 	gStartInTray = parseResult.contains("-startintray");
 	gQuit = parseResult.contains("-quit");
-	_customWorkingDir = parseResult.value("-workdir", {}).join(QString());
+	_customWorkingDir = Platform::IsIOS()
+		? QString()
+		: parseResult.value("-workdir", {}).join(QString());
 	if (!_customWorkingDir.isEmpty()) {
 		_customWorkingDir = QDir(_customWorkingDir).absolutePath() + '/';
 	}

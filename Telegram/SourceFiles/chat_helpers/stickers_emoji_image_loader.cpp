@@ -7,12 +7,24 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/stickers_emoji_image_loader.h"
 
+#include "base/platform/base_platform_info.h"
 #include "tele/tele_emoji_outline.h"
 #include "styles/style_chat.h"
 
 #include <QtCore/QtMath>
 
 namespace Stickers {
+namespace {
+
+[[nodiscard]] bool EnsureLoaded(
+		const std::shared_ptr<Ui::Emoji::UniversalImages> &images,
+		EmojiPtr emoji) {
+	return Platform::IsIOS()
+		? images->ensureLoadedOnly(emoji->sprite())
+		: images->ensureLoaded();
+}
+
+} // namespace
 
 EmojiImageLoader::EmojiImageLoader(crl::weak_on_queue<EmojiImageLoader> weak)
 : _weak(std::move(weak)) {
@@ -24,13 +36,13 @@ void EmojiImageLoader::init(
 	Expects(images != nullptr);
 
 	_images = std::move(images);
-	if (largeEnabled) {
+	if (largeEnabled && !Platform::IsIOS()) {
 		_images->ensureLoaded();
 	}
 }
 
 QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
-	const auto loaded = _images->ensureLoaded();
+	const auto loaded = EnsureLoaded(_images, emoji);
 	const auto factor = style::DevicePixelRatio();
 	const auto side = st::largeEmojiSize + 2 * st::largeEmojiOutline;
 	auto tinted = QImage(
@@ -89,7 +101,7 @@ QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
 }
 
 QImage EmojiImageLoader::prepareWithoutOutline(EmojiPtr emoji) const {
-	if (!_images->ensureLoaded()) {
+	if (!EnsureLoaded(_images, emoji)) {
 		return QImage();
 	}
 	const auto factor = style::DevicePixelRatio();

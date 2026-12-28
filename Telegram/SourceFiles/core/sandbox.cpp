@@ -44,6 +44,7 @@ base::options::toggle OptionDeadlockDetector({
 	.id = kOptionDeadlockDetector,
 	.name = "Deadlock Detector",
 	.description = "Check once every 30 seconds that main thread is still responsive.",
+	.scope = [] { return !Platform::IsIOS(); },
 });
 
 constexpr auto kCleanupIpcTimeout = 10 * crl::time(1000);
@@ -134,7 +135,7 @@ int Sandbox::start() {
 		_updateChecker = std::make_unique<Core::UpdateChecker>();
 	}
 
-	{
+	if constexpr (!Platform::IsIOS()) {
 		const auto d = QFile::encodeName(cExeDir() + cExeName());
 		QByteArray h;
 		h.resize(32);
@@ -200,8 +201,12 @@ int Sandbox::start() {
 		manager.setRestartHint(QSessionManager::RestartNever);
 	});
 
-	LOG(("Connecting local socket to %1...").arg(_localServerName));
-	_localSocket.connectToServer(_localServerName);
+	if constexpr (Platform::IsIOS()) {
+		InvokeQueued(this, [=] { singleInstanceChecked(); });
+	} else {
+		LOG(("Connecting local socket to %1...").arg(_localServerName));
+		_localSocket.connectToServer(_localServerName);
+	}
 
 	if (QuitOnStartRequested) {
 		closeApplication();
@@ -287,7 +292,8 @@ void Sandbox::launchApplication() {
 			using DeadlockDetector::PingThread;
 			// The test agent always wants a stuck main thread to crash with a
 			// report instead of hanging silently, so force it on for -testagent.
-			_deadlockDetector = (OptionDeadlockDetector.value() || cTestAgent())
+			_deadlockDetector = (!Platform::IsIOS()
+				&& (OptionDeadlockDetector.value() || cTestAgent()))
 				? std::make_unique<PingThread>(this)
 				: nullptr;
 		}, _lifetime);
@@ -336,6 +342,8 @@ void Sandbox::setupScreenScale() {
 	if (Platform::IsMac()) {
 		// 110% for Retina screens by default.
 		cSetScreenScale((useRatio == 2) ? 110 : style::kScaleDefault);
+	} else if (Platform::IsIOS()) {
+		cSetScreenScale(std::min(110, style::MaxScaleForRatio(useRatio)));
 	} else {
 		cSetScreenScale(std::clamp(
 			screenScale,

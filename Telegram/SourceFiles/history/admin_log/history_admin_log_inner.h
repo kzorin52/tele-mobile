@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "ui/ui_touch_input.h"
 #include "base/timer.h"
 #include "history/admin_log/history_admin_log_filter_value.h"
 #include "history/admin_log/history_admin_log_item.h"
@@ -487,7 +488,7 @@ private:
 	base::Timer _trippleClickTimer;
 
 	base::Timer _touchSelectTimer;
-	base::Timer _touchScrollTimer;
+	Ui::TouchFlingTimer _touchScrollTimer;
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 

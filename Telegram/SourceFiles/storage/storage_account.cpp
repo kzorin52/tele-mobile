@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/storage_account.h"
 
+#include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/file_location.h"
@@ -52,6 +53,7 @@ using Database = Cache::Database;
 constexpr auto kDelayedWriteTimeout = crl::time(1000);
 constexpr auto kWriteSearchSuggestionsDelay = 5 * crl::time(1000);
 constexpr auto kMaxSavedPlaybackPositions = 256;
+constexpr auto kPhoneCacheSizeLimit = 400 * int64(1024 * 1024);
 
 constexpr auto kStickersVersionTag = quint32(-1);
 constexpr auto kStickersSerializeVersion = 4;
@@ -74,6 +76,12 @@ constexpr auto kMultiDraftCursorsTag = quint64(0xFFFF'FFFF'FFFF'FF04ULL);
 constexpr auto kRichDraftsTag = quint64(0xFFFF'FFFF'FFFF'FF05ULL);
 constexpr auto kDraftsTag2 = quint64(0xFFFF'FFFF'FFFF'FF06ULL);
 constexpr auto kWalletEngineFormatVersion = quint32(1);
+
+[[nodiscard]] int64 DefaultCacheSizeLimit() {
+	return Platform::IsIOS()
+		? kPhoneCacheSizeLimit
+		: Database::Settings().totalSizeLimit;
+}
 
 enum { // Local Storage Keys
 	lskUserMap = 0x00,
@@ -182,8 +190,8 @@ Account::Account(not_null<Main::Account*> owner, const QString &dataName)
 , _basePath(BaseGlobalPath() + ToFilePart(_dataNameKey) + QChar('/'))
 , _tempPath(BaseGlobalPath() + "temp_" + _dataName + QChar('/'))
 , _databasePath(ComputeDatabasePath(dataName))
-, _cacheTotalSizeLimit(Database::Settings().totalSizeLimit)
-, _cacheBigFileTotalSizeLimit(Database::Settings().totalSizeLimit)
+, _cacheTotalSizeLimit(DefaultCacheSizeLimit())
+, _cacheBigFileTotalSizeLimit(DefaultCacheSizeLimit())
 , _cacheTotalTimeLimit(Database::Settings().totalTimeLimit)
 , _cacheBigFileTotalTimeLimit(Database::Settings().totalTimeLimit)
 , _writeMapTimer([=] { writeMap(); })
@@ -623,6 +631,16 @@ Account::ReadMapResult Account::readMapWith(
 	return ReadMapResult::Success;
 }
 
+void Account::writePendingNow() {
+	if (!_localKey) {
+		return;
+	}
+	writePrefs();
+	writeLocations();
+	writeSearchSuggestionsIfNeeded();
+	writeMap();
+}
+
 void Account::writeMapDelayed() {
 	_mapChanged = true;
 	_writeMapTimer.callOnce(kDelayedWriteTimeout);
@@ -856,9 +874,9 @@ void Account::reset() {
 	_fileLocationAliases.clear();
 	_downloadsSerialize = nullptr;
 	_downloadsSerialized = QByteArray();
-	_cacheTotalSizeLimit = Database::Settings().totalSizeLimit;
+	_cacheTotalSizeLimit = DefaultCacheSizeLimit();
 	_cacheTotalTimeLimit = Database::Settings().totalTimeLimit;
-	_cacheBigFileTotalSizeLimit = Database::Settings().totalSizeLimit;
+	_cacheBigFileTotalSizeLimit = DefaultCacheSizeLimit();
 	_cacheBigFileTotalTimeLimit = Database::Settings().totalTimeLimit;
 	_mediaLastPlaybackPosition.clear();
 

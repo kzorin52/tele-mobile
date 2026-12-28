@@ -87,6 +87,7 @@ set(style_files
     overview/overview.style
     wallet/wallet.style
     tgw/tgw.style
+    tele/mobile/mobile_touch.style
     window/window.style
     window/window_main_menu.style
     editor/editor.style
@@ -381,6 +382,10 @@ PRIVATE
     payments/ui/payments_reaction_box.cpp
     payments/ui/payments_reaction_box.h
 
+    platform/ios/current_geo_location_ios.h
+    platform/ios/current_geo_location_ios.mm
+    platform/ios/text_recognition_ios.h
+    platform/ios/text_recognition_ios.mm
     platform/linux/current_geo_location_linux.cpp
     platform/linux/current_geo_location_linux.h
     platform/linux/text_recognition_linux.h

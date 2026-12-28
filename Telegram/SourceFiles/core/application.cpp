@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 #include "core/cached_webview_availability.h"
 #include "test/test_agent.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_app_icons.h"
 #include "tele/tele_updater.h"
 #include "tele/tele_changelog.h"
@@ -118,6 +119,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_mtp_console.h"
 #include "tele/tele_mtp_inspector.h"
 #include "tele/tele_counters.h"
+#include "tele/tele_debug_logs.h"
 #include "tele/tele_download_cleanup.h"
 #include "tele/tele_bubble_padding.h"
 #include "tele/tele_demo.h"
@@ -128,13 +130,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_silent.h"
 #include "tele/tele_window_corners.h"
 #include "tele/scripting/tele_script_hooks.h"
+#include "tele/mobile/touch_input.h"
+#ifdef Q_OS_IOS
+#include "platform/ios/lifecycle_ios.h"
+#include "platform/platform_file_utilities.h"
+#endif // Q_OS_IOS
 
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
 
+#ifndef Q_OS_IOS
 #include <ksandbox.h>
+#endif // !Q_OS_IOS
 
 namespace Core {
 namespace {
@@ -387,6 +396,9 @@ void Application::run() {
 	Media::Player::start(_audio.get());
 	Media::Encode::ClearStaleTempFiles();
 	Storage::ClearStaleArchiveFiles();
+#ifdef Q_OS_IOS
+	Platform::File::Start();
+#endif // Q_OS_IOS
 	Webview::ClearStaleTemporaryStorage();
 	Tele::StartUpdater();
 	Tele::StartChangelog();
@@ -485,6 +497,9 @@ void Application::run() {
 			handleAppActivated();
 		}
 	}, _lifetime);
+#ifdef Q_OS_IOS
+	Platform::StartLifecycle(_lifetime);
+#endif // Q_OS_IOS
 
 	DEBUG_LOG(("Application Info: window created..."));
 
@@ -742,7 +757,7 @@ void Application::activate() {
 auto Application::prepareEmojiSourceImages()
 -> std::shared_ptr<Ui::Emoji::UniversalImages> {
 	const auto &images = Ui::Emoji::SourceImages();
-	if (settings().largeEmoji()) {
+	if (settings().largeEmoji() && !Platform::IsIOS()) {
 		return images;
 	}
 	Ui::Emoji::ClearSourceImages(images);
@@ -790,6 +805,9 @@ auto Application::mediaViewShownChanges() const
 }
 
 bool Application::eventFilter(QObject *object, QEvent *e) {
+	if (Tele::Mobile::FilterTouch(object, e)) {
+		return true;
+	}
 	switch (e->type()) {
 	case QEvent::KeyPress: {
 		updateNonIdle();
@@ -935,11 +953,15 @@ void Application::saveSettings() {
 }
 
 bool Application::canReadDefaultDownloadPath() const {
+#ifdef Q_OS_IOS
+	return true;
+#else // Q_OS_IOS
 	return KSandbox::isInside()
 		? base::CanReadDirectory(
 			QStandardPaths::writableLocation(
 				QStandardPaths::DownloadLocation))
 		: true;
+#endif // Q_OS_IOS
 }
 
 bool Application::canSaveFileWithoutAskingForPath() const {
@@ -1000,6 +1022,10 @@ void Application::proxyRotationSettingsChanged() {
 void Application::checkProxyRotation(
 		not_null<Main::Account*> account,
 		int32 state) {
+	if (Platform::IsIOS()
+		&& QGuiApplication::applicationState() == Qt::ApplicationSuspended) {
+		return;
+	}
 	_private->proxyRotation->handleConnectionStateChanged(account, state);
 }
 
@@ -1218,6 +1244,7 @@ void Application::switchDebugMode() {
 		Logs::SetDebugEnabled(true);
 		Launcher::Instance().writeDebugModeSetting();
 		DEBUG_LOG(("Debug logs started."));
+		Tele::LogFrames();
 		if (_lastActivePrimaryWindow) {
 			_lastActivePrimaryWindow->hideLayer();
 		}
@@ -1679,6 +1706,11 @@ not_null<Window::Controller*> Application::ensureSeparateWindowFor(
 				Window::SectionShow::Way::ClearStack);
 		}
 		return activate(existing);
+	}
+	if (const auto window = Tele::Mobile::RedirectSeparateWindow(
+			id,
+			showAtMsgId)) {
+		return activate(window);
 	}
 
 	Assert(Window::CanShowSeparateWindow(id));
@@ -2330,7 +2362,7 @@ Application &App() {
 }
 
 void Quit(QuitReason reason) {
-   if (Quitting()) {
+   if (Quitting() || Platform::IsIOS()) {
 	   return;
    } else if (IsAppLaunched() && App().preventsQuit(reason)) {
 	   return;
@@ -2353,6 +2385,9 @@ void SetLaunchState(LaunchState state) {
 }
 
 void Restart() {
+#ifdef Q_OS_IOS
+   Platform::ExplainRestart();
+#else // Q_OS_IOS
    const auto updateReady = !UpdaterDisabled()
 	   && (UpdateChecker().state() == UpdateChecker::State::Ready);
    if (updateReady) {
@@ -2362,6 +2397,7 @@ void Restart() {
 	   cSetRestartingToSettings(true);
    }
    Quit();
+#endif // Q_OS_IOS
 }
 
 } // namespace Core

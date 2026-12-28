@@ -1,5 +1,6 @@
 #include "tele/tele_calls.h"
 
+#include "base/platform/base_platform_info.h"
 #include "data/data_peer.h"
 #include "tele/tele_lowercase.h"
 #include "tele/tele_options.h"
@@ -7,12 +8,13 @@
 #include "ui/chat/group_call_bar.h"
 #include "ui/chat/group_call_userpics.h"
 #include "ui/layers/show.h"
+#include "ui/toast/toast.h"
 
 namespace Tele {
 namespace {
 
 [[nodiscard]] bool IsHide(const QString &value) {
-	return (value == u"hide"_q);
+	return ::Platform::IsIOS() || (value == u"hide"_q);
 }
 
 [[nodiscard]] bool IsConfirm(const QString &value) {
@@ -35,6 +37,18 @@ void Confirm(
 }
 
 } // namespace
+
+QString CallsUnavailableText() {
+	return Lower(u"Calls and live streams aren't available on iPhone."_q);
+}
+
+bool CallsUnavailable() {
+	if (!::Platform::IsIOS()) {
+		return false;
+	}
+	Ui::Toast::Show(CallsUnavailableText());
+	return true;
+}
 
 bool HideCallButton() {
 	return IsHide(CallButton());

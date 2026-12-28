@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/effects/spoiler_mess.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -574,7 +575,10 @@ void AlbumPreview::mouseMoveEvent(QMouseEvent *e) {
 		applyCursor(style::cur_default);
 		return;
 	}
-	if (_dragTimer.isActive()) {
+	if (_dragTimer.isActive()
+		&& (!PhoneMode()
+			|| ((e->pos() - _draggedStartPosition).manhattanLength()
+				>= QApplication::startDragDistance()))) {
 		_dragTimer.cancel();
 		switchToDrag();
 	}

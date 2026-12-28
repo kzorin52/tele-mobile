@@ -21,6 +21,7 @@ struct ScenarioPeer {
 	QString phone;
 	QString about;
 	QString avatar;
+	QString story;
 	QString status;
 	QStringList members;
 	int color = -1;
@@ -42,7 +43,9 @@ struct ScenarioMessage {
 	QString text;
 	QString time;
 	QString reply;
+	QString media;
 	std::vector<ScenarioReaction> reactions;
+	int duration = 0;
 	int views = -1;
 	bool out = false;
 	bool edited = false;

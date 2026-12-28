@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/stories/media_stories_post.h"
 
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/random.h"
 #include "base/variant.h"
 #include "boxes/premium_preview_box.h"
@@ -220,7 +221,7 @@ void SetupStoryEditorClose(
 	story.canvasMedia = media;
 	story.canvasBackground = background;
 	story.videoObject = videoObject;
-	story.roundVideo = videoObject.empty();
+	story.roundVideo = videoObject.empty() && !::Platform::IsIOS();
 	return {
 		.confirm = StoryEditorConfirm(setup),
 		.exactSize = QSize(Api::kStoryPhotoWidth, Api::kStoryPhotoHeight),

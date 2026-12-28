@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_overlay_widget.h"
 #include "ui/rhi/rhi_shader.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_basic.h"
 #include "styles/style_media_view.h"
@@ -580,7 +581,7 @@ void OverlayWidget::RendererRhi::render(
 		_pendingVideoStream->borrowedPaintOffscreen(_rhi, _rt, _cb);
 	}
 
-	if (const auto notch = _owner->topNotchSkip()) {
+	if (const auto notch = Ui::PhoneMode() ? 0 : _owner->topNotchSkip()) {
 		auto blackImage = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
 		blackImage.fill(Qt::black);
 		auto *blackTex = acquirePoolTexture(QSize(1, 1));
@@ -736,9 +737,9 @@ void OverlayWidget::RendererRhi::releaseResources() {
 	_usingExternalVideoTextures = false;
 	_trackFrameIndex = -1;
 	_streamedIndex = 0;
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 	_metalTextureCache.flush();
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 
 	delete _placeholderTexture;
 	_placeholderTexture = nullptr;
@@ -1177,7 +1178,7 @@ void OverlayWidget::RendererRhi::paintTransformedVideoFrame(
 
 	if (upload) {
 		auto zeroCopied = false;
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 		if (nativeTexture && data.nativeFrame
 			&& data.nativeFrame->pixelBuffer) {
 			if (_metalTextureCache.createTexturesFromPixelBuffer(
@@ -1193,7 +1194,7 @@ void OverlayWidget::RendererRhi::paintTransformedVideoFrame(
 				return;
 			}
 		}
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 		if (!zeroCopied) {
 		if (_usingExternalVideoTextures) {
 			delete _yTexture;
@@ -1206,9 +1207,9 @@ void OverlayWidget::RendererRhi::paintTransformedVideoFrame(
 			_uvTexture = nullptr;
 			_lumaSize = QSize();
 			_chromaSize = QSize();
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 			_metalTextureCache.flush();
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 		}
 		if (!yuv || yuv->size.isEmpty()) {
 			return;

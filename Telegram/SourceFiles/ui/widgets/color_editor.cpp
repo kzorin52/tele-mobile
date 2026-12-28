@@ -13,6 +13,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_color_editor.h"
@@ -107,6 +109,9 @@ ColorEditor::Picker::Picker(QWidget *parent, Mode mode, QColor color)
 		QImage::Format_ARGB32_Premultiplied);
 
 	setFromColor(color);
+	if (Ui::PhoneMode()) {
+		Ui::HandleTouchAsMouse(this);
+	}
 }
 
 void ColorEditor::Picker::paintEvent(QPaintEvent *e) {
@@ -375,6 +380,9 @@ ColorEditor::Slider::Slider(
 		? style::TransparentPlaceholder()
 		: QBrush()) {
 	prepareMinSize();
+	if (Ui::PhoneMode()) {
+		Ui::HandleSliderTouch(this, [=] { return isHorizontal(); });
+	}
 }
 
 void ColorEditor::Slider::prepareMinSize() {
@@ -725,7 +733,7 @@ void ColorEditor::Field::wheelEvent(QWheelEvent *e) {
 
 	auto deltaX = e->angleDelta().x();
 	auto deltaY = e->angleDelta().y();
-	if (Platform::IsMac()) {
+	if (Platform::IsMac() || Platform::IsIOS()) {
 		deltaY *= -1;
 	} else {
 		deltaX *= -1;

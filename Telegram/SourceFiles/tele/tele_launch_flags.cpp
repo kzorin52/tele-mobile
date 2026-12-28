@@ -1,5 +1,6 @@
 #include "tele/tele_launch_flags.h"
 
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_demo.h"
 
 namespace Tele {
@@ -17,8 +18,14 @@ void ApplyLaunchFlags(const QMap<QByteArray, QStringList> &parsed) {
 	Offline = parsed.contains("-teleoffline") || Demo::Active();
 	NoServer = Offline || parsed.contains("-noteleserver");
 	NoUpdate = Offline || parsed.contains("-noteleupdate");
+	Mobile::SetEnabledForLaunch(parsed.contains("-telemobile"));
 	Arguments.clear();
-	for (const auto flag : { "-noteleserver", "-noteleupdate", "-teleoffline" }) {
+	for (const auto flag : {
+		"-noteleserver",
+		"-noteleupdate",
+		"-teleoffline",
+		"-telemobile",
+	}) {
 		if (parsed.contains(flag)) {
 			Arguments.push_back(QString::fromLatin1(flag));
 		}

@@ -1,6 +1,7 @@
 #include "tele/tele_mtp_inspector.h"
 
 #include "base/invoke_queued.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt_signal_producer.h"
 #include "core/file_utilities.h"
 #include "core/shortcuts.h"
@@ -560,7 +561,7 @@ void AddMtpInspectorAction(
 		const Ui::Menu::MenuCallback &addAction,
 		std::shared_ptr<Main::SessionShow> show,
 		not_null<PeerData*> peer) {
-	if (!Logs::DebugEnabled()) {
+	if (!Logs::DebugEnabled() || Platform::IsIOS()) {
 		return;
 	}
 	const auto query = MtpInspectorQuery(peer);

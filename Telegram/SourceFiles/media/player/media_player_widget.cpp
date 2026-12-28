@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_instance.h"
 #include "media/player/media_player_volume_controller.h"
 #include "media/view/media_view_playback_progress.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_volumes.h"
 #include "ui/text/format_song_document_name.h"
 #include "ui/text/format_values.h"
@@ -126,6 +127,11 @@ Widget::Widget(
 
 	updateVolumeToggleIcon();
 	_volumeToggle->setClickedCallback([=] {
+		if (Tele::Mobile::Enabled()) {
+			hideDropdowns(_volumeToggle.data());
+			_volume->toggleByTap();
+			return;
+		}
 		Tele::TogglePlaybackVolume(
 			Tele::PlaybackCategoryFor(instance()->current(_type)));
 	});
@@ -444,7 +450,7 @@ void Widget::updateControlsWrapGeometry() {
 
 void Widget::updateControlsWrapVisibility() {
 	_rightControls->toggle(
-		_over || !_narrow,
+		_over || !_narrow || Tele::Mobile::Enabled(),
 		isHidden() ? anim::type::instant : anim::type::normal);
 }
 
@@ -513,6 +519,9 @@ void Widget::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void Widget::mousePressEvent(QMouseEvent *e) {
+	if (Tele::Mobile::Enabled()) {
+		updateOverLabelsState(e->pos());
+	}
 	_labelsDown = _labelsOver;
 }
 
@@ -520,6 +529,10 @@ void Widget::mouseReleaseEvent(QMouseEvent *e) {
 	if (auto downLabels = base::take(_labelsDown)) {
 		if (_labelsOver != downLabels) {
 			return;
+		}
+		if (Tele::Mobile::Enabled()
+			&& (_type == AudioMsgId::Type::Song)) {
+			_togglePlaylistRequests.fire(true);
 		}
 		if ((_type == AudioMsgId::Type::Voice)
 				|| _lastSongFromAnotherSession) {
@@ -552,7 +565,10 @@ void Widget::updateOverLabelsState(bool over) {
 		&& ((_type == AudioMsgId::Type::Voice)
 			|| _lastSongFromAnotherSession);
 	setCursor(pressShowsItem ? style::cur_pointer : style::cur_default);
-	_togglePlaylistRequests.fire(over && (_type == AudioMsgId::Type::Song));
+	if (!Tele::Mobile::Enabled()) {
+		_togglePlaylistRequests.fire(
+			over && (_type == AudioMsgId::Type::Song));
+	}
 }
 
 void Widget::updatePlayPrevNextPositions() {

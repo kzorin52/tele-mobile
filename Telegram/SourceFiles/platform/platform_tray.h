@@ -21,6 +21,8 @@ class Tray;
 #include "platform/win/tray_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WIN
 #include "platform/mac/tray_mac.h"
-#else // Q_OS_WIN || Q_OS_MACOS
+#elif defined Q_OS_IOS // Q_OS_WIN || Q_OS_MACOS
+#include "platform/ios/tray_ios.h"
+#else // Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
 #include "platform/linux/tray_linux.h"
-#endif // else for Q_OS_WIN || Q_OS_MACOS
+#endif // else for Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS

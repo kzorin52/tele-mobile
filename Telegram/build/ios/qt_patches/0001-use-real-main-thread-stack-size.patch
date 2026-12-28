@@ -1,0 +1,47 @@
+diff --git a/src/entrypoint/qtentrypoint_ios.mm b/src/entrypoint/qtentrypoint_ios.mm
+index 5f9c84b6..211113b7 100644
+--- a/src/entrypoint/qtentrypoint_ios.mm
++++ b/src/entrypoint/qtentrypoint_ios.mm
+@@ -29,6 +29,7 @@ extern "C" void runSwiftAppMain();
+ #endif
+ 
+ #include <setjmp.h> // Here be dragons
++#include <pthread.h>
+ 
+ #include <sys/mman.h>
+ 
+@@ -108,12 +109,8 @@ namespace
+             // Have enough extra space for our (aligned) memory guard
+             stackSize += (2 * kPageSize);
+ 
+-            // But not exceed the 1MB maximum (adjusted to account for current stack usage)
+-            stackSize = qMin(stackSize, ((1024 - 64) * kBytesPerKiloByte));
+-
+-            // Which we verify, just in case
+-            if (Q_UNLIKELY(stackSize > originalStackSize))
+-                qFatal("Unexpectedly exceeded stack limit");
++            const size_t available = pthread_get_stacksize_np(pthread_self()) - 256 * kBytesPerKiloByte;
++            stackSize = qMin(stackSize, available);
+ 
+             return stackSize;
+         }
+@@ -189,6 +186,9 @@ namespace
+ 
+     void updateStackLimit()
+     {
++        if (userMainStack.size() > originalStackSize)
++            return;
++
+         qCDebug(lcEventDispatcher) << "Updating RLIMIT_STACK soft limit from"
+             << originalStackSize << "to" << userMainStack.size();
+ 
+@@ -201,6 +201,9 @@ namespace
+ 
+     void restoreStackLimit()
+     {
++        if (userMainStack.size() > originalStackSize)
++            return;
++
+         qCDebug(lcEventDispatcher) << "Restoring RLIMIT_STACK soft limit from"
+             << stackLimit.rlim_cur << "back to" << originalStackSize;
+ 

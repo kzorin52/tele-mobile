@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/vertical_layout.h"
 #include "ui/painter.h"
 #include "ui/screen_reader_mode.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
@@ -1704,7 +1705,11 @@ int LanguageBox::rowsInPage() const {
 }
 
 void LanguageBox::setInnerFocus() {
-	_setInnerFocus();
+	if (Ui::PhoneMode()) {
+		setFocus();
+	} else {
+		_setInnerFocus();
+	}
 }
 
 base::binary_guard LanguageBox::Show(

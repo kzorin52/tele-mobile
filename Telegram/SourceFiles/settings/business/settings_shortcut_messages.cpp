@@ -46,6 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "storage/storage_media_prepare.h"
 #include "storage/storage_shared_media.h"
+#include "tele/mobile/mobile_shell.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_send_files_way.h"
 #include "ui/chat/chat_style.h"
@@ -1499,6 +1500,9 @@ void ShortcutMessages::showAtEnd() {
 void ShortcutMessages::doSetInnerFocus() {
 	if (!_inner->getSelectedText().rich.text.isEmpty()
 		|| !_inner->getSelectedItems().empty()
+		|| Tele::Mobile::SkipAutoFocus(
+			_composeControls->isEditingMessage()
+				|| _composeControls->focused())
 		|| !_composeControls->focus()) {
 		_inner->setFocus();
 	}

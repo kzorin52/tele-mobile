@@ -60,6 +60,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
 #include "ui/round_rect.h"
+#include "ui/ui_phone_mode.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
@@ -402,13 +403,23 @@ void Controller::initLayout() {
 		+ st::storiesMaxSize.height()
 		+ fieldMinHeight;
 
-	_layout = _wrap->sizeValue(
-	) | rpl::map([=](QSize size) {
+	_layout = rpl::combine(
+		_wrap->sizeValue(),
+		Ui::PhoneInsetsValue()
+	) | rpl::map([=](QSize size, QMargins insets) {
 		const auto topNotchSkip = _delegate->storiesTopNotchSkip();
+		size.setHeight(size.height() - insets.bottom());
 
+		const auto phone = Ui::PhoneMode();
+		const auto narrow = phone && (size.width() < st::mediaviewMinWidth);
+		if (narrow) {
+			size.setHeight(size.height() - st::mediaviewIconSize.height());
+		}
 		size = QSize(
-			std::max(size.width(), st::mediaviewMinWidth),
-			std::max(size.height(), st::mediaviewMinHeight));
+			narrow ? size.width() : std::max(size.width(), st::mediaviewMinWidth),
+			std::max(
+				size.height(),
+				st::mediaviewMinHeight / (phone ? 2 : 1)));
 
 		auto layout = Layout();
 		layout.headerLayout = (size.height() >= minHeightForOutsideHeader)
@@ -416,12 +427,15 @@ void Controller::initLayout() {
 			: HeaderLayout::Normal;
 
 		const auto topSkip = topNotchSkip
-			+ st::storiesFieldMargin.bottom()
+			+ (narrow
+				? st::mediaviewTitleButton.height
+				: st::storiesFieldMargin.bottom())
 			+ (layout.headerLayout == HeaderLayout::Outside
 				? outsideHeaderHeight
 				: 0);
 		const auto bottomSkip = fieldMinHeight;
-		const auto maxWidth = size.width() - 2 * st::storiesSideSkip;
+		const auto maxWidth = size.width()
+			- (narrow ? 0 : (2 * st::storiesSideSkip));
 		const auto availableHeight = size.height() - topSkip - bottomSkip;
 		const auto maxContentHeight = std::min(
 			availableHeight,
@@ -465,6 +479,11 @@ void Controller::initLayout() {
 		layout.controlsWidth = std::max(
 			layout.content.width() + st::storiesControlsExtend * 2,
 			st::storiesControlsMinWidth);
+		if (narrow) {
+			layout.controlsWidth = std::min(
+				layout.controlsWidth,
+				size.width());
+		}
 		layout.controlsBottomPosition = QPoint(
 			(size.width() - layout.controlsWidth) / 2,
 			(layout.content.y()
@@ -488,7 +507,9 @@ void Controller::initLayout() {
 		const auto siblingMultiplierMax = std::max(
 			kSiblingMultiplierDefault,
 			st::storiesSiblingWidthMin / float64(layout.content.width()));
-		const auto siblingMultiplier = std::min({
+		const auto siblingMultiplier = narrow
+			? kSiblingMultiplierDefault
+			: std::min({
 			siblingMultiplierMax,
 			kSiblingMultiplierMax,
 			siblingWidthMax / layout.content.width(),
@@ -502,7 +523,9 @@ void Controller::initLayout() {
 		const auto xPossible = std::min(
 			xDesired,
 			(leftAvailable - st::storiesControlSize));
-		const auto xLeft = std::max(xPossible, -outsideMax);
+		const auto xLeft = narrow
+			? -siblingSize.width()
+			: std::max(xPossible, -outsideMax);
 		const auto xRight = size.width() - siblingSize.width() - xLeft;
 		const auto userpicSize = int(base::SafeRound(
 			siblingSize.width() * kSiblingUserpicSize));
@@ -521,7 +544,8 @@ void Controller::initLayout() {
 			st::fsize);
 		const auto nameBoundingRect = [&](QRect geometry, bool left) {
 			const auto skipSmall = nameFontSize;
-			const auto skipBig = skipSmall - std::min(xLeft, 0);
+			const auto skipBig = skipSmall
+				- (narrow ? 0 : std::min(xLeft, 0));
 			return QRect(
 				left ? skipBig : skipSmall,
 				(geometry.height() - innerHeight) / 2,

@@ -66,6 +66,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
 #include "settings/settings_tele.h"
+#include "speech/speech_catalog.h"
 #include "storage/localstorage.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
@@ -455,12 +456,17 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.keywords = { u"performance"_q, u"proxy"_q, u"experimental"_q },
 	});
 
-	builder.addSectionButton({
-		.title = tr::lng_settings_section_devices(),
-		.targetSection = CallsId(),
-		.icon = { &st::menuIconUnmute },
-		.keywords = { u"sessions"_q, u"calls"_q },
-	});
+	if (!::Platform::IsIOS()
+		|| Core::App().speechCatalog().supported(builder.session())) {
+		builder.addSectionButton({
+			.title = (::Platform::IsIOS()
+				? tr::lng_settings_transcription()
+				: tr::lng_settings_section_devices()),
+			.targetSection = CallsId(),
+			.icon = { &st::menuIconUnmute },
+			.keywords = { u"sessions"_q, u"calls"_q },
+		});
+	}
 
 	builder.addButton({
 		.id = u"main/power"_q,
@@ -626,7 +632,7 @@ void BuildHelpSection(SectionBuilder &builder) {
 			u"gestures"_q,
 		},
 	});
-	if (faq) {
+	if (faq && !Platform::IsIOS()) {
 		const auto legend = Ui::CreateChild<CircleRippleIconButton>(
 			faq,
 			st::settingsFaqKeysLegend);
@@ -1134,7 +1140,7 @@ void SetupInterfaceScale(
 
 	const auto updateLabel = [=](int scale) {
 		const auto labelText = [&](int scale) {
-			if constexpr (Platform::IsMac()) {
+			if constexpr (Platform::IsMac() || Platform::IsIOS()) {
 				return QString::number(scale) + '%';
 			} else {
 				const auto handle = window->widget()->windowHandle();

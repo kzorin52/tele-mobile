@@ -46,6 +46,7 @@ public:
 
 	void updateAuthKey();
 	void restartNow(uint64 reInitGeneration);
+	void suspendNow();
 	void sendPingForce();
 	void tryToSend();
 

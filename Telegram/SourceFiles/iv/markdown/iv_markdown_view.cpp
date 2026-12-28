@@ -20,12 +20,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_delegate.h"
 #include "lang/lang_keys.h"
 #include "logs.h"
+#include "tele/mobile/mobile_embed_url.h"
+#include "tele/tele_lowercase.h"
 #include "ui/controls/jump_down_button.h"
 #include "ui/effects/animations.h"
 #include "ui/layers/generic_box.h"
 #include "ui/layers/layer_manager.h"
 #include "ui/style/style_core_scale.h"
 #include "ui/text/text.h"
+#include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/elastic_scroll.h"
 #include "ui/widgets/labels.h"
@@ -616,6 +619,18 @@ bool MarkdownPreviewRoot::showEmbed(const MediaActivation &activation) {
 		|| !activation.embed
 		|| !activation.placeholderId) {
 		return false;
+	}
+	if (Platform::IsIOS()) {
+		const auto url = Tele::Mobile::EmbedPageUrl(
+			activation.embed.url,
+			activation.embed.html);
+		if (url.isEmpty()) {
+			Ui::Toast::Show(
+				this,
+				Tele::Lower(u"This embed doesn't open on iPhone."_q));
+		}
+		openEmbedLink(url);
+		return true;
 	}
 	if (Platform::IsWayland()) {
 		closeEmbed();

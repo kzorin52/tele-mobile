@@ -51,6 +51,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "overview/overview_layout.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/mobile/mobile_texts.h"
 #include "tele/tele_composer_editing.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/layers/generic_box.h"
@@ -1123,7 +1124,9 @@ void GlobalMusicSearchSection::showContextMenu(
 		const auto filepath = document->filepath(true);
 		if (!filepath.isEmpty()) {
 			_contextMenu->addAction(
-				(Platform::IsMac()
+				(Platform::IsIOS()
+					? Tele::Mobile::ShowInFolderText()
+					: Platform::IsMac()
 					? tr::lng_context_show_in_finder(tr::now)
 					: tr::lng_context_show_in_folder(tr::now)),
 				base::fn_delayed(

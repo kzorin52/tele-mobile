@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 #include "ui/focus_persister.h"
 #include "ui/rp_widget.h"
+#include "ui/ui_phone_mode.h"
 #include "window/main_window.h"
 #include "window/section_widget.h"
 #include "window/window_controller.h"
@@ -307,7 +308,9 @@ int LayerWidget::resizeGetHeight(int newWidth) {
 }
 
 QRect LayerWidget::countGeometry(int newWidth) {
-	const auto &parentSize = parentWidget()->size();
+	const auto insets = Ui::PhoneInsets();
+	const auto parentSize = parentWidget()->rect().marginsRemoved(
+		insets).size();
 	const auto windowWidth = parentSize.width();
 	const auto windowHeight = parentSize.height();
 	const auto maxVisibleHeight = MaxVisibleSize(parentSize).height();
@@ -328,7 +331,9 @@ QRect LayerWidget::countGeometry(int newWidth) {
 	auto contentHeight = desiredHeight - contentTop - contentBottom;
 	const auto scrollTillBottom = _contentWrap->scrollTillBottom(
 		contentHeight);
-	auto additionalScroll = std::min(scrollTillBottom, newBottom);
+	auto additionalScroll = insets.bottom()
+		? 0
+		: std::min(scrollTillBottom, newBottom);
 
 	const auto expanding = (_desiredHeight > _contentWrapHeight);
 
@@ -349,7 +354,11 @@ QRect LayerWidget::countGeometry(int newWidth) {
 		contentHeight,
 	}, expanding, _contentTillBottom, additionalScroll, maxVisibleHeight);
 
-	return QRect(newLeft, newTop, newWidth, desiredHeight);
+	return QRect(
+		insets.left() + newLeft,
+		insets.top() + newTop,
+		newWidth,
+		desiredHeight);
 }
 
 void LayerWidget::doSetInnerFocus() {

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "ui/ui_touch_input.h"
 #include "base/timer.h"
 #include "data/data_messages.h"
 #include "data/data_report.h"
@@ -85,6 +86,10 @@ struct ButtonParameters;
 namespace Tele {
 class PendingMessageOrder;
 } // namespace Tele
+
+namespace Tele::Mobile {
+class TextSelector;
+} // namespace Tele::Mobile
 
 namespace Tgw {
 class ListSelection;
@@ -413,6 +418,9 @@ public:
 	[[nodiscard]] Iv::RichPageBlocksSlice getSelectedRichBlocks() const;
 	[[nodiscard]] bool canCopySelected() const;
 	void copySelectedText(bool withImageText = false);
+	void addTouchTextAction(
+		not_null<Ui::PopupMenu*> menu,
+		not_null<HistoryItem*> item);
 	[[nodiscard]] MessageIdsList getSelectedIds() const;
 	[[nodiscard]] SelectedItems getSelectedItems() const;
 	[[nodiscard]] TextSelection getSelectedTextRange(
@@ -754,6 +762,7 @@ private:
 	};
 
 	void onTouchSelect();
+	void setupTouchText();
 	void onTouchScrollTimer();
 	void markReadMetricsStale();
 	void registerReadMetricsActivity();
@@ -800,6 +809,7 @@ private:
 		bool fromTouch = false);
 	void mouseActionUpdate(const QPoint &globalPosition);
 	void mouseActionUpdate();
+	[[nodiscard]] bool startTouchSeek();
 	void mouseActionFinish(
 		const QPoint &globalPosition,
 		Qt::MouseButton button);
@@ -1194,12 +1204,14 @@ private:
 	// scroll by touch support (at least Windows Surface tablets)
 	bool _touchScroll = false;
 	bool _touchSelect = false;
+	bool _touchSeek = false;
 	bool _touchInProgress = false;
 	bool _horizontalScrollLocked = false;
 	QPoint _touchStart, _touchPrevPos, _touchPos;
 	rpl::variable<bool> _touchMaybeSelecting;
 	base::Timer _touchSelectTimer;
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
+	std::unique_ptr<Tele::Mobile::TextSelector> _touchText;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 
 	Ui::DraggingScrollManager _selectScroll;
@@ -1214,7 +1226,7 @@ private:
 	crl::time _touchSpeedTime = 0;
 	crl::time _touchAccelerationTime = 0;
 	crl::time _touchTime = 0;
-	base::Timer _touchScrollTimer;
+	Ui::TouchFlingTimer _touchScrollTimer;
 	TouchScroll _touchElastic;
 	Ui::MiddleClickAutoscroll _middleClickAutoscroll;
 

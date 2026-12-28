@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/themes/window_theme_preview.h"
 #include "window/window_controller.h"
@@ -124,6 +125,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_ttl_media.h"
 #include "tele/scripting/tele_script_mediaviewer.h"
 #include "tele/scripting/tele_script_stories.h"
+#include "tele/mobile/mobile_texts.h"
+#include "tele/mobile/mobile_window.h"
 #include "tele/tele_download_cleanup.h"
 #include "tele/tele_download_folders.h"
 #include "tele/tele_file_names.h"
@@ -135,6 +138,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_secret_media.h"
 #include "tele/tele_spoilers.h"
 #include "tele/tele_view_tl.h"
+
+#ifdef Q_OS_IOS
+#include "platform/ios/audio_session_ios.h"
+#endif // Q_OS_IOS
 
 #include <QGraphicsOpacityEffect>
 
@@ -849,7 +856,9 @@ OverlayWidget::OverlayWidget()
 			handleKeyRelease(static_cast<QKeyEvent*>(e.get()));
 		} else if (e->type() == QEvent::WindowStateChange) {
 			const auto state = window()->windowState();
-			if (state == Qt::WindowMinimized || Platform::IsMac()) {
+			if (state == Qt::WindowMinimized
+				|| Platform::IsMac()
+				|| Platform::IsIOS()) {
 			} else if (state == Qt::WindowMaximized) {
 				if (_fullscreen || _windowed) {
 					_fullscreen = _windowed = false;
@@ -904,7 +913,7 @@ OverlayWidget::OverlayWidget()
 			_titleBugWorkaround->setGeometry(
 				{ 0, 0, size.width(), st::mediaviewTitleButton.height });
 
-			_widget->setGeometry({ QPoint(), size });
+			_widget->setGeometry(phoneSurfaceRect(size));
 			updateControlsGeometry();
 		}
 		return base::EventFilterResult::Continue;
@@ -1027,8 +1036,27 @@ OverlayWidget::OverlayWidget()
 		}
 	}, lifetime());
 
+#ifdef Q_OS_IOS
+	using Interruption = Platform::AudioSession::Interruption;
+	Platform::AudioSession::Interruptions(
+	) | rpl::on_next([=](Interruption interruption) {
+		if (!_streamed
+			|| !_document
+			|| (_document->isAnimation() && !_document->isVideoMessage())) {
+			return;
+		} else if (interruption == Interruption::Began) {
+			playbackPauseOnCall();
+		} else if (interruption == Interruption::Resume) {
+			playbackResumeOnCall();
+		} else {
+			_streamed->resumeOnCallEnd = false;
+		}
+	}, lifetime());
+#endif // Q_OS_IOS
+
 	_widget->setAttribute(Qt::WA_AcceptTouchEvents);
 	_touchTimer.setCallback([=] { handleTouchTimer(); });
+	setupPhone();
 
 	_controlsHideTimer.setCallback([=] { hideControls(); });
 	_helper->controlsActivations(
@@ -1199,13 +1227,18 @@ void OverlayWidget::initFullScreen() {
 		return;
 	}
 	_fullscreenInited = true;
+	if (Ui::PhoneMode()) {
+		_fullscreen = true;
+		_windowed = false;
+		return;
+	}
 	switch (Core::App().settings().mediaViewPosition().maximized) {
 	case 2:
 		_fullscreen = true;
 		_windowed = false;
 		break;
 	case 1:
-		_fullscreen = Platform::IsMac();
+		_fullscreen = Platform::IsMac() || Platform::IsIOS();
 		_windowed = false;
 		break;
 	}
@@ -1328,6 +1361,10 @@ void OverlayWidget::updateGeometryToScreen(bool inMove) {
 	if constexpr (Platform::IsWindows()) {
 		// Qt sets screen rect in showFullScreen(), earlier one makes DWM shift content.
 		if (!_window->isHidden() && !_window->isFullScreen()) {
+			return;
+		}
+	} else if constexpr (Platform::IsIOS()) {
+		if (!_window->isHidden()) {
 			return;
 		}
 	}
@@ -1482,24 +1519,25 @@ void OverlayWidget::updateNavigationControlsGeometry() {
 		? st::storiesControlSize
 		: st::mediaviewControlSize;
 	const auto navSkip = st::mediaviewHeaderTop;
-	const auto xLeft = _stories ? (_x - navSize) : 0;
-	const auto xRight = _stories ? (_x + _w) : (width() - navSize);
-	_leftNav = QRect(
-		xLeft,
-		_minUsedTop + navSkip,
-		navSize,
-		_maxUsedHeight - 2 * navSkip);
+	const auto inside = _stories
+		&& Ui::PhoneMode()
+		&& (_x < navSize);
+	const auto xLeft = inside ? _x : _stories ? (_x - navSize) : 0;
+	const auto xRight = inside
+		? (_x + _w - navSize)
+		: _stories
+		? (_x + _w)
+		: (width() - navSize);
+	const auto navTop = inside ? _y : (_minUsedTop + navSkip);
+	const auto navHeight = inside ? _h : (_maxUsedHeight - 2 * navSkip);
+	_leftNav = QRect(xLeft, navTop, navSize, navHeight);
 	_leftNavOver = _stories
 		? QRect()
 		: style::centerrect(_leftNav, overRect);
 	_leftNavIcon = style::centerrect(
 		_leftNav,
 		_stories ? st::storiesLeft : st::mediaviewLeft);
-	_rightNav = QRect(
-		xRight,
-		_minUsedTop + navSkip,
-		navSize,
-		_maxUsedHeight - 2 * navSkip);
+	_rightNav = QRect(xRight, navTop, navSize, navHeight);
 	_rightNavOver = _stories
 		? QRect()
 		: style::centerrect(_rightNav, overRect);
@@ -1969,6 +2007,7 @@ void OverlayWidget::updateControls() {
 			st::mediaviewFont->height);
 	}
 	updateHeader();
+	shiftPhoneFooter();
 	refreshNavVisibility();
 	resizeCenteredControls();
 
@@ -1977,9 +2016,11 @@ void OverlayWidget::updateControls() {
 }
 
 void OverlayWidget::resizeCenteredControls() {
-	const auto bottomSkip = std::max(
-		_dateNav.left() + _dateNav.width(),
-		_headerNav.left() + _headerNav.width())
+	const auto bottomSkip = (Ui::PhoneMode()
+		? Tele::Mobile::SafeInsets().left()
+		: std::max(
+			_dateNav.left() + _dateNav.width(),
+			_headerNav.left() + _headerNav.width()))
 		+ st::mediaviewCaptionMargin.width();
 	_groupThumbsAvailableWidth = std::max(
 		width() - 2 * bottomSkip,
@@ -1988,7 +2029,7 @@ void OverlayWidget::resizeCenteredControls() {
 		+ st::mediaviewCaptionPadding.right());
 	_groupThumbsLeft = (width() - _groupThumbsAvailableWidth) / 2;
 	refreshGroupThumbs();
-	_groupThumbsTop = _groupThumbs ? (height() - _groupThumbs->height()) : 0;
+	_groupThumbsTop = _groupThumbs ? (bottomControlsTop() - _groupThumbs->height()) : 0;
 
 	refreshClipControllerGeometry();
 	refreshSponsoredButtonGeometry();
@@ -2050,7 +2091,7 @@ void OverlayWidget::refreshCaptionGeometry() {
 		? (_streamed->controls->y() - st::mediaviewCaptionMargin.height())
 		: _groupThumbs
 		? _groupThumbsTop
-		: height() - st::mediaviewCaptionMargin.height();
+		: bottomControlsTop() - st::mediaviewCaptionMargin.height();
 	const auto captionWidth = _stories
 		? storiesCaptionWidth
 		: std::min(
@@ -2096,7 +2137,9 @@ void OverlayWidget::refreshSponsoredButtonGeometry() {
 	}
 	const auto controllerBottom = (_groupThumbs && !_fullScreenVideo)
 		? _groupThumbsTop
-		: height();
+		: _fullScreenVideo
+		? height()
+		: bottomControlsTop();
 	const auto captionRect = captionGeometry();
 	_sponsoredButton->resize(
 		captionRect.width(),
@@ -2197,7 +2240,9 @@ void OverlayWidget::refreshVoteButtonGeometry() {
 	}
 	const auto controllerBottom = (_groupThumbs && !_fullScreenVideo)
 		? _groupThumbsTop
-		: height();
+		: _fullScreenVideo
+		? height()
+		: bottomControlsTop();
 	_voteButton->moveToLeft(
 		(width() - _voteButton->width()) / 2,
 		controllerBottom
@@ -2288,7 +2333,9 @@ void OverlayWidget::refreshPollVotersWidgetGeometry() {
 	}
 	const auto controllerBottom = (_groupThumbs && !_fullScreenVideo)
 		? _groupThumbsTop
-		: height();
+		: _fullScreenVideo
+		? height()
+		: bottomControlsTop();
 	_pollVotersWidget->moveToLeft(
 		(width() - _pollVotersWidget->width()) / 2,
 		controllerBottom
@@ -2413,7 +2460,9 @@ void OverlayWidget::fillContextMenuActions(
 		&& _document
 		&& !_document->filepath(true).isEmpty()
 		&& !(_message && Tele::ForbidsSaving(_message))) {
-		const auto text = Platform::IsMac()
+		const auto text = Platform::IsIOS()
+			? Tele::Mobile::ShowInFolderText()
+			: Platform::IsMac()
 			? tr::lng_context_show_in_finder(tr::now)
 			: tr::lng_context_show_in_folder(tr::now);
 		addAction(
@@ -2980,7 +3029,7 @@ void OverlayWidget::contentSizeChanged() {
 void OverlayWidget::recountSkipTop() {
 	const auto controllerBottomNoFullScreenVideo = _groupThumbs
 		? _groupThumbsTop
-		: height();
+		: bottomControlsTop();
 	// We need the bottom in case of non-full-screen-video mode
 	// to count correct _availableHeight in non-full-screen-video mode.
 	//
@@ -3408,6 +3457,9 @@ void OverlayWidget::toggleFullScreen() {
 }
 
 void OverlayWidget::toggleFullScreen(bool fullscreen) {
+	if constexpr (Platform::IsIOS()) {
+		return;
+	}
 	_helper->clearState();
 	_fullscreen = fullscreen;
 	_windowed = !fullscreen;
@@ -3436,7 +3488,11 @@ void OverlayWidget::toggleFullScreen(bool fullscreen) {
 }
 
 void OverlayWidget::activateControls() {
-	if (!_menu && !_mousePressed && !_touchMove && !_stories) {
+	if (!_menu
+		&& !_mousePressed
+		&& !_touchMove
+		&& !_stories
+		&& (!phoneTouches() || _fullScreenVideo)) {
 		_controlsHideTimer.callOnce(st::mediaviewWaitHide);
 	}
 	if (_fullScreenVideo) {
@@ -3736,7 +3792,8 @@ void OverlayWidget::shareAtTime() {
 void OverlayWidget::downloadMedia() {
 	if (!_photo && !_document) {
 		return;
-	} else if (Core::App().settings().askDownloadPath()) {
+	} else if (Platform::IsIOS()
+		|| Core::App().settings().askDownloadPath()) {
 		return saveAs();
 	} else if (hasCopyMediaRestriction()) {
 		if (_stories && !hasCopyMediaRestriction(true)) {
@@ -5919,7 +5976,9 @@ void OverlayWidget::refreshClipControllerGeometry() {
 	}
 	const auto controllerBottom = (_groupThumbs && !_fullScreenVideo)
 		? _groupThumbsTop
-		: height();
+		: _fullScreenVideo
+		? height()
+		: bottomControlsTop();
 	const auto skip = st::mediaviewCaptionPadding.bottom();
 	const auto controllerWidth = std::min(
 		st::mediaviewControllerSize.width(),
@@ -6539,7 +6598,11 @@ void OverlayWidget::storiesVolumeChangeFinished() {
 }
 
 int OverlayWidget::topNotchSkip() const {
-	return _fullscreen ? _topNotchSize : 0;
+	return Ui::PhoneMode()
+		? Ui::PhoneInsets().top()
+		: _fullscreen
+		? _topNotchSize
+		: 0;
 }
 
 int OverlayWidget::storiesTopNotchSkip() {
@@ -8163,7 +8226,7 @@ void OverlayWidget::setupSwipeNavigation() {
 		}
 	};
 	auto init = [=](Ui::Controls::SwipeHandlerInitData data) {
-		if (_stories) {
+		if (_stories || Ui::PhoneMode()) {
 			return Ui::Controls::SwipeHandlerFinishData();
 		}
 		const auto next = (data.direction == Qt::LeftToRight);
@@ -9332,6 +9395,10 @@ bool OverlayWidget::handleTouchEvent(not_null<QTouchEvent*> e) {
 			_widget->mapFromGlobal(
 				e->touchPoints().cbegin()->screenPos().toPoint()))) {
 		return false;
+	} else if (phoneTouches()) {
+		handlePhoneTouch(e);
+		e->accept();
+		return true;
 	}
 	switch (e->type()) {
 	case QEvent::TouchBegin: {
@@ -9633,6 +9700,10 @@ void OverlayWidget::showDropdown() {
 }
 
 void OverlayWidget::handleTouchTimer() {
+	if (phoneTouches()) {
+		phoneHold();
+		return;
+	}
 	_touchRightButton = true;
 }
 

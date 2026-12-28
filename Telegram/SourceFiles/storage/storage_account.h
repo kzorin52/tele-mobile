@@ -113,6 +113,7 @@ public:
 	void writeSessionSettings();
 	void writeMtpData();
 	void writeMtpConfig();
+	void writePendingNow();
 
 	void registerDraftSource(
 		not_null<History*> history,

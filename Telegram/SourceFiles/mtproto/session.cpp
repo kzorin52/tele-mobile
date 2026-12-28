@@ -251,6 +251,14 @@ void Session::restart() {
 	}
 }
 
+void Session::suspend() {
+	if (const auto captured = _private) {
+		InvokeQueued(captured, [=] {
+			captured->suspendNow();
+		});
+	}
+}
+
 void Session::refreshOptions() {
 	const auto &settings = Core::App().settings().proxy();
 	const auto &proxy = settings.selected();

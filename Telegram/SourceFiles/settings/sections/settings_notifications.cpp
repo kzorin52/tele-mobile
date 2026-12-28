@@ -958,7 +958,7 @@ void BuildGlobalNotificationsSection(SectionBuilder &builder) {
 	const auto flashbounceToggles = container
 		? container->lifetime().make_state<rpl::event_stream<bool>>()
 		: nullptr;
-	const auto flashbounce = builder.addButton({
+	const auto flashbounce = Platform::IsIOS() ? nullptr : builder.addButton({
 		.id = u"notifications/flash"_q,
 		.title = (Platform::IsWindows()
 			? tr::lng_settings_alert_windows
@@ -1281,6 +1281,9 @@ void BuildEventNotificationsSection(SectionBuilder &builder) {
 }
 
 void BuildCallNotificationsSection(SectionBuilder &builder) {
+	if (::Platform::IsIOS()) {
+		return;
+	}
 	builder.addSkip(st::settingsCheckboxesSkip);
 	builder.addDivider();
 	builder.addSkip(st::settingsCheckboxesSkip);
@@ -1388,6 +1391,9 @@ void BuildBadgeCounterSection(SectionBuilder &builder) {
 }
 
 void BuildSystemIntegrationAndAdvancedSection(SectionBuilder &builder) {
+	if constexpr (Platform::IsIOS()) {
+		return;
+	}
 	const auto controller = builder.controller();
 
 	auto nativeText = [&]() -> rpl::producer<QString> {

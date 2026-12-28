@@ -367,6 +367,7 @@ public:
 	[[nodiscard]] rpl::producer<> materializeLocalDraftsRequests() const;
 
 	void switchDebugMode();
+	void clearEmojiSourceImages();
 
 	void preventOrInvoke(Fn<void()> &&callback);
 
@@ -389,7 +390,6 @@ private:
 	friend Application &App();
 
 	void autoRegisterUrlScheme();
-	void clearEmojiSourceImages();
 	[[nodiscard]] auto prepareEmojiSourceImages()
 		-> std::shared_ptr<Ui::Emoji::UniversalImages>;
 	void startLocalStorage();

@@ -344,6 +344,23 @@ private:
 	bool copyRecognitionSelection();
 	void showDropdown();
 	void handleTouchTimer();
+	void setupPhone();
+	[[nodiscard]] QRect phoneSurfaceRect(QSize body) const;
+	[[nodiscard]] int bottomControlsTop() const;
+	void shiftPhoneFooter();
+	[[nodiscard]] bool phoneTouches() const;
+	[[nodiscard]] bool phoneZoomed() const;
+	void animatePhoneContent(Fn<void()> change);
+	void scalePhoneContent(
+		QRect from,
+		float64 scale,
+		QPointF anchorFrom,
+		QPointF anchorTo);
+	void togglePhoneControls();
+	void phoneTap(QPoint position);
+	void phoneHold();
+	void finishPhoneDrag(QPoint shift);
+	void handlePhoneTouch(not_null<QTouchEvent*> e);
 	void handleDocumentClick();
 
 	[[nodiscard]] bool canShareAtTime() const;
@@ -887,6 +904,14 @@ private:
 	bool _touchRightButton = false;
 	base::Timer _touchTimer;
 	QPoint _touchStart;
+	QPoint _phoneStart;
+	QRect _phoneStartRect;
+	QPointF _phonePinchCenter;
+	float64 _phonePinchDistance = 0.;
+	bool _phoneDragZoomed = false;
+	bool _phoneDragHorizontal = false;
+	crl::time _phoneTapTime = 0;
+	QPoint _phoneTapPosition;
 
 	QString _saveMsgFilename;
 	QRect _saveMsg;

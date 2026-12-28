@@ -38,7 +38,7 @@ template <typename T>
 	}
 }
 
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
 
 [[nodiscard]] QByteArray InstallScript(const QString &shellToken);
 [[nodiscard]] QByteArray MethodCallScript(

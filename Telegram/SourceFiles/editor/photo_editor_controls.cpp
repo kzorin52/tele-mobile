@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "editor/photo_editor_controls.h"
 
+#include "base/platform/base_platform_info.h"
 #include "editor/controllers/controllers.h"
 #include "editor/audio_track_timeline.h"
 #include "editor/editor_keys_legend.h"
@@ -826,7 +827,8 @@ PhotoEditorControls::PhotoEditorControls(
 
 		_keysLegend->moveToLeft(st::photoEditorKeysButtonLeft, buttonsTop);
 		_keysLegend->setVisible(
-			current->x() >= _keysLegend->x() + _keysLegend->width());
+			!Platform::IsIOS()
+				&& (current->x() >= _keysLegend->x() + _keysLegend->width()));
 
 		if (_about) {
 			const auto &margin = st::photoEditorAboutMargin;

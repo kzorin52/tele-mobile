@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_common.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/base_file_utilities.h"
 #include "base/call_delayed.h"
 #include "base/qthelp_regex.h"
@@ -68,6 +69,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_non_panel_process.h"
 #include "settings/sections/settings_premium.h"
 #include "storage/storage_account.h"
+#include "tele/mobile/mobile_media_ui.h"
+#include "tele/mobile/mobile_web_apps.h"
+#ifdef Q_OS_IOS
+#include "platform/ios/media_picker_ios.h"
+#endif // Q_OS_IOS
 #include "tele/scripting/tele_script_miniapps.h"
 #include "tele/tele_options.h"
 #include "tele/tele_support_app.h"
@@ -2738,7 +2744,9 @@ void AttachWebView::closeAll() {
 }
 
 void AttachWebView::loadPopularAppBots() {
-	if (_popularAppBotsLoaded.current() || _popularAppBotsRequestId) {
+	if (Platform::IsIOS()
+		|| _popularAppBotsLoaded.current()
+		|| _popularAppBotsRequestId) {
 		return;
 	}
 	_popularAppBotsRequestId = _session->api().request(
@@ -2778,6 +2786,12 @@ void AttachWebView::cancel() {
 }
 
 void AttachWebView::requestBots(Fn<void()> callback) {
+	if (Platform::IsIOS()) {
+		if (callback) {
+			callback();
+		}
+		return;
+	}
 	if (callback) {
 		_botsRequestCallbacks.push_back(std::move(callback));
 	}
@@ -2926,6 +2940,9 @@ void AttachWebView::resolveUsername(
 
 void AttachWebView::open(WebViewDescriptor &&descriptor) {
 	if (Core::App().passcodeLocked()) {
+		return;
+	} else if (Platform::IsIOS()) {
+		Tele::Mobile::OpenWebAppExternally(descriptor);
 		return;
 	}
 	for (const auto &instance : _instances) {
@@ -3150,10 +3167,20 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 		st::dropdownMenuWithIcons);
 	const auto bots = &peer->session().attachWebView();
 	const auto raw = result.get();
+	using MediaSource = Tele::Mobile::MediaSource;
 	if (Data::CanSend(peer, ChatRestriction::SendPhotos, false)) {
 		raw->addAction(tr::lng_attach_photo_or_video(tr::now), [=] {
+			Tele::Mobile::PreferMediaSource(MediaSource::Library);
 			attach(true);
 		}, &st::menuIconPhoto);
+#ifdef Q_OS_IOS
+		if (Platform::MediaPicker::CameraAvailable()) {
+			raw->addAction(tr::lng_attach_camera(tr::now), [=] {
+				Tele::Mobile::PreferMediaSource(MediaSource::Camera);
+				attach(true);
+			}, &st::menuIconCamera);
+		}
+#endif // Q_OS_IOS
 	}
 	const auto fileTypes = ChatRestriction::SendVideos
 		| ChatRestriction::SendGifs
@@ -3162,6 +3189,7 @@ std::unique_ptr<Ui::DropdownMenu> MakeAttachBotsMenu(
 		| ChatRestriction::SendFiles;
 	if (Data::CanSendAnyOf(peer, fileTypes, false)) {
 		raw->addAction(tr::lng_attach_document(tr::now), [=] {
+			Tele::Mobile::PreferMediaSource(MediaSource::Files);
 			attach(false);
 		}, &st::menuIconFile);
 	}

@@ -35,8 +35,8 @@ QString Translator::translate(const char *context, const char *sourceText, const
 		return QString();
 	}
 	if (u"QWidgetTextControl"_q == context || u"QLineEdit"_q == context) {
-		if (u"&Undo"_q == sourceText) return Platform::IsWindows() ? tr::lng_wnd_menu_undo(tr::now) : Platform::IsMac() ? tr::lng_mac_menu_undo(tr::now) : tr::lng_linux_menu_undo(tr::now);
-		if (u"&Redo"_q == sourceText) return Platform::IsWindows() ? tr::lng_wnd_menu_redo(tr::now) : Platform::IsMac() ? tr::lng_mac_menu_redo(tr::now) : tr::lng_linux_menu_redo(tr::now);
+		if (u"&Undo"_q == sourceText) return Platform::IsWindows() ? tr::lng_wnd_menu_undo(tr::now) : (Platform::IsMac() || Platform::IsIOS()) ? tr::lng_mac_menu_undo(tr::now) : tr::lng_linux_menu_undo(tr::now);
+		if (u"&Redo"_q == sourceText) return Platform::IsWindows() ? tr::lng_wnd_menu_redo(tr::now) : (Platform::IsMac() || Platform::IsIOS()) ? tr::lng_mac_menu_redo(tr::now) : tr::lng_linux_menu_redo(tr::now);
 		if (u"Cu&t"_q == sourceText) return tr::lng_mac_menu_cut(tr::now);
 		if (u"&Copy"_q == sourceText) return tr::lng_mac_menu_copy(tr::now);
 		if (u"&Paste"_q == sourceText) return tr::lng_mac_menu_paste(tr::now);

@@ -31,6 +31,7 @@
 #include "ui/dynamic_image.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/rect.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -189,7 +190,7 @@ void ShowTopPeersSelector(
 	});
 	userpicsWidget->hoveredItemValue(
 	) | rpl::on_next([=](Ui::HoveredItemInfo info) {
-		if (info.index < 0) {
+		if (info.index < 0 || Ui::PhoneMode()) {
 			state->tooltip = nullptr;
 			return;
 		}

@@ -63,6 +63,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_silent.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -1153,6 +1154,12 @@ void ScheduledWidget::checkActivation() {
 }
 
 void ScheduledWidget::doSetInnerFocus() {
+	if (Tele::Mobile::SkipAutoFocus(
+			_composeControls->isEditingMessage()
+				|| _composeControls->focused())) {
+		_inner->setFocus();
+		return;
+	}
 	_composeControls->focus();
 }
 

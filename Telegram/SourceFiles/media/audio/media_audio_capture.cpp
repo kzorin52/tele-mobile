@@ -14,6 +14,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio_track.h"
 #include "webrtc/webrtc_environment.h"
 #include "tele/tele_voice_quality.h"
+#ifdef Q_OS_IOS
+#include "platform/ios/audio_session_ios.h"
+#endif // Q_OS_IOS
 
 #include <al.h>
 #include <alc.h>
@@ -275,7 +278,11 @@ Instance *instance() {
 }
 
 struct Instance::Inner::Private {
+#ifdef Q_OS_IOS
+	Platform::AudioCapture::Device *device = nullptr;
+#else // Q_OS_IOS
 	ALCdevice *device = nullptr;
+#endif // Q_OS_IOS
 	AVOutputFormat *fmt = nullptr;
 	uchar *ioBuffer = nullptr;
 	AVIOContext *ioContext = nullptr;
@@ -389,6 +396,9 @@ void Instance::Inner::start(
 		_paused = false;
 	}
 
+#ifdef Q_OS_IOS
+	d->device = Platform::AudioCapture::Open(kCaptureFrequency);
+#else // Q_OS_IOS
 	// Start OpenAL Capture
 	const auto utf = id.isDefault() ? std::string() : id.value.toStdString();
 	d->device = alcCaptureOpenDevice(
@@ -396,6 +406,7 @@ void Instance::Inner::start(
 		kCaptureFrequency,
 		AL_FORMAT_MONO16,
 		kCaptureFrequency / 5);
+#endif // Q_OS_IOS
 	if (!d->device) {
 		LOG(("Audio Error: capture device not present!"));
 		fail();
@@ -597,6 +608,13 @@ void Instance::Inner::pause(bool value, Fn<void(Result&&)> callback) {
 		}
 	}
 	_paused = value;
+#ifdef Q_OS_IOS
+	if (d->device && _paused) {
+		alcCaptureStop(d->device);
+	} else if (d->device) {
+		alcCaptureStart(d->device);
+	}
+#endif // Q_OS_IOS
 	if (!_paused) {
 		return;
 	}

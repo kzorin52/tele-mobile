@@ -237,7 +237,11 @@ void Launch(const QString &filepath, LaunchMode mode) {
 void ShowInFolder(const QString &filepath) {
 	crl::on_main([=] {
 		Ui::PreventDelayedActivation();
+#ifdef Q_OS_IOS
+		Platform::File::ShowInFolder(filepath);
+#else // Q_OS_IOS
 		base::Platform::ShowInFolder(filepath);
+#endif // Q_OS_IOS
 	});
 }
 
@@ -256,6 +260,11 @@ QString DefaultDownloadPath(not_null<Main::Session*> session) {
 	}
 	if (!Core::App().canReadDefaultDownloadPath()) {
 		return session->local().tempDirectory();
+	}
+	if constexpr (Platform::IsIOS()) {
+		return QStandardPaths::writableLocation(
+			QStandardPaths::DocumentsLocation)
+			+ u"/Downloads/"_q;
 	}
 	return QStandardPaths::writableLocation(
 		QStandardPaths::DownloadLocation)
@@ -298,6 +307,9 @@ void GetOpenPath(
 		Fn<void(OpenResult &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+#ifdef Q_OS_IOS
+		Platform::FileDialog::Open(parent, filter, false, callback, failed);
+#else // Q_OS_IOS
 		if (Tele::GetOpenPathSheet(parent, caption, filter, callback, failed)) {
 			return;
 		}
@@ -325,6 +337,7 @@ void GetOpenPath(
 		} else if (failed) {
 			failed();
 		}
+#endif // Q_OS_IOS
 	});
 }
 
@@ -335,6 +348,9 @@ void GetOpenPaths(
 		Fn<void(OpenResult &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+#ifdef Q_OS_IOS
+		Platform::FileDialog::Open(parent, filter, true, callback, failed);
+#else // Q_OS_IOS
 		if (Tele::GetOpenPathsSheet(parent, caption, filter, callback, failed)) {
 			return;
 		}
@@ -358,6 +374,7 @@ void GetOpenPaths(
 		} else if (failed) {
 			failed();
 		}
+#endif // Q_OS_IOS
 	});
 }
 
@@ -380,6 +397,9 @@ void GetWritePath(
 		}
 		auto file = QString();
 		if (filedialogGetSaveFile(parent, file, caption, filter, initialPath)) {
+#ifdef Q_OS_IOS
+			Platform::File::TrackExport(file);
+#endif // Q_OS_IOS
 			if (callback) {
 				callback(std::move(file));
 			}
@@ -396,6 +416,11 @@ void GetFolder(
 		Fn<void(QString &&result)> callback,
 		Fn<void()> failed) {
 	InvokeQueued(QCoreApplication::instance(), [=] {
+#ifdef Q_OS_IOS
+		if (callback) {
+			callback(Platform::FileDialog::DownloadsFolder());
+		}
+#else // Q_OS_IOS
 		if (Tele::GetFolderSheet(
 				parent,
 				caption,
@@ -422,6 +447,7 @@ void GetFolder(
 		} else if (failed) {
 			failed();
 		}
+#endif // Q_OS_IOS
 	});
 }
 

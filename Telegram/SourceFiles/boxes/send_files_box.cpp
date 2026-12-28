@@ -73,6 +73,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
@@ -2834,6 +2835,12 @@ void SendFilesBox::updateControlsGeometry() {
 	for (const auto &pair : ranges::views::reverse(pairs)) {
 		const auto pointer = pair.first;
 		if (pointer && !pointer->isHidden()) {
+			if (Ui::PhoneMode()
+				&& (bottom - pointer->heightNoMargins() - pair.second
+					< _titleHeight.current())) {
+				pointer->moveToLeft(0, height());
+				continue;
+			}
 			pointer->moveToLeft(
 				st::boxPhotoPadding.left(),
 				bottom - pointer->heightNoMargins());

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/platform/base_platform_file_utilities.h"
+#include "base/platform/base_platform_info.h"
 #include "base/unixtime.h"
 #include "boxes/abstract_box.h" // Ui::show().
 #include "calls/group/calls_choose_join_as.h"
@@ -41,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtproto_dh_utils.h"
 #include "platform/platform_specific.h"
+#include "tele/tele_calls.h"
 #include "ui/boxes/confirm_box.h"
 
 #include <tgcalls/VideoCaptureInterface.h>
@@ -82,6 +84,9 @@ using GroupCallSound = GroupCall::Delegate::GroupCallSound;
 }
 
 [[nodiscard]] bool VoipModelsUsable() {
+	if (Platform::IsIOS()) {
+		return false;
+	}
 	static const auto result = [] {
 		const auto version = QString::fromLatin1(opus_get_version_string());
 		// The models are DRED weights, other versions use another format.
@@ -270,7 +275,8 @@ Instance::~Instance() {
 void Instance::startOutgoingCall(
 		not_null<UserData*> user,
 		StartOutgoingCallArgs args) {
-	if (activateCurrentCall()
+	if (Tele::CallsUnavailable()
+		|| activateCurrentCall()
 		|| (!args.isConfirmed && activateUnconfirmedCall(user))) {
 		return;
 	}
@@ -298,6 +304,9 @@ void Instance::startOrJoinGroupCall(
 		std::shared_ptr<Ui::Show> show,
 		not_null<PeerData*> peer,
 		StartGroupCallArgs args) {
+	if (Tele::CallsUnavailable()) {
+		return;
+	}
 	const auto start = [=](StartGroupCallArgs args) {
 		using JoinConfirm = Calls::StartGroupCallArgs::JoinConfirm;
 		const auto existing = peer->groupCall();
@@ -332,6 +341,9 @@ void Instance::startOrJoinGroupCall(
 void Instance::startOrJoinConferenceCall(StartConferenceInfo args) {
 	Expects(args.call || args.show);
 
+	if (Tele::CallsUnavailable()) {
+		return;
+	}
 	const auto migrationInfo = (args.migrating
 		&& args.call
 		&& _currentCallPanel)
@@ -454,6 +466,9 @@ void Instance::confirmLeaveCurrent(
 void Instance::showStartWithRtmp(
 		std::shared_ptr<Ui::Show> show,
 		not_null<PeerData*> peer) {
+	if (Tele::CallsUnavailable()) {
+		return;
+	}
 	_startWithRtmp->start(peer, show, [=](Group::JoinInfo info) {
 		confirmLeaveCurrent(show, peer, {}, [=](auto) {
 			_startWithRtmp->close();
@@ -906,6 +921,9 @@ bool Instance::isQuitPrevent() {
 void Instance::handleCallUpdate(
 		not_null<Main::Session*> session,
 		const MTPPhoneCall &call) {
+	if (Platform::IsIOS()) {
+		return;
+	}
 	if (call.type() == mtpc_phoneCallRequested) {
 		auto &phoneCall = call.c_phoneCallRequested();
 		auto user = session->data().userLoaded(phoneCall.vadmin_id());
@@ -1389,6 +1407,9 @@ void Instance::declineOutgoingConferenceInvite(
 void Instance::showConferenceInvite(
 		not_null<UserData*> user,
 		MsgId conferenceInviteMsgId) {
+	if (Platform::IsIOS()) {
+		return;
+	}
 	const auto item = user->owner().message(user, conferenceInviteMsgId);
 	const auto media = item ? item->media() : nullptr;
 	const auto call = media ? media->call() : nullptr;

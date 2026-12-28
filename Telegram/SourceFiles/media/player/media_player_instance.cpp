@@ -38,6 +38,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/view/media_view_playback_progress.h"
 #include "storage/storage_account.h"
 #include "window/window_controller.h"
+#ifdef Q_OS_IOS
+#include "platform/ios/audio_session_ios.h"
+#endif // Q_OS_IOS
 
 namespace Media {
 namespace Player {
@@ -231,6 +234,22 @@ Instance::Instance()
 			resumeOnCall(AudioMsgId::Type::Song);
 		}
 	}, _lifetime);
+
+#ifdef Q_OS_IOS
+	using Interruption = Platform::AudioSession::Interruption;
+	Platform::AudioSession::Interruptions(
+	) | rpl::on_next([=](Interruption interruption) {
+		for (const auto data : { &_voiceData, &_songData }) {
+			if (interruption == Interruption::Began) {
+				pauseOnCall(data->type);
+			} else if (interruption == Interruption::Resume) {
+				resumeOnCall(data->type);
+			} else {
+				data->resumeOnCallEnd = false;
+			}
+		}
+	}, _lifetime);
+#endif // Q_OS_IOS
 
 	setupShortcuts();
 

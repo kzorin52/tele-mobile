@@ -20,7 +20,11 @@ add_subdirectory(lib_qr)
 add_subdirectory(lib_translate)
 add_subdirectory(lib_webrtc)
 add_subdirectory(lib_webview)
-add_subdirectory(codegen)
+if (DESKTOP_APP_IOS)
+    include(cmake/host_tools.cmake)
+else()
+    add_subdirectory(codegen)
+endif()
 
 get_filename_component(src_loc SourceFiles REALPATH)
 get_filename_component(res_loc Resources REALPATH)
@@ -77,16 +81,18 @@ if (DESKTOP_APP_TEST_APPS OR TDESKTOP_BUILD_UPDATE_TESTS)
         endif()
     endif()
 endif()
-include(cmake/test_calls_broadcast.cmake)
-include(cmake/test_core_settings.cmake)
-include(cmake/test_export_formats.cmake)
-include(cmake/test_iv_editor_state.cmake)
-include(cmake/test_iv_editor_table_grid.cmake)
-include(cmake/test_mtproto_aes.cmake)
-include(cmake/test_speech_model_rules.cmake)
-include(cmake/test_text_contracts.cmake)
-include(cmake/test_wallet_card_tint.cmake)
-include(cmake/test_wallet_phrase_shares.cmake)
+if (NOT DESKTOP_APP_IOS)
+    include(cmake/test_calls_broadcast.cmake)
+    include(cmake/test_core_settings.cmake)
+    include(cmake/test_export_formats.cmake)
+    include(cmake/test_iv_editor_state.cmake)
+    include(cmake/test_iv_editor_table_grid.cmake)
+    include(cmake/test_mtproto_aes.cmake)
+    include(cmake/test_speech_model_rules.cmake)
+    include(cmake/test_text_contracts.cmake)
+    include(cmake/test_wallet_card_tint.cmake)
+    include(cmake/test_wallet_phrase_shares.cmake)
+endif()
 
 set_target_properties(Telegram PROPERTIES AUTOMOC ON)
 
@@ -568,6 +574,7 @@ PRIVATE
     calls/group/calls_group_common.h
     calls/group/calls_group_engine.cpp
     calls/group/calls_group_engine.h
+    calls/group/calls_group_engine_ios.cpp
     calls/group/calls_group_invite_controller.cpp
     calls/group/calls_group_invite_controller.h
     calls/group/calls_group_members.cpp
@@ -1868,6 +1875,7 @@ PRIVATE
     media/view/media_view_open_common.cpp
     media/view/media_view_open_common.h
     media/view/media_view_overlay_navigation.cpp
+    media/view/media_view_overlay_phone.cpp
     media/view/media_view_overlay_opengl.cpp
     media/view/media_view_overlay_opengl.h
     media/view/media_view_overlay_raster.cpp
@@ -1999,6 +2007,28 @@ PRIVATE
     payments/payments_non_panel_process.h
     payments/payments_reaction_process.cpp
     payments/payments_reaction_process.h
+    platform/ios/audio_session_ios.h
+    platform/ios/audio_session_ios.mm
+    platform/ios/file_utilities_ios.h
+    platform/ios/file_utilities_ios.mm
+    platform/ios/integration_ios.h
+    platform/ios/integration_ios.mm
+    platform/ios/launcher_ios.h
+    platform/ios/launcher_ios.mm
+    platform/ios/lifecycle_ios.h
+    platform/ios/lifecycle_ios.mm
+    platform/ios/main_window_ios.h
+    platform/ios/main_window_ios.mm
+    platform/ios/media_picker_ios.h
+    platform/ios/media_picker_ios.mm
+    platform/ios/notifications_manager_ios.h
+    platform/ios/overlay_widget_ios.h
+    platform/ios/overlay_widget_ios.mm
+    platform/ios/specific_ios.h
+    platform/ios/specific_ios.mm
+    platform/ios/translate_provider_ios.h
+    platform/ios/tray_ios.h
+    platform/ios/webauthn_ios.mm
     platform/linux/file_utilities_linux.cpp
     platform/linux/file_utilities_linux.h
     platform/linux/launcher_linux.cpp
@@ -2950,7 +2980,14 @@ PRIVATE
     tray.h
 )
 
-if (APPLE)
+if (DESKTOP_APP_IOS)
+    nice_target_sources(Telegram ${src_loc}
+    PRIVATE
+        tray_accounts_menu_dummy.cpp
+        media/view/media_view_metal_texture.mm
+    )
+    target_sources(Telegram PRIVATE ${src_loc}/media/streaming/media_streaming_native_frame_mac.mm)
+elseif (APPLE)
     nice_target_sources(Telegram ${src_loc}
     PRIVATE
         tray_accounts_menu.cpp
@@ -3001,6 +3038,7 @@ PRIVATE
     tele/scripting/tele_script_menus_ui.h
     tele/scripting/tele_script_native.cpp
     tele/scripting/tele_script_native.h
+    tele/scripting/tele_script_none_ios.cpp
     tele/scripting/tele_script_package.cpp
     tele/scripting/tele_script_package.h
     tele/scripting/tele_script_navigation.cpp
@@ -3377,6 +3415,31 @@ PRIVATE
     tele/tele_no_ai.h
     tele/tele_no_money.cpp
     tele/tele_no_money.h
+    tele/mobile/mobile_intro.cpp
+    tele/mobile/mobile_intro.h
+    tele/mobile/mobile_mode.cpp
+    tele/mobile/mobile_mode.h
+    tele/mobile/mobile_shell.cpp
+    tele/mobile/mobile_shell.h
+    tele/mobile/mobile_window.cpp
+    tele/mobile/mobile_window.h
+    tele/mobile/touch_input.cpp
+    tele/mobile/touch_input.h
+    tele/mobile/touch_text.cpp
+    tele/mobile/touch_text.h
+    tele/mobile/touch_voice.cpp
+    tele/mobile/touch_voice.h
+    tele/mobile/mobile_embed_url.h
+    tele/mobile/mobile_media_ui.cpp
+    tele/mobile/mobile_media_ui.h
+    tele/mobile/mobile_record_permission.cpp
+    tele/mobile/mobile_record_permission.h
+    tele/mobile/mobile_settings.cpp
+    tele/mobile/mobile_settings.h
+    tele/mobile/mobile_texts.cpp
+    tele/mobile/mobile_texts.h
+    tele/mobile/mobile_web_apps.cpp
+    tele/mobile/mobile_web_apps.h
     tele/tele_notices.cpp
     tele/tele_notices.h
     tele/tele_notices_mentions.cpp
@@ -3644,6 +3707,10 @@ if (NOT build_macstore)
     )
 endif()
 
+if (DESKTOP_APP_IOS)
+    include(cmake/ios_cut_features.cmake)
+endif()
+
 if (DESKTOP_APP_USE_PACKAGED)
     remove_target_sources(Telegram ${src_loc}
         platform/mac/mac_iconv_helper.c
@@ -3667,13 +3734,19 @@ PRIVATE
     qrc/telegram/picker.qrc
     qrc/telegram/telegram.qrc
     qrc/telegram/sounds.qrc
-    qrc/telegram/tgw.qrc
     winrc/Telegram.rc
     winrc/Telegram.manifest
     langs/lang.strings
     langs/cloud_lang.strings
     numbers.txt
 )
+if (NOT DESKTOP_APP_IOS)
+    nice_target_sources(Telegram ${res_loc}
+    PRIVATE
+        qrc/tele/monaco.qrc
+        qrc/telegram/tgw.qrc
+    )
+endif()
 
 include(cmake/qrhi_shaders.cmake)
 include(cmake/generate_models.cmake)
@@ -3736,6 +3809,8 @@ if (WIN32)
     endif()
 
     target_link_options(Telegram PRIVATE /PDBPAGESIZE:8192)
+elseif (DESKTOP_APP_IOS)
+    include(cmake/telegram_ios.cmake)
 elseif (APPLE)
     if (NOT DESKTOP_APP_USE_PACKAGED)
         target_link_libraries(Telegram PRIVATE desktop-app::external_iconv)
@@ -3832,6 +3907,7 @@ else()
     generate_dbus(Telegram org.freedesktop.login1. Logind ${src_loc}/platform/linux/org.freedesktop.login1.Manager.xml)
 endif()
 
+set(bundle_plist ${CMAKE_CURRENT_SOURCE_DIR}/Telegram.plist)
 if (build_macstore)
     set(bundle_identifier "org.telegram.desktop")
     set(bundle_entitlements "Telegram Lite.entitlements")
@@ -3849,6 +3925,11 @@ if (build_macstore)
         COMMAND rm -rf $<TARGET_FILE_DIR:Telegram>/../Frameworks/Breakpad.framework/Resources/crash_report_sender.app
         COMMAND rm -rf $<TARGET_FILE_DIR:Telegram>/../Frameworks/Breakpad.framework/Resources/Inspector
     )
+elseif (DESKTOP_APP_IOS)
+    set(bundle_identifier ${TELE_IOS_BUNDLE_ID})
+    set(bundle_entitlements "Telegram.entitlements")
+    set(bundle_plist ${CMAKE_CURRENT_SOURCE_DIR}/Telegram-iOS.plist)
+    set(output_name "tele")
 else()
     if (CMAKE_GENERATOR STREQUAL Xcode)
         set(bundle_identifier "dev.starkow.tele$<$<CONFIG:Debug>:Debug>")
@@ -3868,7 +3949,7 @@ endif()
 set_target_properties(Telegram PROPERTIES
     OUTPUT_NAME ${output_name}
     MACOSX_BUNDLE_GUI_IDENTIFIER ${bundle_identifier}
-    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Telegram.plist
+    MACOSX_BUNDLE_INFO_PLIST ${bundle_plist}
     XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/Telegram/${bundle_entitlements}"
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${bundle_identifier}
     XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION ${desktop_app_version_string}
@@ -3904,8 +3985,8 @@ target_include_directories(Telegram PRIVATE ${src_loc})
 
 target_compile_definitions(Telegram
 PRIVATE
-    TDESKTOP_API_ID=${TDESKTOP_API_ID}
-    TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
+    $<$<NOT:$<BOOL:${DESKTOP_APP_IOS}>>:TDESKTOP_API_ID=${TDESKTOP_API_ID}>
+    $<$<NOT:$<BOOL:${DESKTOP_APP_IOS}>>:TDESKTOP_API_HASH=${TDESKTOP_API_HASH}>
     G_LOG_DOMAIN="Telegram"
 )
 
@@ -4023,9 +4104,10 @@ endif()
 
 target_prepare_qrc(Telegram)
 
-if (APPLE
-    OR WIN32
-    OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if (NOT DESKTOP_APP_IOS
+    AND (APPLE
+        OR WIN32
+        OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     include(cmake/telegram_widget_helper.cmake)
 endif()
 

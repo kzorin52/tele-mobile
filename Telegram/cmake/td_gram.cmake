@@ -38,6 +38,10 @@ PUBLIC
     desktop-app::lib_base
 )
 
+if (DESKTOP_APP_IOS)
+    return()
+endif()
+
 add_executable(td_gram_test)
 init_non_host_target(td_gram_test "(gram)")
 

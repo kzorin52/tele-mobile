@@ -27,7 +27,7 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 
-#if defined Q_OS_MAC
+#if defined Q_OS_MACOS
 #define __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES 0
 #include <CoreServices/CoreServices.h>
 #include <cerrno>
@@ -61,7 +61,7 @@ constexpr auto kPublicKeyHex = "b824f455f8a50732a1f062b7e29029a7"
 constexpr auto kFeedUrlPrefix = "https://github.com/nitreojs/tele/releases/"
 	"latest/download/tele-update-";
 
-#if defined Q_OS_MAC
+#if defined Q_OS_MACOS
 constexpr auto kPlatform = "macos";
 constexpr auto kBundleInZip = "tele.app/";
 constexpr auto kExeInBundle = "Contents/MacOS/tele";
@@ -78,7 +78,7 @@ constexpr auto kExeInZip = "tele.exe";
 constexpr auto kHelperInZip = "modules/x64/TelegramWidgetHelper.exe";
 constexpr auto kRenameAttempts = 10;
 constexpr auto kRenameRetryDelay = 100;
-#elif !defined Q_OS_MAC
+#elif !defined Q_OS_MACOS
 constexpr auto kExeInZip = "tele";
 constexpr auto kHelperInZip = "TelegramHelpers/TelegramWidgetHelper";
 #endif
@@ -121,7 +121,7 @@ struct Release {
 }
 
 [[nodiscard]] QString MainExePath() {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	return InstallPath() + '/' + QString::fromLatin1(kExeInBundle);
 #else
 	return InstallPath();
@@ -129,7 +129,7 @@ struct Release {
 }
 
 [[nodiscard]] QString HelperPath() {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	return QString();
 #else
 	return cExeDir() + QString::fromLatin1(kHelperInZip);
@@ -176,7 +176,7 @@ void RemoveParts(const QString &keep) {
 	} else if (!*kPlatform) {
 		return u"There are no tele builds for this platform."_q;
 	}
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS
 	if (KSandbox::isInside()) {
 		return u"Sandboxed installs don't update themselves."_q;
 	}
@@ -206,7 +206,7 @@ void RemoveParts(const QString &keep) {
 }
 #endif
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 [[nodiscard]] QString ErrnoText() {
 	return QString::fromLocal8Bit(std::strerror(errno));
 }
@@ -509,7 +509,7 @@ Updater::Updater()
 		return;
 	}
 	_status = UpdateStatus{ .state = UpdateState::Idle };
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	crl::async([path = InstallPath()] {
 		base::Platform::DeleteDirectory(path + u".old"_q);
 		base::Platform::DeleteDirectory(path + u".new"_q);
@@ -629,7 +629,7 @@ void Updater::verifyFeed(const QByteArray &envelope) {
 		.url = object.value(u"url"_q).toString(),
 		.zipSha256 = object.value(u"zip_sha256"_q).toString().toLatin1(),
 		.exeSha256 = object.value(u"exe_sha256"_q).toString().toLatin1(),
-#ifndef Q_OS_MAC
+#ifndef Q_OS_MACOS
 		.helperSha256 = object.value(
 			u"helper_sha256"_q).toString().toLatin1(),
 #endif
@@ -848,7 +848,7 @@ void Updater::install(const Release &release) {
 	const auto path = InstallPath();
 	const auto newPath = path + u".new"_q;
 	const auto oldPath = path + u".old"_q;
-#if defined Q_OS_MAC
+#if defined Q_OS_MACOS
 	const auto contents = u"/Contents"_q;
 	const auto asidePath = newPath + u"/Contents.old"_q;
 	const auto staged = QFile::encodeName(newPath + contents);
@@ -908,7 +908,7 @@ void Updater::install(const Release &release) {
 		fail(u"can't put the new exe in place"_q);
 		return;
 	}
-#elif !defined Q_OS_MAC
+#elif !defined Q_OS_MACOS
 	if (!base::Platform::RenameWithOverwrite(newPath, path)) {
 		QFile::remove(newPath);
 		RestoreSwapped(HelperPath());

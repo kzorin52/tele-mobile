@@ -116,6 +116,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_peer_menu_contact.h"
 #include "window/window_session_controller.h"
+#include "tele/mobile/mobile_texts.h"
 #include "tele/tele_sticker_zip.h"
 #include "tele/secret/secret_chats.h"
 #include "tele/tele_ton_links.h"
@@ -516,7 +517,9 @@ void AddDocumentActions(
 	}
 	if (!document->filepath(true).isEmpty()) {
 		menu->addAction(
-			(Platform::IsMac()
+			(Platform::IsIOS()
+				? Tele::Mobile::ShowInFolderText()
+				: Platform::IsMac()
 				? tr::lng_context_show_in_finder(tr::now)
 				: tr::lng_context_show_in_folder(tr::now)),
 			[=] { ShowInFolder(document); },
@@ -1368,6 +1371,7 @@ bool AddSelectMessageAction(
 	const auto owner = &item->history()->owner();
 	const auto itemId = item->fullId();
 	const auto asGroup = (request.pointState != PointState::GroupPart);
+	list->addTouchTextAction(menu, item);
 	menu->addAction(tr::lng_context_select_msg(tr::now), [=] {
 		if (const auto item = owner->message(itemId)) {
 			if (asGroup) {
@@ -2248,7 +2252,7 @@ void CopyPostLink(
 		}
 		return channel->hasUsername();
 	}();
-	if (isPublicLink && !videoTimestamp) {
+	if (isPublicLink && !videoTimestamp && !Platform::IsIOS()) {
 		show->showToast({
 			.text = tr::lng_channel_public_link_copied(
 				tr::now, tr::bold

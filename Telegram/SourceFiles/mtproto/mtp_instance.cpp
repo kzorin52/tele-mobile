@@ -108,6 +108,7 @@ public:
 
 	void restart();
 	void restart(ShiftedDcId shiftedDcId);
+	void suspend();
 	[[nodiscard]] int32 dcstate(ShiftedDcId shiftedDcId = 0);
 	[[nodiscard]] QString dctransport(ShiftedDcId shiftedDcId = 0);
 	void ping();
@@ -682,6 +683,12 @@ void Instance::Private::restart(ShiftedDcId shiftedDcId) {
 		if (BareDcId(shiftedDcId) == dcId) {
 			session->restart();
 		}
+	}
+}
+
+void Instance::Private::suspend() {
+	for (const auto &[shiftedDcId, session] : _sessions) {
+		session->suspend();
 	}
 }
 
@@ -2248,6 +2255,10 @@ void Instance::restart() {
 
 void Instance::restart(ShiftedDcId shiftedDcId) {
 	_private->restart(shiftedDcId);
+}
+
+void Instance::suspend() {
+	_private->suspend();
 }
 
 int32 Instance::dcstate(ShiftedDcId shiftedDcId) {

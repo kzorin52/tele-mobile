@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_media_preview.h"
 #include "window/window_session_controller.h"
 #include "window/window_setup_email.h"
+#include "tele/mobile/mobile_window.h"
 
 #include "styles/style_window.h"
 
@@ -104,6 +105,7 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
 void MainWindow::initHook() {
 	Platform::MainWindow::initHook();
 	QCoreApplication::instance()->installEventFilter(this);
+	Tele::Mobile::SetupWindow(this);
 }
 
 void MainWindow::applyInitialWorkMode() {
@@ -765,7 +767,8 @@ void MainWindow::closeEvent(QCloseEvent *e) {
 void MainWindow::updateControlsGeometry() {
 	Platform::MainWindow::updateControlsGeometry();
 
-	auto body = bodyWidget()->rect();
+	const auto full = bodyWidget()->rect();
+	const auto body = Tele::Mobile::ContentRect(bodyWidget());
 	if (_passcodeLock) _passcodeLock->setGeometry(body);
 	if (_setupEmailLock) _setupEmailLock->setGeometry(body);
 	auto mainLeft = 0;
@@ -784,9 +787,9 @@ void MainWindow::updateControlsGeometry() {
 			body.height() });
 	}
 	if (_intro) _intro->setGeometry(body);
-	if (_layer) _layer->setGeometry(body);
-	if (_mediaPreview) _mediaPreview->setGeometry(body);
-	if (_testingThemeWarning) _testingThemeWarning->setGeometry(body);
+	if (_layer) _layer->setGeometry(full);
+	if (_mediaPreview) _mediaPreview->setGeometry(full);
+	if (_testingThemeWarning) _testingThemeWarning->setGeometry(full);
 
 	if (_main) _main->checkMainSectionToLayer();
 }

@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/view/media_view_video_stream.h"
 #include "platform/platform_overlay_widget.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include "styles/style_media_view.h"
 
@@ -87,7 +88,7 @@ void OverlayWidget::RendererSW::paintBackground() {
 	for (const auto &rect : region) {
 		_p->fillRect(rect, bg);
 	}
-	if (const auto notch = _owner->topNotchSkip()) {
+	if (const auto notch = Ui::PhoneMode() ? 0 : _owner->topNotchSkip()) {
 		const auto top = QRect(0, 0, _owner->width(), notch);
 		if (const auto black = top.intersected(_clipOuter); !black.isEmpty()) {
 			_p->fillRect(black, Qt::black);

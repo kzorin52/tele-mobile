@@ -11,6 +11,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/weak_qptr.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/rect.h"
 
 #include "styles/style_widgets.h"
@@ -24,6 +26,9 @@ constexpr auto kByWheelFinishedTimeout = 1000;
 
 ContinuousSlider::ContinuousSlider(QWidget *parent) : RpWidget(parent) {
 	setCursor(style::cur_pointer);
+	if (PhoneMode()) {
+		HandleSliderTouch(this, [=] { return isHorizontal(); });
+	}
 }
 
 void ContinuousSlider::setDisabled(bool disabled) {
@@ -123,7 +128,7 @@ void ContinuousSlider::wheelEvent(QWheelEvent *e) {
 	constexpr auto coef = 1. / (step * 10.);
 
 	auto deltaX = e->angleDelta().x(), deltaY = e->angleDelta().y();
-	if (Platform::IsMac()) {
+	if (Platform::IsMac() || Platform::IsIOS()) {
 		deltaY *= -1;
 	} else {
 		deltaX *= -1;

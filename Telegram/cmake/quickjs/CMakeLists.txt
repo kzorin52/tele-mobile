@@ -5,4 +5,6 @@ else()
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../lib_quickjs.cmake)
-target_compile_definitions(lib_quickjs PRIVATE NDEBUG)
+if (NOT DESKTOP_APP_IOS)
+    target_compile_definitions(lib_quickjs PRIVATE NDEBUG)
+endif()

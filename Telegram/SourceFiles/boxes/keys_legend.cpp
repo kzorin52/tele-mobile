@@ -79,7 +79,7 @@ using KeysMap = base::flat_map<QKeySequence, base::flat_set<Command>>;
 	for (const auto &[keys, commands] : currents) {
 		if (commands.contains(command)) {
 			auto text = Shortcuts::ToDisplayString(keys);
-			if (!Platform::IsMac()) {
+			if (!Platform::IsMac() && !Platform::IsIOS()) {
 				return SplitDisplayString(text);
 			}
 			auto list = QStringList();

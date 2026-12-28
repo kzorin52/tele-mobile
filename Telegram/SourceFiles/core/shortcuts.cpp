@@ -282,7 +282,7 @@ void WriteDefaultCustomFile() {
 	auto output = QFile(path);
 	if (input.open(QIODevice::ReadOnly)
 		&& output.open(QIODevice::WriteOnly)) {
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 		auto text = qs(input.readAll());
 		const auto note = R"(
 // Note:
@@ -297,7 +297,7 @@ void WriteDefaultCustomFile() {
 		output.write(text.toUtf8());
 #else
 		output.write(input.readAll());
-#endif // !Q_OS_MACOS
+#endif // !Q_OS_DARWIN
 	}
 }
 
@@ -558,15 +558,19 @@ bool Manager::readCustomFile() {
 }
 
 void Manager::fillDefaults() {
-	const auto ctrl = Platform::IsMac() ? u"meta"_q : u"ctrl"_q;
+	const auto ctrl = (Platform::IsMac() || Platform::IsIOS())
+		? u"meta"_q
+		: u"ctrl"_q;
 
 	set(u"ctrl+w"_q                  , Command::Close);
 	set(u"ctrl+f4"_q                 , Command::Close);
 	set(u"ctrl+l"_q                  , Command::Lock);
-	set(u"ctrl+m"_q                  , Command::Minimize);
-	set(u"ctrl+q"_q                  , Command::Quit);
-	set(u"ctrl+shift+t"_q            , Command::ReopenClosedWindow);
-	set(u"ctrl+shift+w"_q            , Command::CloseOtherWindows);
+	if constexpr (!Platform::IsIOS()) {
+		set(u"ctrl+m"_q                  , Command::Minimize);
+		set(u"ctrl+q"_q                  , Command::Quit);
+		set(u"ctrl+shift+t"_q            , Command::ReopenClosedWindow);
+		set(u"ctrl+shift+w"_q            , Command::CloseOtherWindows);
+	}
 
 	set(u"media play"_q              , Command::MediaPlay);
 	set(u"media pause"_q             , Command::MediaPause);
@@ -996,7 +1000,7 @@ bool HandlePossibleChatSwitch(not_null<QKeyEvent*> event) {
 		return false;
 	} else if (type == QEvent::ShortcutOverride) {
 		const auto key = Qt::Key(event->key());
-		const auto ctrl = Platform::IsMac()
+		const auto ctrl = (Platform::IsMac() || Platform::IsIOS())
 			? Qt::MetaModifier
 			: Qt::ControlModifier;
 		if ((event->modifiers() & ctrl)
@@ -1026,7 +1030,8 @@ bool HandlePossibleChatSwitch(not_null<QKeyEvent*> event) {
 			const auto modifiers = event->modifiers();
 			if (modifiers & ctrl) {
 				if (ChatSwitchModifier == Qt::Key()) {
-					ChatSwitchModifier = Platform::IsMac()
+					ChatSwitchModifier = (Platform::IsMac()
+							|| Platform::IsIOS())
 						? Qt::Key_Meta
 						: Qt::Key_Control;
 				}
@@ -1177,7 +1182,7 @@ QString ToDisplayString(const QKeySequence &sequence) {
 		from = match.capturedEnd();
 	}
 	result += QStringView(text).mid(from);
-	if (!Platform::IsMac()) {
+	if (!Platform::IsMac() && !Platform::IsIOS()) {
 		return result;
 	}
 	// Qt swaps modifiers on mac: Cmd arrives as "Ctrl+", Control as "Meta+".

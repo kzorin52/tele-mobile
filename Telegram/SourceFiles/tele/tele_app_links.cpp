@@ -15,9 +15,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlwapi.h>
-#elif defined Q_OS_MAC
+#elif defined Q_OS_MACOS
 #include <CoreServices/CoreServices.h>
-#else
+#elif !defined Q_OS_IOS
 #include <gio/gio.h>
 #endif
 
@@ -263,6 +263,7 @@ void MigrateLegacy() {
 	return result;
 }
 
+#ifndef Q_OS_IOS
 bool StartProcess(const QString &program, const QStringList &arguments) {
 	const auto info = QFileInfo(program);
 	return QProcess::startDetached(
@@ -288,6 +289,8 @@ bool StartProcess(const QString &program, const QStringList &arguments) {
 	const auto program = parts.takeFirst();
 	return !program.isEmpty() && StartProcess(program, parts);
 }
+
+#endif // !Q_OS_IOS
 
 #ifdef Q_OS_WIN
 
@@ -621,6 +624,35 @@ struct KnownApp {
 		&size))
 		? QString::fromWCharArray(buffer.data())
 		: QString();
+}
+
+#elif defined Q_OS_IOS
+
+[[nodiscard]] bool LaunchCustom(
+		const AppLinkChoice &choice,
+		const QString &url,
+		const QString &uri) {
+	return false;
+}
+
+[[nodiscard]] std::vector<AppLinkHandler> Handlers(
+		const AppLinkService &service) {
+	return {};
+}
+
+[[nodiscard]] bool LaunchApp(
+		const AppLinkService &service,
+		const QString &id,
+		const QString &uri) {
+	return false;
+}
+
+[[nodiscard]] bool LookupHandler(const QString &scheme) {
+	return false;
+}
+
+[[nodiscard]] QString DefaultName(const QString &scheme) {
+	return QString();
 }
 
 #elif defined Q_OS_MAC

@@ -955,12 +955,14 @@ void BuildArchiveSection(SectionBuilder &builder) {
 
 	builder.addSkip();
 
-	builder.addSectionButton({
-		.title = tr::lng_settings_shortcuts(),
-		.targetSection = ShortcutsId(),
-		.icon = { &st::menuIconShortcut },
-		.keywords = { u"shortcuts"_q, u"keyboard"_q, u"hotkeys"_q },
-	});
+	if constexpr (!Platform::IsIOS()) {
+		builder.addSectionButton({
+			.title = tr::lng_settings_shortcuts(),
+			.targetSection = ShortcutsId(),
+			.icon = { &st::menuIconShortcut },
+			.keywords = { u"shortcuts"_q, u"keyboard"_q, u"hotkeys"_q },
+		});
+	}
 
 	if (controller) {
 		PreloadArchiveSettings(session);
@@ -1263,7 +1265,7 @@ void SetupMessages(
 	}
 	const auto sendModified = addSend(
 		SendByType::CtrlEnter,
-		(Platform::IsMac()
+		((Platform::IsMac() || Platform::IsIOS())
 			? tr::lng_settings_send_cmdenter(tr::now)
 			: tr::lng_settings_send_ctrlenter(tr::now)));
 

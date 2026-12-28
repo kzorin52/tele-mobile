@@ -134,6 +134,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller_link_info.h"
 #include "tele/secret/secret_chats.h"
 #include "tele/tele_bookmarks.h"
+#include "tele/tele_calls.h"
 #include "tele/tele_changelog_chat.h"
 #include "tele/tele_communities.h"
 #include "tele/tele_compact_folders.h"
@@ -141,6 +142,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_local_folders.h"
 #include "tele/tele_options.h"
 #include "tele/tele_lowercase.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_username_aliases.h"
 
 #include "styles/style_chat_helpers.h"
@@ -1137,6 +1140,9 @@ void SessionNavigation::resolveConferenceCall(
 		QString slug,
 		MsgId inviteMsgId,
 		FullMsgId contextId) {
+	if (Tele::CallsUnavailable()) {
+		return;
+	}
 	_conferenceCallResolveContextId = contextId;
 	if (_conferenceCallSlug == slug
 		&& _conferenceCallInviteMsgId == inviteMsgId) {
@@ -2928,13 +2934,15 @@ int SessionController::minimalThreeColumnWidth() const {
 auto SessionController::computeColumnLayout() const -> ColumnLayout {
 	auto layout = Adaptive::WindowLayout::OneColumn;
 
-	auto bodyWidth = widget()->bodyWidget()->width() - filtersWidth();
+	auto bodyWidth = Tele::Mobile::ColumnWidth(
+		widget()->bodyWidget()->width() - filtersWidth());
 	auto dialogsWidth = 0, chatWidth = 0, thirdWidth = 0;
 
 	auto useOneColumnLayout = [&] {
 		auto minimalNormal = st::columnMinimalWidthLeft
 			+ st::columnMinimalWidthMain;
-		if (_hasDialogs && bodyWidth < minimalNormal) {
+		if (_hasDialogs
+			&& (bodyWidth < minimalNormal || Tele::Mobile::Enabled())) {
 			return true;
 		}
 		return false;
@@ -3020,6 +3028,9 @@ SessionController::ShrinkResult SessionController::shrinkDialogsAndThirdColumns(
 }
 
 bool SessionController::canShowThirdSection() const {
+	if (Tele::Mobile::Enabled()) {
+		return false;
+	}
 	auto currentLayout = computeColumnLayout();
 	auto minimalExtendBy = minimalThreeColumnWidth()
 		- currentLayout.bodyWidth;
@@ -3435,6 +3446,9 @@ void SessionController::clearChooseReportMessages() const {
 void SessionController::showInNewWindow(
 		SeparateId id,
 		MsgId msgId) {
+	if (Tele::Mobile::ShowInSameWindow(this, id, msgId)) {
+		return;
+	}
 	if (!CanShowSeparateWindow(id)) {
 		Assert(id.thread != nullptr);
 		showThread(id.thread, msgId, SectionShow::Way::ClearStack);
@@ -3665,7 +3679,10 @@ int SessionController::filtersWidth() const {
 }
 
 bool SessionController::enoughSpaceForFilters() const {
-	return widget()->width() >= widget()->minimumWidth() + Tele::FiltersWidth();
+	const auto minimal = Tele::Mobile::Enabled()
+		? st::windowMinWidth
+		: widget()->minimumWidth();
+	return widget()->width() >= minimal + Tele::FiltersWidth();
 }
 
 rpl::producer<bool> SessionController::enoughSpaceForFiltersValue() const {

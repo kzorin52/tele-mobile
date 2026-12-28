@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/session/session_show.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
+#include "base/platform/base_platform_info.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
@@ -49,7 +50,7 @@ constexpr auto kManifestContent = 3;
 
 std::optional<TonConnectLoginRequest> ParseTonConnectLogin(
 		const MTPDurlAuthResultRequest &data) {
-	if (!data.is_request_wallet()) {
+	if (Platform::IsIOS() || !data.is_request_wallet()) {
 		return std::nullopt;
 	}
 	const auto sessionId = data.vtc_session_id();

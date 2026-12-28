@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_participants.h"
 #include "api/api_peer_search.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt/qt_key_modifiers.h"
 #include "base/event_filter.h"
 #include "base/unixtime.h"
@@ -47,6 +48,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
 #include "settings/settings_credits_graphics.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_communities.h"
 #include "tele/tele_search_translit.h"
 #include "ui/boxes/confirm_box.h"
@@ -766,6 +768,9 @@ bool Suggestions::ObjectListController::rowTrackPressSkipMouseSelection() {
 
 bool Suggestions::ObjectListController::processTouchEvent(
 		not_null<QTouchEvent*> e) {
+	if (Tele::Mobile::Enabled()) {
+		return false;
+	}
 	const auto point = e->touchPoints().empty()
 		? std::optional<QPoint>()
 		: e->touchPoints().front().screenPos().toPoint();
@@ -3226,6 +3231,9 @@ std::vector<Suggestions::Key> Suggestions::TabKeysFor(
 	};
 	if (Core::App().downloadManager().empty()) {
 		result.erase(ranges::find(result, Key{ Tab::Downloads }));
+	}
+	if (Platform::IsIOS()) {
+		result.erase(ranges::find(result, Key{ Tab::Apps }));
 	}
 	return result;
 }

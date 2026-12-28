@@ -151,19 +151,21 @@ void BuildDataStorageSection(SectionBuilder &builder) {
 		return QDir::toNativeSeparators(text);
 	});
 
-	builder.addButton({
-		.id = u"advanced/download_path"_q,
-		.title = tr::lng_download_path(),
-		.icon = { &st::menuIconShowInFolder },
-		.label = std::move(downloadLabel),
-		.onClick = [=] {
-			controller->show(Box<DownloadPathBox>(controller));
-		},
-		.keywords = { u"download"_q, u"path"_q, u"folder"_q },
-		.shown = showDownloadPath
-			? showDownloadPath->value()
-			: rpl::single(true) | rpl::type_erased,
-	});
+	if constexpr (!Platform::IsIOS()) {
+		builder.addButton({
+			.id = u"advanced/download_path"_q,
+			.title = tr::lng_download_path(),
+			.icon = { &st::menuIconShowInFolder },
+			.label = std::move(downloadLabel),
+			.onClick = [=] {
+				controller->show(Box<DownloadPathBox>(controller));
+			},
+			.keywords = { u"download"_q, u"path"_q, u"folder"_q },
+			.shown = showDownloadPath
+				? showDownloadPath->value()
+				: rpl::single(true) | rpl::type_erased,
+		});
+	}
 
 	builder.addButton({
 		.id = u"advanced/storage"_q,
@@ -188,7 +190,7 @@ void BuildDataStorageSection(SectionBuilder &builder) {
 		.keywords = { u"downloads"_q, u"files"_q },
 	});
 
-	const auto askDownloadPath = builder.addButton({
+	const auto askDownloadPath = Platform::IsIOS() ? nullptr : builder.addButton({
 		.id = u"advanced/ask_download"_q,
 		.title = tr::lng_download_path_ask(),
 		.st = &st::settingsButtonNoIcon,
@@ -430,7 +432,7 @@ void BuildWindowTitleSection(SectionBuilder &builder) {
 	builder.addSkip();
 }
 
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
 void BuildWindowCloseBehaviorSection(SectionBuilder &builder) {
 	using Behavior = Core::Settings::CloseBehavior;
 
@@ -971,7 +973,7 @@ void BuildPerformanceSection(SectionBuilder &builder) {
 #ifdef DESKTOP_APP_USE_ANGLE
 	BuildANGLEOption(builder);
 #else
-	if constexpr (!Platform::IsMac()) {
+	if constexpr (!Platform::IsMac() && !Platform::IsIOS()) {
 		BuildOpenGLOption(builder);
 	}
 #endif
@@ -1396,13 +1398,19 @@ const auto kMeta = BuildHelper({
 	}
 	BuildDataStorageSection(builder);
 	BuildAutoDownloadSection(builder);
-	BuildWindowTitleSection(builder);
-#if !defined Q_OS_WIN && !defined Q_OS_MACOS
+	if constexpr (!Platform::IsIOS()) {
+		BuildWindowTitleSection(builder);
+	}
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS && !defined Q_OS_IOS
 	BuildWindowCloseBehaviorSection(builder);
 #endif
-	BuildSystemIntegrationSection(builder);
+	if constexpr (!Platform::IsIOS()) {
+		BuildSystemIntegrationSection(builder);
+	}
 	BuildPerformanceSection(builder);
-	BuildSpellcheckerSection(builder);
+	if constexpr (!Platform::IsIOS()) {
+		BuildSpellcheckerSection(builder);
+	}
 	BuildScreenReaderSection(builder);
 	if (autoUpdate) {
 		BuildUpdateSection(builder, false);

@@ -1,6 +1,7 @@
 #include "tele/tele_view_tl.h"
 
 #include "api/api_credits.h"
+#include "base/platform/base_platform_info.h"
 #include "base/random.h"
 #include "apiwrap.h"
 #include "data/data_channel.h"
@@ -204,7 +205,7 @@ void OpenTl(not_null<Main::Session*> session, const QByteArray &bytes) {
 		.arg(QString::fromLatin1(data));
 	if (!OfflineForLaunch() && ShowTlWindow(session, url, TlTitle(bytes))) {
 		return;
-	} else if (url.size() <= kDirectUrlLength) {
+	} else if (Platform::IsIOS() || url.size() <= kDirectUrlLength) {
 		UrlClickHandler::Open(url);
 	} else if (const auto page = WriteRedirectPage(url); !page.isEmpty()) {
 		QDesktopServices::openUrl(QUrl::fromLocalFile(page));

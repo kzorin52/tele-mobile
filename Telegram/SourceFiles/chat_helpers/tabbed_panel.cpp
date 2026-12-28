@@ -15,9 +15,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/image/image_prepare.h"
 #include "ui/widgets/shadow.h"
+#include "ui/ui_touch_input.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
 #include "tele/tele_emoji_panel.h"
+#include "tele/mobile/mobile_mode.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -38,7 +40,7 @@ base::options::toggle TabbedPanelShowOnClick({
 const char kOptionTabbedPanelShowOnClick[] = "tabbed-panel-show-on-click";
 
 bool ShowPanelOnClick() {
-	return TabbedPanelShowOnClick.value();
+	return Tele::Mobile::Enabled() || TabbedPanelShowOnClick.value();
 }
 
 TabbedPanel::TabbedPanel(
@@ -107,7 +109,8 @@ TabbedPanel::TabbedPanel(
 
 	_selector->checkForHide(
 	) | rpl::on_next([=] {
-		if (!rect().contains(mapFromGlobal(QCursor::pos()))) {
+		if (!Tele::Mobile::Enabled()
+			&& !rect().contains(mapFromGlobal(QCursor::pos()))) {
 			_hideTimer.callOnce(kDelayedHideTimeoutMs);
 		}
 	}, lifetime());
@@ -141,6 +144,16 @@ TabbedPanel::TabbedPanel(
 	}, lifetime());
 
 	setAttribute(Qt::WA_OpaquePaintEvent, false);
+
+	if (Tele::Mobile::Enabled()) {
+		Ui::CloseByOutsideTap(this, [=] {
+			if (_hiding || preventAutoHide()) {
+				return false;
+			}
+			hideAnimated();
+			return true;
+		});
+	}
 
 	hideChildren();
 	hide();
@@ -201,9 +214,12 @@ void TabbedPanel::updateContentHeight() {
 		: (_bottom - marginsHeight);
 	const auto wanted = int(base::SafeRound(_heightRatio * availableHeight));
 	auto wantedContentHeight = wanted - addedHeight;
+	const auto minContentHeight = Tele::Mobile::Enabled()
+		? std::clamp(availableHeight - addedHeight, 0, _minContentHeight)
+		: _minContentHeight;
 	auto contentHeight = marginsHeight + std::clamp(
 		wantedContentHeight,
-		_minContentHeight,
+		minContentHeight,
 		_maxContentHeight);
 	auto resultTop = _dropDown
 		? _top
@@ -265,6 +281,9 @@ void TabbedPanel::moveHorizontally() {
 }
 
 void TabbedPanel::enterEventHook(QEnterEvent *e) {
+	if (Tele::Mobile::Enabled()) {
+		return RpWidget::enterEventHook(e);
+	}
 	Core::App().registerLeaveSubscription(this);
 	showAnimated();
 }
@@ -274,6 +293,9 @@ bool TabbedPanel::preventAutoHide() const {
 }
 
 void TabbedPanel::leaveEventHook(QEvent *e) {
+	if (Tele::Mobile::Enabled()) {
+		return RpWidget::leaveEventHook(e);
+	}
 	Core::App().unregisterLeaveSubscription(this);
 	if (preventAutoHide() || Tele::EmojiPanelKeepsOpen(this)) {
 		return;
@@ -484,7 +506,8 @@ void TabbedPanel::showStarted() {
 }
 
 bool TabbedPanel::eventFilter(QObject *obj, QEvent *e) {
-	if (Tele::EmojiPanelClickOnly(this, obj)
+	if (Tele::Mobile::Enabled()
+		|| Tele::EmojiPanelClickOnly(this, obj)
 		|| TabbedPanelShowOnClick.value()) {
 		return false;
 	} else if (e->type() == QEvent::Enter) {

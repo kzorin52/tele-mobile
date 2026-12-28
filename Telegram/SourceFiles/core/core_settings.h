@@ -1184,11 +1184,11 @@ private:
 	rpl::variable<Media::OrderMode> _playerOrderMode;
 	bool _macWarnBeforeQuit = true;
 	std::vector<uint64> _accountsOrder;
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 	bool _hardwareAcceleratedVideo = true;
-#else // Q_OS_MACOS
+#else // Q_OS_DARWIN
 	bool _hardwareAcceleratedVideo = false;
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 	HistoryView::DoubleClickQuickAction _chatQuickAction
 		= HistoryView::DoubleClickQuickAction();
 	bool _translateButtonEnabled = false;

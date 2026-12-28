@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/choose_time.h"
 #include "core/application.h"
 #include "core/file_utilities.h"
+#include "base/platform/base_platform_info.h"
 #include "base/unixtime.h"
 #include "main/main_session.h"
 #include "styles/style_export.h"
@@ -291,7 +292,7 @@ void SettingsWidget::setupPathAndFormat(
 
 void SettingsWidget::addLocationLabel(
 		not_null<Ui::VerticalLayout*> container) {
-#ifndef OS_MAC_STORE
+#if !defined OS_MAC_STORE && !defined Q_OS_IOS
 	auto pathLink = value() | rpl::map([](const Settings &data) {
 		return data.path;
 	}) | rpl::distinct_until_changed(
@@ -343,7 +344,9 @@ void SettingsWidget::addFormatAndLocation(
 			? u"Downloads/"_q + File::DefaultDownloadPathFolder(_session)
 			: tr::lng_download_path_temp(tr::now)
 			: path;
-		return tr::link(QDir::toNativeSeparators(text));
+		return Platform::IsIOS()
+			? tr::marked(text)
+			: tr::link(QDir::toNativeSeparators(text));
 	});
 	container->add(
 		CreateFormatAndLocation(

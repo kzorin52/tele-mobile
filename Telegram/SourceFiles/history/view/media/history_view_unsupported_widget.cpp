@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_unsupported_widget.h"
 
+#include "base/platform/base_platform_info.h"
 #include "core/update_checker.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_element.h"
@@ -25,7 +26,9 @@ UnsupportedWidget::UnsupportedWidget(not_null<Element*> parent)
 	if (Tele::NoWidgets()) {
 		_card.setTexts(
 			tr::lng_in_dlg_widget(tr::now),
-			Tele::Lower(u"Widgets are turned off."_q),
+			Tele::Lower(Platform::IsIOS()
+				? u"Widgets don't work on iPhone."_q
+				: u"Widgets are turned off."_q),
 			QString());
 		return;
 	}

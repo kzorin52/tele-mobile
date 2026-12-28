@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_authorizations.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/timer.h"
 #include "calls/calls_call.h"
 #include "calls/calls_instance.h"
@@ -409,6 +410,10 @@ void BuildOtherSection(SectionBuilder &builder) {
 		}
 	}
 
+	if (::Platform::IsIOS()) {
+		builder.addSkip();
+		return;
+	}
 	const auto api = &session->api();
 	const auto authorizations = &api->authorizations();
 	authorizations->reload();
@@ -454,6 +459,10 @@ void BuildOtherSection(SectionBuilder &builder) {
 void BuildCallsSectionContent(
 		SectionBuilder &builder,
 		not_null<rpl::variable<bool>*> testingMicrophone) {
+	if (::Platform::IsIOS()) {
+		BuildOtherSection(builder);
+		return;
+	}
 	BuildOutputSection(builder);
 	BuildInputSection(builder, testingMicrophone);
 	BuildCallDevicesSection(builder);
@@ -678,13 +687,17 @@ Calls::Calls(
 	controller->session().api().authorizations().reload();
 
 	setupContent();
-	requestPermissionAndStartTestingMicrophone();
+	if (!::Platform::IsIOS()) {
+		requestPermissionAndStartTestingMicrophone();
+	}
 }
 
 Calls::~Calls() = default;
 
 rpl::producer<QString> Calls::title() {
-	return tr::lng_settings_section_devices();
+	return ::Platform::IsIOS()
+		? tr::lng_settings_transcription()
+		: tr::lng_settings_section_devices();
 }
 
 void Calls::sectionSaveChanges(FnMut<void()> done) {

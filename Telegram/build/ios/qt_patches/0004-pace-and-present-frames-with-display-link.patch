@@ -1,0 +1,692 @@
+diff --git a/src/plugins/platforms/ios/CMakeLists.txt b/src/plugins/platforms/ios/CMakeLists.txt
+index a77e3cb..89c88ba 100644
+--- a/src/plugins/platforms/ios/CMakeLists.txt
++++ b/src/plugins/platforms/ios/CMakeLists.txt
+@@ -18,6 +18,8 @@ if(VISIONOS)
+     )
+ endif()
+ 
++qt_internal_find_apple_system_framework(FWIOSurface IOSurface)
++
+ qt_internal_add_plugin(QIOSIntegrationPlugin
+     OUTPUT_NAME qios
+     DEFAULT_IF "ios" IN_LIST QT_QPA_PLATFORMS
+@@ -26,6 +28,7 @@ qt_internal_add_plugin(QIOSIntegrationPlugin
+         plugin.mm
+         qiosapplicationdelegate.h qiosapplicationdelegate.mm
+         qiosapplicationstate.h qiosapplicationstate.mm
++        qiosbackingstore.h qiosbackingstore.mm
+         qioseventdispatcher.h qioseventdispatcher.mm
+         qiosglobal.h qiosglobal.mm
+         qiosinputcontext.h qiosinputcontext.mm
+@@ -49,6 +52,7 @@ qt_internal_add_plugin(QIOSIntegrationPlugin
+     LIBRARIES
+         ${FWAudioToolbox}
+         ${FWFoundation}
++        ${FWIOSurface}
+         ${FWMetal}
+         ${FWQuartzCore}
+         ${FWUIKit}
+diff --git a/src/plugins/platforms/ios/qiosbackingstore.h b/src/plugins/platforms/ios/qiosbackingstore.h
+new file mode 100644
+index 0000000..4d7fa8f
+--- /dev/null
++++ b/src/plugins/platforms/ios/qiosbackingstore.h
+@@ -0,0 +1,60 @@
++// Copyright (C) 2026 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QIOSBACKINGSTORE_H
++#define QIOSBACKINGSTORE_H
++
++#include <QtCore/qloggingcategory.h>
++#include <QtGui/private/qrhibackingstore_p.h>
++
++#include <memory>
++#include <vector>
++
++QT_BEGIN_NAMESPACE
++
++Q_DECLARE_LOGGING_CATEGORY(lcQpaFrames)
++
++namespace QIOSFrameStats {
++    qint64 now();
++    void displayLinkTick(double timestamp, double duration);
++    void drawableAcquired(qint64 started);
++    void touchReceived();
++}
++
++class QIOSBackingStore : public QRhiBackingStore
++{
++public:
++    explicit QIOSBackingStore(QWindow *window);
++    ~QIOSBackingStore();
++
++    void beginPaint(const QRegion &region, qreal factor) override;
++    void endPaint() override;
++    QPaintDevice *paintDevice() override;
++
++    FlushResult rhiFlush(QWindow *window,
++                         qreal sourceDevicePixelRatio,
++                         const QRegion &region,
++                         const QPoint &offset,
++                         QPlatformTextureList *textures,
++                         bool translucentBackground,
++                         qreal sourceTransformFactor) override;
++
++    QRhiTexture *toNativeTexture(QRhi *rhi,
++                                 QRhiResourceUpdateBatch *resourceUpdates,
++                                 const QRegion &dirtyRegion,
++                                 TextureFlags *flags) const override;
++    void nativeTextureWasComposited(QRhiCommandBuffer *commandBuffer) override;
++
++private:
++    struct Buffer;
++
++    Buffer *acquireBuffer(const QSize &size, qreal devicePixelRatio);
++
++    std::vector<std::unique_ptr<Buffer>> m_buffers;
++    Buffer *m_current = nullptr;
++    qint64 m_paintStarted = 0;
++};
++
++QT_END_NAMESPACE
++
++#endif // QIOSBACKINGSTORE_H
+diff --git a/src/plugins/platforms/ios/qiosbackingstore.mm b/src/plugins/platforms/ios/qiosbackingstore.mm
+new file mode 100644
+index 0000000..c75e9cb
+--- /dev/null
++++ b/src/plugins/platforms/ios/qiosbackingstore.mm
+@@ -0,0 +1,364 @@
++// Copyright (C) 2026 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qiosbackingstore.h"
++#include "qiosglobal.h"
++
++#include <QtCore/qmath.h>
++#include <QtCore/private/qcore_mac_p.h>
++#include <QtGui/qpainter.h>
++#include <qpa/qplatformwindow.h>
++#include <rhi/qrhi.h>
++#include <rhi/qrhi_platform.h>
++
++#import <IOSurface/IOSurfaceRef.h>
++#import <Metal/Metal.h>
++
++#include <atomic>
++#include <time.h>
++
++QT_BEGIN_NAMESPACE
++
++Q_LOGGING_CATEGORY(lcQpaFrames, "qt.qpa.frames", QtWarningMsg);
++
++namespace QIOSFrameStats {
++
++struct Value
++{
++    qint64 total = 0;
++    qint64 max = 0;
++
++    void add(qint64 value)
++    {
++        total += value;
++        max = qMax(max, value);
++    }
++};
++
++static struct
++{
++    Value paint;
++    Value flush;
++    Value drawable;
++    qint64 pixels = 0;
++    qint64 synced = 0;
++    qint64 started = 0;
++    double lastTick = 0.;
++    double duration = 0.;
++    int paints = 0;
++    int flushes = 0;
++    int ticks = 0;
++    int touches = 0;
++    int missed = 0;
++    int extra = 0;
++    int flushesSinceTick = 0;
++} stats;
++
++qint64 now()
++{
++    return qint64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
++}
++
++void displayLinkTick(double timestamp, double duration)
++{
++    if (stats.lastTick > 0. && duration > 0.)
++        stats.missed += qMax(0, qRound((timestamp - stats.lastTick) / duration) - 1);
++    stats.lastTick = timestamp;
++    stats.duration = duration;
++    stats.flushesSinceTick = 0;
++    ++stats.ticks;
++}
++
++void drawableAcquired(qint64 started)
++{
++    stats.drawable.add(now() - started);
++}
++
++void touchReceived()
++{
++    ++stats.touches;
++}
++
++static void flushed(qint64 started)
++{
++    const auto finished = now();
++    stats.flush.add(finished - started);
++    ++stats.flushes;
++    if (++stats.flushesSinceTick > 1)
++        ++stats.extra;
++    if (!stats.started)
++        stats.started = started;
++    const auto elapsed = finished - stats.started;
++    if (elapsed < 1000000000)
++        return;
++    const auto ms = [](qint64 value) { return double(value) / 1000000.; };
++    const auto average = [&](const Value &value, int count) {
++        return QString::number(ms(value.total) / qMax(count, 1), 'f', 2)
++            + QLatin1Char('/') + QString::number(ms(value.max), 'f', 2);
++    };
++    qCDebug(lcQpaFrames).noquote().nospace()
++        << "in " << qRound(ms(elapsed)) << "ms: flushes " << stats.flushes
++        << " (" << stats.extra << " extra in a frame), paints " << stats.paints
++        << ", ticks " << stats.ticks << " of " << ms(qint64(stats.duration * 1e9))
++        << "ms (" << stats.missed << " missed), touches " << stats.touches << "; avg/max ms: paint " << average(stats.paint, stats.paints)
++        << ", flush " << average(stats.flush, stats.flushes)
++        << ", drawable " << average(stats.drawable, stats.flushes)
++        << "; per paint: " << stats.pixels / qMax(stats.paints, 1) / 1000 << "k px, copied "
++        << stats.synced / qMax(stats.paints, 1) / 1000 << "k px";
++    const auto lastTick = stats.lastTick;
++    stats = {};
++    stats.lastTick = lastTick;
++}
++
++} // namespace QIOSFrameStats
++
++struct QIOSBackingStore::Buffer
++{
++    ~Buffer()
++    {
++        releaseTexture(true);
++        if (surface)
++            CFRelease(surface);
++    }
++
++    void releaseTexture(bool unregister)
++    {
++        if (unregister && rhi)
++            rhi->removeCleanupCallback(this);
++        rhi = nullptr;
++        texture.reset();
++        [metalTexture release];
++        metalTexture = nil;
++    }
++
++    QRhiTexture *textureFor(QRhi *target)
++    {
++        if (rhi == target)
++            return texture.get();
++        releaseTexture(true);
++
++        auto *descriptor = [MTLTextureDescriptor
++            texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
++            width:NSUInteger(image.width())
++            height:NSUInteger(image.height())
++            mipmapped:NO];
++        descriptor.usage = MTLTextureUsageShaderRead;
++        const auto *handles = static_cast<const QRhiMetalNativeHandles *>(target->nativeHandles());
++        metalTexture = [static_cast<id<MTLDevice>>(handles->dev)
++            newTextureWithDescriptor:descriptor iosurface:surface plane:0];
++        if (!metalTexture)
++            return nullptr;
++
++        texture.reset(target->newTexture(QRhiTexture::BGRA8, image.size()));
++        if (!texture->createFrom({ quint64(quintptr(metalTexture)), 0 })) {
++            releaseTexture(false);
++            return nullptr;
++        }
++        rhi = target;
++        rhi->addCleanupCallback(this, [this](QRhi *) { releaseTexture(false); });
++        return texture.get();
++    }
++
++    IOSurfaceRef surface = nullptr;
++    id<MTLTexture> metalTexture = nil;
++    std::unique_ptr<QRhiTexture> texture;
++    QRhi *rhi = nullptr;
++    QImage image;
++    QRegion stale;
++    std::shared_ptr<std::atomic<int>> uses = std::make_shared<std::atomic<int>>(0);
++};
++
++static qint64 copyRegion(const QImage &from, QImage &to, const QRegion &region)
++{
++    auto pixels = qint64(0);
++    const auto stride = from.bytesPerLine();
++    for (const QRect &rect : region) {
++        const auto offset = rect.y() * stride + rect.x() * 4;
++        const auto bytes = size_t(rect.width()) * 4;
++        auto *source = from.constBits() + offset;
++        auto *target = to.bits() + offset;
++        for (int y = 0; y < rect.height(); ++y, source += stride, target += stride)
++            memcpy(target, source, bytes);
++        pixels += qint64(rect.width()) * rect.height();
++    }
++    return pixels;
++}
++
++QIOSBackingStore::QIOSBackingStore(QWindow *window)
++    : QRhiBackingStore(window)
++{
++}
++
++QIOSBackingStore::~QIOSBackingStore()
++{
++}
++
++QIOSBackingStore::Buffer *QIOSBackingStore::acquireBuffer(const QSize &size, qreal devicePixelRatio)
++{
++    for (const auto &buffer : m_buffers) {
++        if (!buffer->uses->load(std::memory_order_acquire))
++            return buffer.get();
++    }
++
++    const auto stride = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, size_t(size.width()) * 4);
++    auto surface = IOSurfaceCreate((CFDictionaryRef)@{
++        (id)kIOSurfaceWidth: @(size.width()),
++        (id)kIOSurfaceHeight: @(size.height()),
++        (id)kIOSurfacePixelFormat: @(unsigned('BGRA')),
++        (id)kIOSurfaceBytesPerElement: @(4),
++        (id)kIOSurfaceBytesPerRow: @(stride),
++        (id)kIOSurfaceAllocSize: @(IOSurfaceAlignProperty(kIOSurfaceAllocSize, stride * size_t(size.height()))),
++    });
++    if (!surface)
++        return nullptr;
++
++    auto buffer = std::make_unique<Buffer>();
++    buffer->surface = surface;
++    buffer->image = QImage(static_cast<uchar *>(IOSurfaceGetBaseAddress(surface)), size.width(), size.height(),
++        qsizetype(IOSurfaceGetBytesPerRow(surface)), QImage::Format_ARGB32_Premultiplied);
++    buffer->image.setDevicePixelRatio(devicePixelRatio);
++    if (m_current)
++        buffer->stale = QRect(QPoint(), size);
++    m_buffers.push_back(std::move(buffer));
++    return m_buffers.back().get();
++}
++
++void QIOSBackingStore::beginPaint(const QRegion &region, qreal factor)
++{
++    if (lcQpaFrames().isDebugEnabled())
++        m_paintStarted = QIOSFrameStats::now();
++
++    const auto devicePixelRatio = window()->handle()->devicePixelRatio();
++    const auto size = m_requestedSize * devicePixelRatio;
++    if (window()->surfaceType() != QSurface::MetalSurface || size.isEmpty()) {
++        m_current = nullptr;
++        m_buffers.clear();
++        QRhiBackingStore::beginPaint(region, factor);
++        return;
++    }
++
++    if (m_current && (m_current->image.size() != size
++            || m_current->image.devicePixelRatio() != devicePixelRatio)) {
++        m_current = nullptr;
++        m_buffers.clear();
++    }
++
++    auto painted = QRegion();
++    const auto scale = factor * devicePixelRatio;
++    const auto bounds = QRect(QPoint(), size);
++    for (const QRect &rect : region) {
++        painted += QRectF(rect.x() * scale, rect.y() * scale, rect.width() * scale, rect.height() * scale)
++            .toAlignedRect() & bounds;
++    }
++
++    if (!m_current || m_current->uses->load(std::memory_order_acquire)) {
++        const auto previous = m_current;
++        const auto next = acquireBuffer(size, devicePixelRatio);
++        if (!next) {
++            m_current = nullptr;
++            m_buffers.clear();
++            QRhiBackingStore::beginPaint(region, factor);
++            return;
++        }
++        if (previous) {
++            IOSurfaceLock(next->surface, kIOSurfaceLockAvoidSync, nullptr);
++            const auto pixels = copyRegion(previous->image, next->image, next->stale - painted);
++            IOSurfaceUnlock(next->surface, kIOSurfaceLockAvoidSync, nullptr);
++            if (m_paintStarted)
++                QIOSFrameStats::stats.synced += pixels;
++        }
++        next->stale = QRegion();
++        m_current = next;
++        m_image = QImage(next->image.bits(), size.width(), size.height(),
++            next->image.bytesPerLine(), next->image.format());
++        m_image.setDevicePixelRatio(devicePixelRatio);
++    }
++    for (const auto &buffer : m_buffers) {
++        if (buffer.get() != m_current)
++            buffer->stale += painted;
++    }
++
++    IOSurfaceLock(m_current->surface, kIOSurfaceLockAvoidSync, nullptr);
++
++    if (m_paintStarted) {
++        for (const QRect &rect : painted)
++            QIOSFrameStats::stats.pixels += qint64(rect.width()) * rect.height();
++    }
++
++    if (!window()->format().hasAlpha())
++        return;
++
++    QPainter painter(&m_current->image);
++    painter.setCompositionMode(QPainter::CompositionMode_Source);
++    painter.scale(factor, factor);
++    for (const QRect &rect : region)
++        painter.fillRect(rect, Qt::transparent);
++}
++
++void QIOSBackingStore::endPaint()
++{
++    if (m_current)
++        IOSurfaceUnlock(m_current->surface, kIOSurfaceLockAvoidSync, nullptr);
++    if (m_paintStarted) {
++        QIOSFrameStats::stats.paint.add(QIOSFrameStats::now() - m_paintStarted);
++        ++QIOSFrameStats::stats.paints;
++        m_paintStarted = 0;
++    }
++}
++
++QPaintDevice *QIOSBackingStore::paintDevice()
++{
++    return m_current ? &m_current->image : QRhiBackingStore::paintDevice();
++}
++
++QPlatformBackingStore::FlushResult QIOSBackingStore::rhiFlush(QWindow *window,
++                                                               qreal sourceDevicePixelRatio,
++                                                               const QRegion &region,
++                                                               const QPoint &offset,
++                                                               QPlatformTextureList *textures,
++                                                               bool translucentBackground,
++                                                               qreal sourceTransformFactor)
++{
++    QMacAutoReleasePool pool;
++
++    const auto started = lcQpaFrames().isDebugEnabled() ? QIOSFrameStats::now() : 0;
++    const auto result = QRhiBackingStore::rhiFlush(window, sourceDevicePixelRatio, region, offset,
++        textures, translucentBackground && window->format().hasAlpha(), sourceTransformFactor);
++    if (started)
++        QIOSFrameStats::flushed(started);
++    return result;
++}
++
++QRhiTexture *QIOSBackingStore::toNativeTexture(QRhi *rhi,
++                                               QRhiResourceUpdateBatch *resourceUpdates,
++                                               const QRegion &dirtyRegion,
++                                               TextureFlags *flags) const
++{
++    Q_UNUSED(resourceUpdates);
++    Q_UNUSED(dirtyRegion);
++
++    if (!m_current || rhi->backend() != QRhi::Metal)
++        return nullptr;
++
++    auto *texture = m_current->textureFor(rhi);
++    if (texture)
++        *flags = TexturePremultiplied;
++    return texture;
++}
++
++void QIOSBackingStore::nativeTextureWasComposited(QRhiCommandBuffer *commandBuffer)
++{
++    if (!commandBuffer || !m_current)
++        return;
++
++    const auto *handles = static_cast<const QRhiMetalCommandBufferNativeHandles *>(commandBuffer->nativeHandles());
++    auto uses = m_current->uses;
++    uses->fetch_add(1, std::memory_order_relaxed);
++    auto texture = [m_current->metalTexture retain];
++    [static_cast<id<MTLCommandBuffer>>(handles->commandBuffer) addCompletedHandler:^(id<MTLCommandBuffer>) {
++        uses->fetch_sub(1, std::memory_order_release);
++        [texture release];
++    }];
++}
++
++QT_END_NAMESPACE
+diff --git a/src/plugins/platforms/ios/qiosintegration.mm b/src/plugins/platforms/ios/qiosintegration.mm
+index 5fd901c..88e4a6c 100644
+--- a/src/plugins/platforms/ios/qiosintegration.mm
++++ b/src/plugins/platforms/ios/qiosintegration.mm
+@@ -7,6 +7,7 @@
+ #include "qiosintegration.h"
+ #include "qioseventdispatcher.h"
+ #include "qiosglobal.h"
++#include "qiosbackingstore.h"
+ #include "qioswindow.h"
+ #include "qiosscreen.h"
+ #include "qiosplatformaccessibility.h"
+@@ -182,7 +183,7 @@ QPlatformWindow *QIOSIntegration::createForeignWindow(QWindow *window, WId nativ
+ 
+ QPlatformBackingStore *QIOSIntegration::createPlatformBackingStore(QWindow *window) const
+ {
+-    return new QRhiBackingStore(window);
++    return new QIOSBackingStore(window);
+ }
+ 
+ #if QT_CONFIG(opengl)
+diff --git a/src/plugins/platforms/ios/qiosscreen.h b/src/plugins/platforms/ios/qiosscreen.h
+index b2c6dd6..cf7c1f4 100644
+--- a/src/plugins/platforms/ios/qiosscreen.h
++++ b/src/plugins/platforms/ios/qiosscreen.h
+@@ -53,7 +53,8 @@ public:
+ 
+ private:
+     static void initializeScreens();
+-    void deliverUpdateRequests() const;
++    void displayLinkTick(CADisplayLink *link);
++    void deliverUpdateRequests();
+ 
+     bool shouldPauseDisplayLinkWhenInactive() const;
+ 
+@@ -69,6 +70,7 @@ private:
+ #endif
+     QSizeF m_physicalSize;
+     CADisplayLink *m_displayLink = nullptr;
++    int m_idleTicks = 0;
+ 
+     friend class QIOSIntegration;
+ };
+diff --git a/src/plugins/platforms/ios/qiosscreen.mm b/src/plugins/platforms/ios/qiosscreen.mm
+index 7bd4f73..91475ae 100644
+--- a/src/plugins/platforms/ios/qiosscreen.mm
++++ b/src/plugins/platforms/ios/qiosscreen.mm
+@@ -5,6 +5,8 @@
+ #undef QT_NO_FOREACH // this file contains unported legacy Q_FOREACH uses
+ 
+ #include "qiosglobal.h"
++#include "qiosbackingstore.h"
++#include <QtCore/qpointer.h>
+ #include "qiosintegration.h"
+ #include "qiosscreen.h"
+ #include "qioswindow.h"
+@@ -192,9 +194,11 @@ QIOSScreen::QIOSScreen(UIScreen *screen)
+         m_physicalDpi = 96;
+     }
+ 
+-    m_displayLink = [m_uiScreen displayLinkWithBlock:^(CADisplayLink *) { deliverUpdateRequests(); }];
++    m_displayLink = [m_uiScreen displayLinkWithBlock:^(CADisplayLink *link) { displayLinkTick(link); }];
++    const auto maximumRate = float(m_uiScreen.maximumFramesPerSecond);
++    m_displayLink.preferredFrameRateRange = CAFrameRateRangeMake(qMin(80.f, maximumRate), maximumRate, maximumRate);
+     m_displayLink.paused = YES; // Enabled when clients call QWindow::requestUpdate()
+-    [m_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
++    [m_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+ 
+ 
+     // The screen brightness might affect the EDR headroom of the display,
+@@ -307,7 +311,14 @@ void QIOSScreen::setUpdatesPaused(bool paused)
+     m_displayLink.paused = paused;
+ }
+ 
+-void QIOSScreen::deliverUpdateRequests() const
++void QIOSScreen::displayLinkTick(CADisplayLink *link)
++{
++    if (lcQpaFrames().isDebugEnabled())
++        QIOSFrameStats::displayLinkTick(link.timestamp, link.targetTimestamp - link.timestamp);
++    deliverUpdateRequests();
++}
++
++void QIOSScreen::deliverUpdateRequests()
+ {
+     bool pauseUpdates = true;
+ 
+@@ -323,28 +334,37 @@ void QIOSScreen::deliverUpdateRequests() const
+         return;
+     }
+ 
+-    QList<QWindow*> windows = QGuiApplication::allWindows();
+-    for (int i = 0; i < windows.size(); ++i) {
+-        QWindow *window = windows.at(i);
+-        if (platformScreenForWindow(window) != this)
+-            continue;
++    const QPointer<QScreen> alive = screen();
++    QList<QPointer<QWindow>> windows;
++    const auto allWindows = QGuiApplication::allWindows();
++    windows.reserve(allWindows.size());
++    for (QWindow *window : allWindows)
++        windows.append(window);
+ 
+-        QPlatformWindow *platformWindow = window->handle();
+-        if (!platformWindow)
++    for (const auto &window : std::as_const(windows)) {
++        if (!window || platformScreenForWindow(window) != this)
+             continue;
+ 
+-        if (!platformWindow->hasPendingUpdateRequest())
++        QPlatformWindow *platformWindow = window->handle();
++        if (!platformWindow || !platformWindow->hasPendingUpdateRequest())
+             continue;
+ 
+         platformWindow->deliverUpdateRequest();
++        if (!alive)
++            return;
+ 
+-        // Another update request was triggered, keep the display link running
+-        if (platformWindow->hasPendingUpdateRequest())
+-            pauseUpdates = false;
++        pauseUpdates = false;
+     }
+ 
+-    // Pause the display link if there are no pending update requests
+-    m_displayLink.paused = pauseUpdates;
++    // Keep the display link running for a moment after the last update, so
++    // that a scroll or an animation doesn't lose a frame, and the high frame
++    // rate, on every gap between two updates.
++    static constexpr int kIdleTicksBeforePause = 12;
++    m_idleTicks = pauseUpdates ? m_idleTicks + 1 : 0;
++    if (m_idleTicks > kIdleTicksBeforePause) {
++        m_idleTicks = 0;
++        m_displayLink.paused = YES;
++    }
+ }
+ 
+ QRect QIOSScreen::geometry() const
+diff --git a/src/plugins/platforms/ios/quiview.mm b/src/plugins/platforms/ios/quiview.mm
+index 5f6976b..80a9cd6 100644
+--- a/src/plugins/platforms/ios/quiview.mm
++++ b/src/plugins/platforms/ios/quiview.mm
+@@ -5,6 +5,7 @@
+ #include "quiview.h"
+ 
+ #include "qiosglobal.h"
++#include "qiosbackingstore.h"
+ #include "qiosintegration.h"
+ #include "qiosviewcontroller.h"
+ #include "qiostextresponder.h"
+@@ -389,6 +390,9 @@ inline ulong getTimeStamp(UIEvent *event)
+     QIOSIntegration *iosIntegration = QIOSIntegration::instance();
+     const ulong timeStamp = getTimeStamp(event);
+ 
++    if (lcQpaFrames().isDebugEnabled())
++        QIOSFrameStats::touchReceived();
++
+ #if QT_CONFIG(tabletevent)
+     if (m_activePencilTouch && [touches containsObject:m_activePencilTouch]) {
+         NSArray<UITouch *> *cTouches = [event coalescedTouchesForTouch:m_activePencilTouch];
+@@ -432,8 +436,8 @@ inline ulong getTimeStamp(UIEvent *event)
+             // as we already have the QWindow positioned at the right place, we can
+             // just map from the local view position to global coordinates.
+             // tvOS: all touches start at the center of the screen and move from there.
+-            QPoint localViewPosition = QPointF::fromCGPoint([uiTouch locationInView:self]).toPoint();
+-            QPoint globalScreenPosition = self.platformWindow->mapToGlobal(localViewPosition);
++            QPointF localViewPosition = QPointF::fromCGPoint([uiTouch locationInView:self]);
++            QPointF globalScreenPosition = self.platformWindow->mapToGlobalF(localViewPosition);
+ 
+             touchPoint.area = QRectF(globalScreenPosition, QSize(0, 0));
+             touchPoint.pressure = [self pressureForTouch:uiTouch];
+@@ -939,11 +943,29 @@ inline ulong getTimeStamp(UIEvent *event)
+ @end
+ 
+ #if QT_CONFIG(metal)
++@interface QUIMetalLayer : CAMetalLayer
++@end
++
++@implementation QUIMetalLayer
++
++- (id<CAMetalDrawable>)nextDrawable
++{
++    if (!lcQpaFrames().isDebugEnabled())
++        return [super nextDrawable];
++
++    const auto started = QIOSFrameStats::now();
++    const auto result = [super nextDrawable];
++    QIOSFrameStats::drawableAcquired(started);
++    return result;
++}
++
++@end
++
+ @implementation QUIMetalView
+ 
+ + (Class)layerClass
+ {
+-    return [CAMetalLayer class];
++    return [QUIMetalLayer class];
+ }
+ 
+ @end
+diff --git a/src/widgets/kernel/qwidgetrepaintmanager.cpp b/src/widgets/kernel/qwidgetrepaintmanager.cpp
+index 0ef3db4..3959bdb 100644
+--- a/src/widgets/kernel/qwidgetrepaintmanager.cpp
++++ b/src/widgets/kernel/qwidgetrepaintmanager.cpp
+@@ -382,7 +382,7 @@ void QWidgetRepaintManager::sendUpdateRequest(QWidget *widget, UpdateTime update
+         // normal backingstore sync machinery.
+         if (!widget->d_func()->shouldPaintOnScreen())
+             updateRequestSent = true;
+-#ifdef Q_OS_MACOS
++#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+         // Pace backingstore updates by the platform update request
+         // mechanism (CVDisplayLink), so that frame production is
+         // phase-locked to the display. A posted event ticks on the
+diff --git a/src/widgets/kernel/qwidgetwindow.cpp b/src/widgets/kernel/qwidgetwindow.cpp
+index 925ec8f..8a347b3 100644
+--- a/src/widgets/kernel/qwidgetwindow.cpp
++++ b/src/widgets/kernel/qwidgetwindow.cpp
+@@ -384,7 +384,7 @@ bool QWidgetWindow::event(QEvent *event)
+         break;
+ 
+     case QEvent::UpdateRequest:
+-#ifdef Q_OS_MACOS
++#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+         // Update requests routed through the platform window (display
+         // link paced) arrive here instead of at the QWidget. Sync the
+         // dirty state the repaint manager has tracked already, do not

@@ -1,5 +1,6 @@
 #include "tele/tele_invisible_stories.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "data/data_message_reaction_id.h"
@@ -10,6 +11,7 @@
 #include "main/main_session.h"
 #include "storage/details/storage_file_utilities.h"
 #include "storage/storage_account.h"
+#include "tele/tele_calls.h"
 #include "tele/tele_ghost.h"
 #include "tele/tele_lowercase.h"
 #include "tele/tele_options.h"
@@ -259,7 +261,14 @@ bool LiveStoryAllowed(
 		Window::SessionController *controller,
 		not_null<Data::Story*> story,
 		Fn<void()> open) {
-	if (!HiddenLive(story)) {
+	if (::Platform::IsIOS() && story->call()) {
+		if (viewerShow) {
+			viewerShow->showToast(CallsUnavailableText());
+		} else {
+			Ui::Toast::Show(CallsUnavailableText());
+		}
+		return false;
+	} else if (!HiddenLive(story)) {
 		return true;
 	}
 	const auto show = ConfirmShow(viewerShow, controller);
@@ -290,11 +299,14 @@ bool SkipLiveStory(
 		std::shared_ptr<Ui::Show> show,
 		Fn<bool()> jump,
 		Fn<void()> close) {
-	if (!story || !HiddenLive(story)) {
+	const auto unavailable = ::Platform::IsIOS() && story && story->call();
+	if (!story || (!unavailable && !HiddenLive(story))) {
 		return false;
 	}
-	const auto text = Lower(
-		u"Live story skipped: watching it shows you to its author."_q);
+	const auto text = unavailable
+		? CallsUnavailableText()
+		: Lower(
+			u"Live story skipped: watching it shows you to its author."_q);
 	if (jump()) {
 		show->showToast(text);
 	} else {

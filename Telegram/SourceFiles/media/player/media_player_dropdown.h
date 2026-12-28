@@ -39,6 +39,7 @@ public:
 	QMargins getMargin() const;
 
 	void hideFast();
+	void toggleByTap();
 
 protected:
 	void paintEvent(QPaintEvent *e) override;

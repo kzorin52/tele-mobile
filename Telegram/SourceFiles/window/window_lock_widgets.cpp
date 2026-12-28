@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
 
+#include "tele/mobile/mobile_texts.h"
 #include "styles/style_layers.h"
 #include "styles/style_passcode_box.h"
 #include "styles/style_window_lock_widgets.h"
@@ -166,6 +167,8 @@ void PasscodeLockWidget::setupSystemUnlockInfo() {
 	};
 	auto text = Platform::IsWindows()
 		? tr::lng_passcode_winhello()
+		: Platform::IsIOS()
+		? Tele::Mobile::FaceIdAfterPasscode()
 		: macos();
 	const auto info = Ui::CreateChild<Ui::FlatLabel>(
 		this,
@@ -201,7 +204,8 @@ void PasscodeLockWidget::setupSystemUnlock() {
 		using namespace base;
 		_systemUnlockAllowed.value(
 		) | rpl::on_next([=](SystemUnlockType type) {
-			const auto icon = (type == SystemUnlockType::Biometrics)
+			const auto icon = (type == SystemUnlockType::Biometrics
+				&& !::Platform::IsIOS())
 				? &st::passcodeSystemTouchID
 				: (type == SystemUnlockType::Companion)
 				? &st::passcodeSystemAppleWatch

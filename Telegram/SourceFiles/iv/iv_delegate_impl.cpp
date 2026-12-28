@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "iv/iv_delegate_impl.h"
 
+#include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "mainwindow.h"
@@ -47,6 +48,9 @@ namespace {
 } // namespace
 
 QRect DelegateImpl::ivGeometry(not_null<Ui::RpWindow*> window) const {
+	if constexpr (Platform::IsIOS()) {
+		return qApp->primaryScreen()->geometry();
+	}
 	const auto saved = Core::App().settings().ivPosition();
 	const auto adjusted = Core::AdjustToScale(saved, u"IV"_q);
 	const auto initial = DefaultPosition();
@@ -59,7 +63,7 @@ QRect DelegateImpl::ivGeometry(not_null<Ui::RpWindow*> window) const {
 }
 
 void DelegateImpl::ivSaveGeometry(not_null<Ui::RpWindow*> window) {
-	if (!window->windowHandle()) {
+	if (Platform::IsIOS() || !window->windowHandle()) {
 		return;
 	}
 	const auto state = window->windowHandle()->windowState();

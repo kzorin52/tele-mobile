@@ -139,6 +139,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_username_aliases.h"
 #include "tele/tele_options.h"
 #include "tele/tele_upload_edit.h"
+#include "tele/mobile/touch_voice.h"
 #include "support/support_helper.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/choose_send_as.h"
@@ -3486,7 +3487,8 @@ void ComposeControls::initKeyHandler() {
 			const auto isUp = (k->key() == Qt::Key_Up);
 			const auto isDown = (k->key() == Qt::Key_Down);
 			if (isUp || isDown) {
-				if (Platform::IsMac() && !MacCmdReplyImmediately.value()) {
+				if ((Platform::IsMac() || Platform::IsIOS())
+					&& !MacCmdReplyImmediately.value()) {
 					// Cmd + Up is used instead of Home.
 					if ((isUp && (!_field->textCursor().atStart()))
 						// Cmd + Down is used instead of End.
@@ -5037,7 +5039,8 @@ void ComposeControls::initVoiceRecordBar() {
 		case Ui::SendButton::Type::Record:
 			_show->showToast((_recordAvailability == both && !textOnly)
 				? tr::lng_record_voice_tip(tr::now)
-				: tr::lng_record_hold_tip(tr::now));
+				: Tele::Mobile::VoiceHoldTip(
+					tr::lng_record_hold_tip(tr::now)));
 			break;
 		case Ui::SendButton::Type::Round:
 			_show->showToast(tr::lng_record_video_tip(tr::now));

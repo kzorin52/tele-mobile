@@ -66,6 +66,7 @@ namespace {
 	result.phone = object.value(u"phone"_q).toString();
 	result.about = object.value(u"about"_q).toString();
 	result.avatar = ResolvePath(base, object.value(u"avatar"_q).toString());
+	result.story = ResolvePath(base, object.value(u"story"_q).toString());
 	result.status = object.value(u"status"_q).toString();
 	result.members = Strings(object.value(u"members"_q));
 	result.color = object.value(u"color"_q).toInt(-1);
@@ -100,7 +101,9 @@ namespace {
 	return result;
 }
 
-[[nodiscard]] ScenarioMessage ParseMessage(const QJsonValue &value) {
+[[nodiscard]] ScenarioMessage ParseMessage(
+		const QJsonValue &value,
+		const QDir &base) {
 	auto result = ScenarioMessage();
 	if (value.isString()) {
 		result.text = value.toString();
@@ -112,6 +115,8 @@ namespace {
 	result.text = object.value(u"text"_q).toString();
 	result.time = object.value(u"time"_q).toVariant().toString();
 	result.reply = object.value(u"reply"_q).toString();
+	result.media = ResolvePath(base, object.value(u"media"_q).toString());
+	result.duration = object.value(u"duration"_q).toInt(0);
 	result.reactions = ParseReactions(object.value(u"reactions"_q));
 	result.views = object.value(u"views"_q).toInt(-1);
 	result.out = object.value(u"out"_q).toBool()
@@ -332,7 +337,7 @@ std::optional<Scenario> LoadScenario(const QString &path, QString *error) {
 		chat.muted = object.value(u"muted"_q).toBool();
 		chat.outboxRead = object.value(u"outboxRead"_q).toBool(true);
 		for (const auto &message : object.value(u"messages"_q).toArray()) {
-			chat.messages.push_back(ParseMessage(message));
+			chat.messages.push_back(ParseMessage(message, base));
 		}
 		result.chats.push_back(std::move(chat));
 	}

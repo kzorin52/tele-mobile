@@ -90,6 +90,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_text_drop.h"
 #include "window/window_top_bar_wrap.h"
 #include "tele/secret/secret_chats.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_changelog_chat.h"
 
 #include "styles/style_chat.h"
@@ -3415,7 +3416,7 @@ void MainWidget::updateWindowAdaptiveLayout() {
 		//}
 		auto minimalNormalWidth = st::columnMinimalWidthLeft
 			+ st::columnMinimalWidthMain;
-		if (chatWidth >= minimalNormalWidth) {
+		if (chatWidth >= minimalNormalWidth && !Tele::Mobile::Enabled()) {
 			// Switch layout back to normal in a wide enough window.
 			layout.windowLayout = Window::Adaptive::WindowLayout::Normal;
 			layout.dialogsWidth = st::columnMinimalWidthLeft;

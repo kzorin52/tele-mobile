@@ -1,0 +1,9 @@
+using "ui/basic.style";
+
+mobileTouchTarget: 44px;
+mobileVoiceCancelSlide: 110px;
+mobileKeyboardMinimum: 120px;
+mobileTextHandleBall: 12px;
+mobileTextHandleLine: 2px;
+mobileTextBarPadding: 14px;
+mobileTextBarSkip: 8px;

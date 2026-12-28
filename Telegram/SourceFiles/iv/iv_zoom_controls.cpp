@@ -197,7 +197,7 @@ void ZoomMenuAction::paintEvent(QPaintEvent *event) {
 }
 
 QString ZoomMenuAction::tooltipText() const {
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 	return tr::lng_iv_zoom_tooltip_cmd(tr::now);
 #else
 	return tr::lng_iv_zoom_tooltip_ctrl(tr::now);

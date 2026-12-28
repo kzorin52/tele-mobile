@@ -50,7 +50,7 @@ constexpr auto kUsername = "teleAppSupportBot";
 #elif defined Q_OS_MAC
 	const auto version = QOperatingSystemVersion::current();
 	return {
-		u"macos"_q,
+		Platform::IsIOS() ? u"ios"_q : u"macos"_q,
 		u"%1.%2"_q.arg(version.majorVersion()).arg(version.minorVersion()),
 	};
 #else

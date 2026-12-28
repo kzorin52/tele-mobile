@@ -41,6 +41,7 @@ private:
 	void forwardKeyEvent(not_null<QKeyEvent*> e);
 
 	void start();
+	void updateContentGeometry();
 
 	const base::unique_qptr<Ui::RpWidget> _content;
 	Fn<void()> _shown;

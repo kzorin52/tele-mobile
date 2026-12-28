@@ -14,11 +14,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio.h"
 #include "media/media_common.h"
 
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 #include "media/streaming/media_streaming_native_frame_mac.h"
 
 #include <CoreVideo/CoreVideo.h>
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 
 namespace Media {
 namespace Streaming {
@@ -479,7 +479,7 @@ void VideoTrackObject::rasterizeFrame(not_null<Frame*> frame) {
 	frame->format = FrameFormat::None;
 	frame->nativeFrame = NativeFrame();
 	if (frame->decoded->hw_frames_ctx) {
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 		const auto hwFormat = frame->decoded->format;
 		const auto wantARGB = requireARGB32();
 		const auto isVT = (hwFormat == AV_PIX_FMT_VIDEOTOOLBOX);
@@ -512,7 +512,7 @@ void VideoTrackObject::rasterizeFrame(not_null<Frame*> frame) {
 				}
 				return;
 		}
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 		if (!frame->transferred) {
 			frame->transferred = FFmpeg::MakeFramePointer();
 		}
@@ -1337,10 +1337,10 @@ QImage VideoTrack::frameImage(
 		if (frame->format == FrameFormat::YUV420
 			|| frame->format == FrameFormat::NV12) {
 			frame->original = ConvertToARGB32(frame->format, frame->yuv);
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 		} else if (frame->format == FrameFormat::NativeTexture) {
 			frame->original = ConvertNativeFrameToARGB32(frame->nativeFrame);
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 		}
 	}
 	if (GoodForRequest(
@@ -1383,10 +1383,10 @@ QImage VideoTrack::currentFrameImage() {
 		if (frame->format == FrameFormat::YUV420
 			|| frame->format == FrameFormat::NV12) {
 			frame->original = ConvertToARGB32(frame->format, frame->yuv);
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 		} else if (frame->format == FrameFormat::NativeTexture) {
 			frame->original = ConvertNativeFrameToARGB32(frame->nativeFrame);
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 		}
 	}
 	return frame->original;

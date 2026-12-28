@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>tele</string>
+	<key>CFBundleExecutable</key>
+	<string>@output_name@</string>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
+	<key>CFBundleIdentifier</key>
+	<string>@bundle_identifier_plist@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>@output_name@</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@desktop_app_version_string@</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>@ios_supported_platform@</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>@bundle_identifier_plist@</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tg</string>
+				<string>tonsite</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>@desktop_app_version_string@</string>
+	<key>DTPlatformName</key>
+	<string>@ios_platform_name@</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.social-networking</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>MinimumOSVersion</key>
+	<string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Tele uses the camera so that you can take photos and record videos to send.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Tele uses Face ID to unlock the app when you lock it with a passcode.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Tele uses the local network to reach a proxy server that runs in your network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Tele uses your location so that you can send it to your chats.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Tele uses the microphone so that you can record voice and video messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Tele saves photos and videos from your chats to your library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Tele uses your library so that you can send photos and videos.</string>
+	<key>QtRunLoopIntegrationStackSize</key>
+	<integer>8388608</integer>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

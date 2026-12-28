@@ -1,0 +1,37 @@
+diff --git a/src/plugins/platforms/ios/qiosclipboard.mm b/src/plugins/platforms/ios/qiosclipboard.mm
+index 6bb78893..f03c1cd0 100644
+--- a/src/plugins/platforms/ios/qiosclipboard.mm
++++ b/src/plugins/platforms/ios/qiosclipboard.mm
+@@ -78,6 +78,8 @@
+ 
+ QT_BEGIN_NAMESPACE
+ 
++using namespace Qt::StringLiterals;
++
+ class QIOSMimeData : public QMimeData {
+ public:
+     QIOSMimeData() : QMimeData() { }
+@@ -168,9 +170,9 @@ void QIOSClipboard::setMimeData(QMimeData *mimeData, QClipboard::Mode mode)
+                 continue;
+ 
+             QVariant mimeDataAsVariant;
+-            if (mimeData->hasImage()) {
++            if (mimeType == "application/x-qt-image"_L1) {
+                 mimeDataAsVariant = mimeData->imageData();
+-            } else if (mimeData->hasUrls()) {
++            } else if (mimeType == "text/uri-list"_L1) {
+                 const auto urls = mimeData->urls();
+                 QVariantList urlList;
+                 urlList.reserve(urls.size());
+@@ -181,7 +183,10 @@ void QIOSClipboard::setMimeData(QMimeData *mimeData, QClipboard::Mode mode)
+                 mimeDataAsVariant = QVariant(mimeData->data(mimeType));
+             }
+ 
+-            QByteArray byteArray = converter->convertFromMime(mimeType, mimeDataAsVariant, uti).constFirst();
++            const auto dataList = converter->convertFromMime(mimeType, mimeDataAsVariant, uti);
++            if (dataList.isEmpty())
++                continue;
++            const QByteArray &byteArray = dataList.constFirst();
+             NSData *nsData = [NSData dataWithBytes:byteArray.constData() length:byteArray.size()];
+             [pbItem setValue:nsData forKey:uti.toNSString()];
+             break;

@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/dropdown_menu.h"
 #include "ui/widgets/shadow.h"
 #include "ui/cached_round_corners.h"
+#include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_media_player.h"
@@ -340,6 +342,12 @@ Dropdown::Dropdown(QWidget *parent)
 	}, lifetime());
 
 	hide();
+	if (Ui::PhoneMode()) {
+		Ui::CloseByOutsideTap(this, [=] {
+			otherLeave();
+			return true;
+		});
+	}
 	auto margin = getMargin();
 	resize(margin.left() + st::mediaPlayerVolumeSize.width() + margin.right(), margin.top() + st::mediaPlayerVolumeSize.height() + margin.bottom());
 }
@@ -367,6 +375,14 @@ void Dropdown::hideFast() {
 		_hiding = false;
 		_a_appearance.stop();
 		hidingFinished();
+	}
+}
+
+void Dropdown::toggleByTap() {
+	if (isHidden() || _hiding) {
+		otherEnter();
+	} else {
+		otherLeave();
 	}
 }
 
@@ -408,6 +424,9 @@ void Dropdown::paintEvent(QPaintEvent *e) {
 }
 
 void Dropdown::enterEventHook(QEnterEvent *e) {
+	if (Ui::PhoneMode()) {
+		return RpWidget::enterEventHook(e);
+	}
 	_hideTimer.cancel();
 	if (_a_appearance.animating()) {
 		startShow();
@@ -418,6 +437,9 @@ void Dropdown::enterEventHook(QEnterEvent *e) {
 }
 
 void Dropdown::leaveEventHook(QEvent *e) {
+	if (Ui::PhoneMode()) {
+		return RpWidget::leaveEventHook(e);
+	}
 	_showTimer.cancel();
 	if (_a_appearance.animating()) {
 		startHide();
@@ -492,7 +514,9 @@ void Dropdown::hidingFinished() {
 }
 
 bool Dropdown::eventFilter(QObject *obj, QEvent *e) {
-	if (e->type() == QEvent::Enter) {
+	if (Ui::PhoneMode()) {
+		return false;
+	} else if (e->type() == QEvent::Enter) {
 		otherEnter();
 	} else if (e->type() == QEvent::Leave) {
 		otherLeave();
@@ -515,8 +539,9 @@ WithDropdownController::WithDropdownController(
 , _menuOverCallback(std::move(menuOverCallback)) {
 	button->events(
 	) | rpl::filter([=](not_null<QEvent*> e) {
-		return (e->type() == QEvent::Enter)
-			|| (e->type() == QEvent::Leave);
+		return !Ui::PhoneMode()
+			&& ((e->type() == QEvent::Enter)
+				|| (e->type() == QEvent::Leave));
 	}) | rpl::on_next([=](not_null<QEvent*> e) {
 		_overButton = (e->type() == QEvent::Enter);
 		if (_overButton) {
@@ -771,7 +796,10 @@ SpeedController::SpeedController(
 	button->setClickedCallback([=] {
 		if (base::take(_speedBoostConsumedClick)) {
 			return;
-		} else if (_lookup && !_lookupQuality && !_changeQuality) {
+		} else if (_lookup
+			&& !_lookupQuality
+			&& !_changeQuality
+			&& !Ui::PhoneMode()) {
 			toggleDefault();
 			save();
 			if (const auto current = menu()) {

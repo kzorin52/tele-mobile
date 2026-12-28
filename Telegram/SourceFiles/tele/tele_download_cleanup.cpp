@@ -1,5 +1,6 @@
 #include "tele/tele_download_cleanup.h"
 
+#include "base/platform/base_platform_info.h"
 #include "base/timer.h"
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
@@ -153,7 +154,7 @@ struct Skips {
 }
 
 [[nodiscard]] bool Enabled() {
-	return (MaxAge() > 0) || (MaxSize() > 0);
+	return !::Platform::IsIOS() && ((MaxAge() > 0) || (MaxSize() > 0));
 }
 
 [[nodiscard]] bool Inside(const QString &path, const QString &folder) {

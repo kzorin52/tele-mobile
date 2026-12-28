@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_entity.h"
 #include "ui/toast/toast.h"
+#include "ui/ui_utility.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/buttons.h"
@@ -56,6 +57,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 
+#include "tele/mobile/mobile_shell.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -692,7 +694,9 @@ void Experimental::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 }
 
 void Experimental::setInnerFocus() {
-	if (_searchField) {
+	if (_searchField
+		&& !Tele::Mobile::SkipAutoFocus(
+			Ui::InFocusChain(_searchField))) {
 		_searchField->setFocus();
 	} else {
 		setFocus();

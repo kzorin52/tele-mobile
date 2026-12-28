@@ -83,6 +83,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "payments/payments_reaction_process.h"
 #include "tgw/tgw_scroll.h"
 #include "tgw/tgw_selection.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/touch_input.h"
+#include "tele/mobile/touch_text.h"
 #include "tgw/tgw_touch.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
@@ -637,6 +640,7 @@ ListWidget::ListWidget(
 		[=] { return window()->isActiveWindow(); }) {
 	refreshPendingOrder();
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	setupTouchText();
 	setMouseTracking(true);
 	setAccessibleName(tr::lng_sr_message_list(tr::now));
 	if (const auto scroll = _delegate->listScrollArea()) {
@@ -807,7 +811,7 @@ ListWidget::ListWidget(
 
 		Core::App().settings().cornerReactionValue(
 		) | rpl::on_next([=](bool value) {
-			_useCornerReaction = value;
+			_useCornerReaction = value && !Tele::Mobile::Enabled();
 			if (!value) {
 				_reactionsManager->updateButton({});
 			}
@@ -817,7 +821,7 @@ ListWidget::ListWidget(
 	if (_replyButtonManager) {
 		Core::App().settings().cornerReplyValue(
 		) | rpl::on_next([=](bool value) {
-			_useCornerReply = value;
+			_useCornerReply = value && !Tele::Mobile::Enabled();
 			if (!value) {
 				_replyButtonManager->updateButton({});
 			}
@@ -2438,6 +2442,9 @@ void ListWidget::clearTextSelection() {
 		_selectedTextSelection = MessageSelection();
 		_selectedText = TextForMimeData();
 		Tgw::RefreshNativeCopy();
+		if (_touchText) {
+			_touchText->refresh();
+		}
 	}
 	_widgetSelection->clear();
 }
@@ -2460,6 +2467,9 @@ void ListWidget::setTextSelection(
 		: TextForMimeData();
 	repaintItem(view);
 	Tgw::RefreshNativeCopy();
+	if (_touchText) {
+		_touchText->refresh();
+	}
 	if (!_wasSelectedText && !_selectedText.empty()) {
 		_wasSelectedText = true;
 		setFocus();
@@ -4928,12 +4938,15 @@ void ListWidget::mousePressEvent(QMouseEvent *e) {
 
 void ListWidget::onTouchScrollTimer() {
 	auto nowTime = crl::now();
-	if (_touchScrollState == Ui::TouchScrollState::Acceleration && _touchWaitingAcceleration && (nowTime - _touchAccelerationTime) > 40) {
+	if (_touchScrollState == Ui::TouchScrollState::Acceleration && _touchWaitingAcceleration && (nowTime - _touchAccelerationTime) > Ui::TouchCatchDelay()) {
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		touchResetSpeed();
 	} else if (_touchScrollState == Ui::TouchScrollState::Auto || _touchScrollState == Ui::TouchScrollState::Acceleration) {
-		const auto elapsed = int(nowTime - _touchTime);
-		const auto delta = _touchSpeed * elapsed / 1000;
+		auto elapsed = int(nowTime - _touchTime);
+		auto delta = _touchSpeed * elapsed / 1000;
+		if (!Ui::TouchFlingStep(_touchSpeed, &elapsed, &delta)) {
+			return;
+		}
 		const auto consumedHorizontal = consumeScrollAction(
 			delta,
 			Qt::NoScrollPhase,
@@ -4960,7 +4973,7 @@ void ListWidget::onTouchScrollTimer() {
 				return;
 			}
 		} else {
-			_touchTime = nowTime;
+			_touchTime += elapsed;
 		}
 		touchDeaccelerate(elapsed);
 	}
@@ -5011,12 +5024,12 @@ void UpdateTouchSpeed(
 				if (!speed.isNull()) {
 					speed.setX(std::clamp(
 						(speed.x() / 4) + (newSpeedX * 3 / 4),
-						-Ui::kMaxScrollFlick,
-						+Ui::kMaxScrollFlick));
+						-Ui::TouchFlickLimit(),
+						+Ui::TouchFlickLimit()));
 					speed.setY(std::clamp(
 						(speed.y() / 4) + (newSpeedY * 3 / 4),
-						-Ui::kMaxScrollFlick,
-						+Ui::kMaxScrollFlick));
+						-Ui::TouchFlickLimit(),
+						+Ui::TouchFlickLimit()));
 				} else {
 					speed = QPoint(newSpeedX, newSpeedY);
 				}
@@ -5045,6 +5058,10 @@ void ListWidget::touchResetSpeed() {
 }
 
 void ListWidget::touchDeaccelerate(int32 elapsed) {
+	if (Tele::Mobile::Enabled()) {
+		_touchSpeed = Ui::TouchDecelerated(_touchSpeed, elapsed);
+		return;
+	}
 	int32 x = _touchSpeed.x();
 	int32 y = _touchSpeed.y();
 	_touchSpeed.setX((x == 0)
@@ -5059,13 +5076,33 @@ void ListWidget::touchDeaccelerate(int32 elapsed) {
 		: std::min(0, y + elapsed));
 }
 
+bool ListWidget::startTouchSeek() {
+	const auto delta = _touchPos - _touchStart;
+	if (!Tele::Mobile::Enabled()
+		|| std::abs(delta.x()) <= std::abs(delta.y())) {
+		return false;
+	}
+	mouseActionUpdate(_touchStart);
+	const auto link = ClickHandler::getActive();
+	if (!dynamic_cast<VoiceSeekClickHandler*>(link.get())) {
+		return false;
+	}
+	_touchSeek = true;
+	mouseActionStart(_touchStart, Qt::LeftButton, true);
+	mouseActionUpdate(_touchPos);
+	return true;
+}
+
 void ListWidget::touchEvent(QTouchEvent *e) {
 	const auto bridge = Tgw::TouchBridge();
 	if (e->type() == QEvent::TouchCancel) { // cancel
-		if (!_touchInProgress) return;
+		if (!_touchInProgress) {
+			_touchMaybeSelecting = false;
+			return;
+		}
 		_touchInProgress = false;
 		_touchSelectTimer.cancel();
-		_touchScroll = _touchSelect = false;
+		_touchScroll = _touchSelect = _touchSeek = false;
 		_horizontalScrollLocked = false;
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		_touchScrollTimer.cancel();
@@ -5111,7 +5148,7 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 				_touchSelectTimer.callOnce(QApplication::startDragTime());
 			}
 		}
-		_touchSelect = false;
+		_touchSelect = _touchSeek = false;
 		_touchStart = _touchPrevPos = _touchPos;
 	} break;
 
@@ -5120,12 +5157,15 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 		const auto widget = _widgetTouch->update(_touchPos);
 		if (widget == false) {
 			return;
-		} else if (_touchSelect) {
+		} else if (_touchSelect || _touchSeek) {
 			mouseActionUpdate(_touchPos);
 		} else if (!_touchScroll
 			&& widget.value_or((_touchPos - _touchStart).manhattanLength()
 				>= QApplication::startDragDistance())) {
 			_touchSelectTimer.cancel();
+			if (startTouchSeek()) {
+				return;
+			}
 			_touchMaybeSelecting = false;
 			_touchScroll = true;
 			sendingLandingUserScroll();
@@ -5147,6 +5187,7 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 
 	case QEvent::TouchEnd: {
 		if (!_touchInProgress) {
+			_touchMaybeSelecting = false;
 			return;
 		}
 		_touchInProgress = false;
@@ -5155,7 +5196,9 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			< QApplication::startDragDistance();
 		const auto widget = _widgetTouch->end(_touchPos);
 		_touchScroll = widget.value_or(_touchScroll);
-		if (_touchSelect) {
+		if (base::take(_touchSeek)) {
+			mouseActionFinish(_touchPos, Qt::LeftButton);
+		} else if (_touchSelect) {
 			if (notMoved || _touchMaybeSelecting.current()) {
 				mouseActionFinish(_touchPos, Qt::RightButton);
 				auto contextMenu = QContextMenuEvent(
@@ -5173,7 +5216,10 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			if (_touchScrollState == Ui::TouchScrollState::Manual) {
 				_touchScrollState = Ui::TouchScrollState::Auto;
 				_touchPrevPosValid = false;
-				_touchScrollTimer.callEach(15);
+				_touchSpeed = Ui::TouchReleaseSpeed(
+					_touchSpeed,
+					_touchSpeedTime);
+				_touchScrollTimer.start();
 				_touchTime = crl::now();
 			} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 				_touchScrollState = Ui::TouchScrollState::Manual;
@@ -5188,7 +5234,12 @@ void ListWidget::touchEvent(QTouchEvent *e) {
 			}
 		} else if (notMoved && !widget) { // One short tap is like left mouse click.
 			mouseActionStart(_touchPos, Qt::LeftButton, true);
+			const auto dismiss = Tele::Mobile::Enabled()
+				&& !ClickHandler::getPressed();
 			mouseActionFinish(_touchPos, Qt::LeftButton);
+			if (dismiss) {
+				Tele::Mobile::DismissInput();
+			}
 		}
 		if (weak) {
 			_touchSelectTimer.cancel();
@@ -5344,8 +5395,89 @@ void ListWidget::updateDragSelection() {
 	updateDragSelection(fromView, fromState, tillView, tillState);
 }
 
+void ListWidget::setupTouchText() {
+	_touchText = Tele::Mobile::TextSelector::Create({
+		.list = this,
+		.view = [=]() -> Element* {
+			return _selectedTextItem
+				? viewForItem(_selectedTextItem)
+				: nullptr;
+		},
+		.selection = [=]() -> const MessageSelection& {
+			return _selectedTextSelection;
+		},
+		.origin = [=](not_null<const Element*> view) {
+			return -mapPointToItem(QPoint(), view);
+		},
+		.visible = [=] { return std::pair(_visibleTop, _visibleBottom); },
+		.set = [=](not_null<Element*> view, MessageSelection selection) {
+			setTextSelection(view, selection);
+			_wasSelectedText = false;
+		},
+		.start = [=](not_null<Element*> view, const TextState &anchor) {
+			_mouseActive = true;
+			_pressWasInactive = false;
+			_mouseAction = MouseAction::Selecting;
+			_mouseSelectType = TextSelectType::Letters;
+			_pressState = MouseState(
+				view->data()->fullId(),
+				view->height(),
+				QPoint(),
+				PointState::Inside);
+			_mouseTextAnchor = anchor;
+		},
+		.update = [=](QPoint global) {
+			const auto bridge = Tgw::TouchBridge();
+			mouseActionUpdate(global);
+		},
+		.finish = [=](QPoint global) {
+			const auto bridge = Tgw::TouchBridge();
+			mouseActionFinish(global, Qt::LeftButton);
+		},
+		.canCopy = [=] { return !hasCopyRestrictionForSelected(); },
+		.copy = [=] {
+			copySelectedText();
+			clearTextSelection();
+		},
+		.menu = [=](QPoint global) {
+			_mouseActive = true;
+			Tele::Mobile::ShowHoldMenu(this, global, [=](
+					not_null<QContextMenuEvent*> e) {
+				showContextMenu(e, true);
+			});
+		},
+	});
+}
+
+void ListWidget::addTouchTextAction(
+		not_null<Ui::PopupMenu*> menu,
+		not_null<HistoryItem*> item) {
+	const auto view = viewForItem(item);
+	if (!_touchText
+		|| !view
+		|| hasSelectedItems()
+		|| hasSelectedText()
+		|| hasCopyRestriction(item)) {
+		return;
+	}
+	const auto itemId = item->fullId();
+	_touchText->addAction(menu, view, [=]() -> Element* {
+		const auto item = session().data().message(itemId);
+		return item ? viewForItem(item) : nullptr;
+	}, _mousePosition);
+}
+
 void ListWidget::onTouchSelect() {
 	const auto bridge = Tgw::TouchBridge();
+	if (Tele::Mobile::Enabled()) {
+		_touchInProgress = false;
+		_mouseActive = true;
+		Tele::Mobile::ShowHoldMenu(this, _touchPos, [=](
+				not_null<QContextMenuEvent*> e) {
+			showContextMenu(e, true);
+		});
+		return;
+	}
 	_touchSelect = true;
 	_touchMaybeSelecting = true;
 	mouseActionStart(_touchPos, Qt::LeftButton, true);

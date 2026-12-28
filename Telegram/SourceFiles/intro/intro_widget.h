@@ -196,6 +196,7 @@ private:
 	details::Data _data;
 
 	Ui::Animations::Simple _coverShownAnimation;
+	int _phoneScroll = 0;
 	int _nextTopFrom = 0;
 	int _controlsTopFrom = 0;
 

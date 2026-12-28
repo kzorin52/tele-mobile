@@ -23,25 +23,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_widgets.h"
 
 namespace Ui::KeysLegend {
+namespace {
+
+constexpr auto kAppleKeys = Platform::IsMac() || Platform::IsIOS();
+
+} // namespace
 
 QString CtrlKey() {
-	return Platform::IsMac() ? QString(QChar(0x2318)) : u"Ctrl"_q;
+	return kAppleKeys ? QString(QChar(0x2318)) : u"Ctrl"_q;
 }
 
 QString ControlKey() {
-	return Platform::IsMac() ? QString(QChar(0x2303)) : u"Ctrl"_q;
+	return kAppleKeys ? QString(QChar(0x2303)) : u"Ctrl"_q;
 }
 
 QString ShiftKey() {
-	return Platform::IsMac() ? QString(QChar(0x21E7)) : u"Shift"_q;
+	return kAppleKeys ? QString(QChar(0x21E7)) : u"Shift"_q;
 }
 
 QString AltKey() {
-	return Platform::IsMac() ? QString(QChar(0x2325)) : u"Alt"_q;
+	return kAppleKeys ? QString(QChar(0x2325)) : u"Alt"_q;
 }
 
 QString DeleteKey() {
-	return Platform::IsMac() ? QString(QChar(0x232B)) : u"Del"_q;
+	return kAppleKeys ? QString(QChar(0x232B)) : u"Del"_q;
 }
 
 QString EscKey() {

@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mainwidget.h"
 #include "storage/file_download.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_avatar_shape.h"
 #include "tele/tele_search_translit.h"
 #include "tele/tele_username_aliases.h"
@@ -358,7 +359,7 @@ void PeerListBox::paintEvent(QPaintEvent *e) {
 }
 
 void PeerListBox::setInnerFocus() {
-	if (!_select || !_select->toggled()) {
+	if (Tele::Mobile::Enabled() || !_select || !_select->toggled()) {
 		content()->setFocus();
 	} else {
 		_select->entity()->setInnerFocus();

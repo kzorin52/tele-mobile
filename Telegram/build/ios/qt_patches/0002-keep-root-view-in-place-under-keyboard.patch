@@ -1,0 +1,13 @@
+diff --git a/src/plugins/platforms/ios/qiosinputcontext.mm b/src/plugins/platforms/ios/qiosinputcontext.mm
+index 6d96bf08..f416e017 100644
+--- a/src/plugins/platforms/ios/qiosinputcontext.mm
++++ b/src/plugins/platforms/ios/qiosinputcontext.mm
+@@ -440,7 +440,7 @@ UIView *QIOSInputContext::scrollableRootView()
+ 
+ void QIOSInputContext::scrollToCursor()
+ {
+-#if !defined(Q_OS_VISIONOS)
++#if !defined(Q_OS_IOS)
+     if (!isQtApplication())
+         return;
+ 

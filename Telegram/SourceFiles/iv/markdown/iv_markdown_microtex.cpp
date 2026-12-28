@@ -24,11 +24,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <mutex>
 #include <utility>
 
-#ifndef Q_OS_MACOS
+#ifndef Q_OS_DARWIN
 void InitIvMarkdownFormulaFontsResource() {
 	Q_INIT_RESOURCE(tmath_fonts);
 }
-#endif // !Q_OS_MACOS
+#endif // !Q_OS_DARWIN
 
 namespace Iv::Markdown {
 namespace {
@@ -78,11 +78,11 @@ struct ParsedMicrotexFormula {
 
 void RegisterFormulaFonts() {
 	std::call_once(FormulaFontsOnce, [] {
-#ifdef Q_OS_MACOS // Use resources from the .app bundle on macOS.
+#ifdef Q_OS_DARWIN // Use resources from the .app bundle on macOS.
 		base::RegisterBundledResources(u"external_tmath.rcc"_q);
-#else // Q_OS_MACOS
+#else // Q_OS_DARWIN
 		InitIvMarkdownFormulaFontsResource();
-#endif // Q_OS_MACOS
+#endif // Q_OS_DARWIN
 	});
 }
 

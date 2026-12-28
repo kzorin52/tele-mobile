@@ -21,6 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/shadow.h"
 #include "ui/cached_round_corners.h"
+#include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_info.h"
@@ -48,6 +50,15 @@ Panel::Panel(
 , _scroll(this, st::mediaPlayerScroll) {
 	hide();
 	updateSize();
+	if (Ui::PhoneMode()) {
+		Ui::CloseByOutsideTap(this, [=] {
+			if (preventAutoHide()) {
+				return false;
+			}
+			hideFromOther();
+			return true;
+		});
+	}
 }
 
 bool Panel::overlaps(const QRect &globalRect) {
@@ -171,7 +182,7 @@ void Panel::paintEvent(QPaintEvent *e) {
 }
 
 void Panel::enterEventHook(QEnterEvent *e) {
-	if (_ignoringEnterEvents || contentTooSmall()) return;
+	if (Ui::PhoneMode() || _ignoringEnterEvents || contentTooSmall()) return;
 
 	_hideTimer.cancel();
 	if (_a_appearance.animating()) {
@@ -183,7 +194,7 @@ void Panel::enterEventHook(QEnterEvent *e) {
 }
 
 void Panel::leaveEventHook(QEvent *e) {
-	if (preventAutoHide()) {
+	if (Ui::PhoneMode() || preventAutoHide()) {
 		return;
 	}
 	_showTimer.cancel();

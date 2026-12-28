@@ -9,6 +9,12 @@
 # On Windows it serves only systems without webauthn.dll (Win7/8/8.1,
 # Win10 < 1903); winhello.c is left out.
 
+if (DESKTOP_APP_IOS)
+    add_library(lib_fido2 INTERFACE)
+    add_library(tdesktop::lib_fido2 ALIAS lib_fido2)
+    return()
+endif()
+
 if (DESKTOP_APP_USE_PACKAGED)
     find_package(PkgConfig)
     if (PkgConfig_FOUND)

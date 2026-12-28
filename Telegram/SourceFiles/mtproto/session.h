@@ -156,6 +156,7 @@ public:
 	void setConnectionNotInited();
 
 	void restart();
+	void suspend();
 	void refreshOptions();
 	void stop();
 	void kill();

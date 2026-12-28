@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
+#include "tele/mobile/mobile_mode.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
 #include "media/stories/media_stories_post.h"
@@ -603,7 +604,9 @@ void ShareBox::peopleFail(const MTP::Error &error, mtpRequestId requestId) {
 }
 
 void ShareBox::setInnerFocus() {
-	if (_comment->isHidden()) {
+	if (Tele::Mobile::Enabled()) {
+		setFocus();
+	} else if (_comment->isHidden()) {
 		_select->setInnerFocus();
 	} else {
 		_comment->entity()->setFocusFast();

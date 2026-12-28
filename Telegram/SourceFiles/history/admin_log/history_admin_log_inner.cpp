@@ -60,6 +60,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "tgw/tgw_log_box.h"
 #include "tgw/tgw_selection.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/touch_text.h"
 #include "tgw/tgw_touch.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
@@ -77,6 +79,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
 
+#include "tele/mobile/mobile_texts.h"
 #include "styles/style_chat.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -2336,7 +2339,7 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					}
 				}
 				if (!lnkDocument->filepath(true).isEmpty()) {
-					_menu->addAction(Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
+					_menu->addAction(Platform::IsIOS() ? Tele::Mobile::ShowInFolderText() : Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
 						showContextInFolder(lnkDocument);
 					}, &st::menuIconShowInFolder);
 				}
@@ -3453,6 +3456,14 @@ bool InnerWidget::eventHook(QEvent *e) {
 
 void InnerWidget::onTouchSelect() {
 	const auto bridge = Tgw::TouchBridge();
+	if (Tele::Mobile::Enabled()) {
+		_touchInProgress = false;
+		Tele::Mobile::ShowHoldMenu(this, _touchPos, [=](
+				not_null<QContextMenuEvent*> e) {
+			showContextMenu(e, true);
+		});
+		return;
+	}
 	_touchSelect = true;
 	mouseActionStart(_touchPos, Qt::LeftButton);
 }
@@ -3461,13 +3472,16 @@ void InnerWidget::onTouchScrollTimer() {
 	auto nowTime = crl::now();
 	if (_touchScrollState == Ui::TouchScrollState::Acceleration
 		&& _touchWaitingAcceleration
-		&& (nowTime - _touchAccelerationTime) > 40) {
+		&& (nowTime - _touchAccelerationTime) > Ui::TouchCatchDelay()) {
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		touchResetSpeed();
 	} else if (_touchScrollState == Ui::TouchScrollState::Auto
 		|| _touchScrollState == Ui::TouchScrollState::Acceleration) {
 		int32 elapsed = int32(nowTime - _touchTime);
 		QPoint delta = _touchSpeed * elapsed / 1000;
+		if (!Ui::TouchFlingStep(_touchSpeed, &elapsed, &delta)) {
+			return;
+		}
 		bool hasScrolled = !delta.isNull();
 		if (delta.y()) {
 			Tgw::ListScroll::Input(this);
@@ -3481,7 +3495,7 @@ void InnerWidget::onTouchScrollTimer() {
 			_touchScroll = false;
 			_touchScrollTimer.cancel();
 		} else {
-			_touchTime = nowTime;
+			_touchTime += elapsed;
 		}
 		touchDeaccelerate(elapsed);
 	}
@@ -3503,6 +3517,10 @@ void InnerWidget::touchResetSpeed() {
 }
 
 void InnerWidget::touchDeaccelerate(int32 elapsed) {
+	if (Tele::Mobile::Enabled()) {
+		_touchSpeed = Ui::TouchDecelerated(_touchSpeed, elapsed);
+		return;
+	}
 	int32 x = _touchSpeed.x();
 	int32 y = _touchSpeed.y();
 	_touchSpeed.setX((x == 0)
@@ -3620,7 +3638,10 @@ void InnerWidget::touchEvent(QTouchEvent *e) {
 			if (_touchScrollState == Ui::TouchScrollState::Manual) {
 				_touchScrollState = Ui::TouchScrollState::Auto;
 				_touchPrevPosValid = false;
-				_touchScrollTimer.callEach(15);
+				_touchSpeed = Ui::TouchReleaseSpeed(
+					_touchSpeed,
+					_touchSpeedTime);
+				_touchScrollTimer.start();
 				_touchTime = crl::now();
 			} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 				_touchScrollState = Ui::TouchScrollState::Manual;

@@ -67,6 +67,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 #include "tele/scripting/tele_script_buttons.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_calls.h"
 #include "tele/tele_invisible.h"
 #include "tele/tele_lowercase.h"
@@ -544,7 +545,7 @@ bool TopBarWidget::eventFilter(QObject *obj, QEvent *e) {
 			return true;
 
 		case QEvent::Enter:
-			_membersShowAreaActive.fire(true);
+			_membersShowAreaActive.fire(!Tele::Mobile::Enabled());
 			break;
 
 		case QEvent::Leave:

@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_vault.h"
 #include "window/window_session_controller.h"
 
+#include "tele/mobile/mobile_texts.h"
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
@@ -1617,6 +1618,8 @@ void BuildManageContent(
 					systemUnlockContent,
 					(Platform::IsWindows()
 						? tr::lng_settings_use_winhello()
+						: Platform::IsIOS()
+						? Tele::Mobile::FaceIdUnlock()
 						: (type == UnlockType::Biometrics)
 						? tr::lng_settings_use_touchid()
 						: (type == UnlockType::Companion)
@@ -1625,6 +1628,8 @@ void BuildManageContent(
 					st::settingsButton,
 					{ Platform::IsWindows()
 						? &st::menuIconWinHello
+						: Platform::IsIOS()
+						? &st::menuIconSystemPwd
 						: (type == UnlockType::Biometrics)
 						? &st::menuIconTouchID
 						: (type == UnlockType::Companion)
@@ -1655,6 +1660,8 @@ void BuildManageContent(
 					systemUnlockContent,
 					(Platform::IsWindows()
 						? tr::lng_settings_use_winhello_about()
+						: Platform::IsIOS()
+						? Tele::Mobile::FaceIdUnlockAbout()
 						: (type == UnlockType::Biometrics)
 						? tr::lng_settings_use_touchid_about()
 						: (type == UnlockType::Companion)

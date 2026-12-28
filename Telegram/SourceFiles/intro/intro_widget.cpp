@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/ui_utility.h"
+#include "tele/mobile/mobile_intro.h"
 #include "window/section_widget.h"
 #include "window/window_connecting_widget.h"
 #include "window/window_controller.h"
@@ -162,6 +163,14 @@ Widget::Widget(
 	showControls();
 	getStep()->showFast();
 	setInnerFocus();
+	Tele::Mobile::SetupIntro({
+		.widget = this,
+		.scroll = &_phoneScroll,
+		.top = [=] { return getStep()->y() + getStep()->contentTop(); },
+		.relayout = [=] { resizeEvent(nullptr); },
+		.hasBack = [=] { return getStep()->hasBack(); },
+		.back = [=] { backRequested(); },
+	});
 
 	cSetPasswordRecovered(false);
 
@@ -463,7 +472,8 @@ void Widget::moveToStep(Step *step, StackAction action, Animate animate) {
 
 void Widget::appendStep(Step *step) {
 	_stepHistory.push_back(step);
-	step->setGeometry(rect());
+	step->setGeometry(
+		Tele::Mobile::IntroStepGeometry(size(), _phoneScroll));
 	step->setGoCallback([=](Step *step, StackAction action, Animate animate) {
 		if (action == StackAction::Back) {
 			backRequested();
@@ -813,7 +823,8 @@ void Widget::resizeEvent(QResizeEvent *e) {
 		return;
 	}
 	for (const auto step : _stepHistory) {
-		step->setGeometry(rect());
+		step->setGeometry(
+			Tele::Mobile::IntroStepGeometry(size(), _phoneScroll));
 	}
 
 	updateControlsGeometry();
@@ -843,7 +854,9 @@ void Widget::updateControlsGeometry() {
 	}
 	_back->moveToLeft(0, controlsTop);
 
-	auto nextTopTo = getStep()->contentTop() + st::introNextTop;
+	auto nextTopTo = getStep()->y()
+		+ getStep()->contentTop()
+		+ st::introNextTop;
 	auto nextTop = anim::interpolate(_nextTopFrom, nextTopTo, shown);
 	const auto shownAmount = _nextShownAnimation.value(_nextShown ? 1. : 0.);
 	const auto realNextTop = anim::interpolate(
@@ -852,7 +865,7 @@ void Widget::updateControlsGeometry() {
 		shownAmount);
 	_next->moveToLeft((width() - _next->width()) / 2, realNextTop);
 	getStep()->setShowAnimationClipping(shownAmount > 0
-		? QRect(0, 0, width(), realNextTop)
+		? QRect(0, 0, width(), realNextTop - getStep()->y())
 		: QRect());
 	if (_changeLanguage) {
 		_changeLanguage->moveToLeft(

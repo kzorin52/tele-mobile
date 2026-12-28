@@ -1,7 +1,9 @@
 #include "tele/scripting/tele_script_icons.h"
 
+#ifndef Q_OS_IOS
 #include "tele/scripting/tele_script_instance.h"
 #include "tele/scripting/tele_script_native.h"
+#endif // !Q_OS_IOS
 #include "styles/style_menu_icons.h"
 
 #include <QtCore/QBuffer>
@@ -273,6 +275,7 @@ constexpr auto kIconSide = 128;
 	return nullptr;
 }
 
+#ifndef Q_OS_IOS
 [[nodiscard]] bool LooksLikeSvg(const QByteArray &bytes) {
 	const auto trimmed = bytes.trimmed();
 	return trimmed.startsWith('<');
@@ -314,6 +317,7 @@ constexpr auto kIconSide = 128;
 [[nodiscard]] QString Preview(const QString &text) {
 	return (text.size() > 32) ? (text.left(32) + QChar(0x2026)) : text;
 }
+#endif // !Q_OS_IOS
 
 } // namespace
 
@@ -325,6 +329,7 @@ std::shared_ptr<const MenuIcon> ScriptIcon::painter() const {
 		: nullptr;
 }
 
+#ifndef Q_OS_IOS
 std::optional<ScriptIcon> ReadScriptIcon(
 		JSContext *ctx,
 		JSValueConst value,
@@ -404,6 +409,7 @@ std::optional<ScriptIcon> ReadScriptIcon(
 	}
 	return fail(u"icon must be a string, a bigint or a Uint8Array"_q);
 }
+#endif // !Q_OS_IOS
 
 const style::icon *MenuIconByName(const QString &name) {
 	return BuiltinIcon(name);

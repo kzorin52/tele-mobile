@@ -148,6 +148,13 @@ void Track::playWithLooping(bool looping, float64 volumeOverride) {
 		return;
 	}
 	ensureSourceCreated();
+#ifdef Q_OS_IOS
+	if (!alIsSource(_alSource)) {
+		_failed = false;
+		finish();
+		return;
+	}
+#endif // Q_OS_IOS
 	alSourceStop(_alSource);
 	_looping = looping;
 	alSourcei(_alSource, AL_LOOPING, _looping ? 1 : 0);

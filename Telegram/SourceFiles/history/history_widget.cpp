@@ -207,12 +207,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_send_order.h"
 #include "tele/tele_silent.h"
 #include "tele/tele_sticker_captions.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_username_aliases.h"
 #include "tele/tele_options.h"
 #include "tele/tele_save_selected.h"
 #include "tele/tele_recover_forwarded.h"
 #include "tele/tele_upload_edit.h"
 #include "tele/tele_snow.h"
+#include "tele/mobile/touch_voice.h"
 #include "ui/boxes/report_box_graphics.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/chat/attach/attach_send_files_way.h"
@@ -1746,7 +1748,8 @@ void HistoryWidget::initVoiceRecordBar() {
 		case Ui::SendButton::Type::Record:
 			controller()->showToast((_recordAvailability == can && !textOnly)
 				? tr::lng_record_voice_tip(tr::now)
-				: tr::lng_record_hold_tip(tr::now));
+				: Tele::Mobile::VoiceHoldTip(
+					tr::lng_record_hold_tip(tr::now)));
 			break;
 		case Ui::SendButton::Type::Round:
 			controller()->showToast(tr::lng_record_video_tip(tr::now));
@@ -3063,6 +3066,8 @@ void HistoryWidget::setInnerFocus() {
 			|| isBotStart()
 			|| isBlocked()
 			|| !_richDraftPreview->isHidden()
+			|| Tele::Mobile::SkipAutoFocus(
+				_editMsgId || _replyTo || Ui::InFocusChain(_field.data()))
 			|| (!_canSendTexts && !_editMsgId)) {
 			if (_scroll->isHidden() || _list->isHidden()) {
 				setFocus();
@@ -7393,7 +7398,7 @@ bool HistoryWidget::eventFilter(QObject *obj, QEvent *e) {
 		const auto k = static_cast<QKeyEvent*>(e);
 		if ((k->modifiers() & kCommonModifiers) == Qt::ControlModifier) {
 			if (k->key() == Qt::Key_Up) {
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 				// Cmd + Up is used instead of Home.
 				if (fieldHasSendText()
 					&& !base::options::value<bool>(
@@ -7403,7 +7408,7 @@ bool HistoryWidget::eventFilter(QObject *obj, QEvent *e) {
 #endif
 				return replyToPreviousMessage();
 			} else if (k->key() == Qt::Key_Down) {
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
 				// Cmd + Down is used instead of End.
 				if (fieldHasSendText()
 					&& !base::options::value<bool>(

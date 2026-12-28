@@ -13,6 +13,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/version.h"
 #include "mtproto/facade.h"
 #include "platform/platform_specific.h"
+#ifdef Q_OS_IOS
+#include "platform/ios/lifecycle_ios.h"
+#endif // Q_OS_IOS
 
 namespace {
 
@@ -397,7 +400,7 @@ void start() {
 
 	LogsData = new LogsDataFields();
 	if (cWorkingDir().isEmpty()) {
-#if (!defined Q_OS_WIN && !defined _DEBUG) || defined Q_OS_WINRT || defined OS_WIN_STORE || defined OS_MAC_STORE
+#if (!defined Q_OS_WIN && !defined _DEBUG) || defined Q_OS_WINRT || defined OS_WIN_STORE || defined OS_MAC_STORE || defined Q_OS_IOS
 		cForceWorkingDir(psAppDataPath());
 #else // (!Q_OS_WIN && !_DEBUG) || Q_OS_WINRT || OS_WIN_STORE || OS_MAC_STORE
 		cForceWorkingDir(cExeDir());
@@ -418,6 +421,9 @@ void start() {
 #endif // !Q_OS_WINRT
 
 	QDir().mkpath(cWorkingDir() + u"tdata"_q);
+#ifdef Q_OS_IOS
+	Platform::PrepareWorkingDir(cWorkingDir());
+#endif // Q_OS_IOS
 
 	launcher.workingFolderReady();
 	const auto crashCatchingWarning = CrashReports::StartCatching();
@@ -453,7 +459,7 @@ void start() {
 	if (cWorkingDir() == psAppDataPath()) { // fix old "Telegram Win (Unofficial)" version
 		MoveOldDataFiles(psAppDataPathOld());
 	}
-#elif !defined Q_OS_MACOS && !defined _DEBUG // fix first version
+#elif !defined Q_OS_MACOS && !defined Q_OS_IOS && !defined _DEBUG // fix first version
 	MoveOldDataFiles(launcher.initialWorkingDir());
 #endif
 

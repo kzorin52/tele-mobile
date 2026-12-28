@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/filter_title_icon.h"
 #include "ui/power_saving.h"
 #include "ui/screen_reader_mode.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
 #include "window/window_filters_favorite.h"
@@ -164,10 +165,13 @@ void FiltersMenu::setup() {
 		p.drawRect(clip);
 	}, _outer.lifetime());
 
-	_parent->heightValue(
-	) | rpl::on_next([=](int height) {
+	rpl::combine(
+		_parent->heightValue(),
+		Ui::PhoneInsetsValue()
+	) | rpl::on_next([=](int full, QMargins insets) {
 		const auto width = Tele::FiltersWidth();
-		_outer.setGeometry({ 0, 0, width, height });
+		const auto height = full - insets.top() - insets.bottom();
+		_outer.setGeometry({ insets.left(), insets.top(), width, height });
 		_menu.resizeToWidth(width);
 		_menu.move(0, 0);
 		_scroll.setGeometry(

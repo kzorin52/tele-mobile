@@ -25,6 +25,8 @@ namespace Platform {
 #include "platform/win/launcher_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WINRT || Q_OS_WIN
 #include "platform/mac/launcher_mac.h"
-#else // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#elif defined Q_OS_IOS // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#include "platform/ios/launcher_ios.h"
+#else // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
 #include "platform/linux/launcher_linux.h"
-#endif // else for Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#endif // else for Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS

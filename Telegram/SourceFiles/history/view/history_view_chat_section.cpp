@@ -142,6 +142,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_sticker_captions.h"
 #include "tele/tele_options.h"
 #include "tele/tele_save_selected.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_snow.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -4306,6 +4307,9 @@ void ChatWidget::doSetInnerFocus() {
 	} else if (!_inner->getSelectedText().rich.text.isEmpty()
 		|| !_inner->getSelectedItems().empty()
 		|| _inner->wasSelectedText()
+		|| Tele::Mobile::SkipAutoFocus(
+			_composeControls->isEditingMessage()
+				|| _composeControls->focused())
 		|| !_composeControls->focus()) {
 		_inner->setFocus();
 	}

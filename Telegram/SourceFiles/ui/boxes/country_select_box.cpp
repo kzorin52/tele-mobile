@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/painter.h"
 #include "ui/screen_reader_mode.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_country_select_box.h"
@@ -230,7 +231,11 @@ void CountrySelectBox::applyFilterUpdate(const QString &query) {
 }
 
 void CountrySelectBox::setInnerFocus() {
-	_select->setInnerFocus();
+	if (Ui::PhoneMode()) {
+		setFocus();
+	} else {
+		_select->setInnerFocus();
+	}
 }
 
 CountrySelectBox::Inner::Inner(

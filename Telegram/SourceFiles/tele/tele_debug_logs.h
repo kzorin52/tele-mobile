@@ -8,6 +8,8 @@ struct DebugLogsInfo {
 	qint64 bytes = 0;
 };
 
+void LogFrames();
+[[nodiscard]] QStringList DebugLogsToShare();
 [[nodiscard]] QString DebugLogsFolder();
 [[nodiscard]] DebugLogsInfo CountDebugLogs();
 [[nodiscard]] QString DebugLogsLabel(const DebugLogsInfo &info);

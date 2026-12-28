@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_todo_lists.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt/qt_key_modifiers.h"
 #include "base/call_delayed.h"
 #include "base/options.h"
@@ -134,6 +135,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_boxes.h"
 #include "tele/secret/secret_chats.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_restrict.h"
 #include "tele/tele_bookmarks.h"
 #include "tele/tele_changelog_chat.h"
@@ -806,6 +808,9 @@ void Filler::addToggleUnreadMark() {
 }
 
 void Filler::addNewWindow(bool addSeparator) {
+	if (Tele::Mobile::Enabled()) {
+		return;
+	}
 	const auto controller = _controller;
 	if (_folder) {
 		_addAction(tr::lng_context_new_window(tr::now), [=] {
@@ -4450,7 +4455,7 @@ bool FillVideoChatMenu(
 		Dialogs::EntryState request,
 		const PeerMenuCallback &addAction) {
 	const auto peer = request.key.peer();
-	if (!peer || peer->isUser()) {
+	if (::Platform::IsIOS() || !peer || peer->isUser()) {
 		return false;
 	}
 

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/editor_layer_widget.h"
 
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
 
 #include <QtGui/QGuiApplication>
 
@@ -49,15 +50,21 @@ void LayerWidget::start() {
 	_backdrop.start();
 
 	sizeValue(
-	) | rpl::on_next([=](const QSize &size) {
-		_content->resize(size);
+	) | rpl::on_next([=] {
+		updateContentGeometry();
 	}, lifetime());
+}
+
+void LayerWidget::updateContentGeometry() {
+	_content->setGeometry(rect().marginsRemoved(Ui::PhoneInsets()));
 }
 
 void LayerWidget::parentResized() {
 	resizeToWidth(parentWidget()->width());
 	if (!_backdrop.started()) {
 		start();
+	} else {
+		updateContentGeometry();
 	}
 }
 

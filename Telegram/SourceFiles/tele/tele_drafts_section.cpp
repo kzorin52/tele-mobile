@@ -32,6 +32,7 @@
 #include "main/main_session.h"
 #include "menu/menu_send_details.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_drafts_box.h"
 #include "tele/tele_drafts_compose.h"
 #include "tele/tele_lowercase.h"
@@ -1418,6 +1419,12 @@ void DraftsWidget::checkActivation() {
 }
 
 void DraftsWidget::doSetInnerFocus() {
+	if (Mobile::SkipAutoFocus(
+			_composeControls->isEditingMessage()
+				|| _composeControls->focused())) {
+		_inner->setFocus();
+		return;
+	}
 	_composeControls->focus();
 }
 

@@ -99,6 +99,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_main_menu.h"
 #include "window/window_session_controller.h"
 #include "window/window_slide_animation.h"
+#include "tele/mobile/mobile_mode.h"
 #include "tele/tele_calls.h"
 #include "tele/tele_sticker_zip.h"
 #include "tele/tele_save_selected.h"
@@ -479,7 +480,7 @@ Widget::Widget(
 		Ui::PostponeCall(this, [=] { listScrollUpdated(); });
 	}, lifetime());
 
-	setAttribute(Qt::WA_InputMethodEnabled);
+	setAttribute(Qt::WA_InputMethodEnabled, !Tele::Mobile::Enabled());
 	controller->widget()->imeCompositionStarts(
 	) | rpl::filter([=] {
 		return redirectImeToSearch();
@@ -887,6 +888,15 @@ void Widget::setupSwipeBack() {
 			});
 		}
 		if (isRightToLeft && isMainList()) {
+			if (Tele::Mobile::Enabled() && _searchState.inChat) {
+				return Ui::Controls::DefaultSwipeBackHandlerFinishData([=] {
+					_swipeBackData = {};
+					cancelSearch({
+						.forceFullCancel = true,
+						.jumpBackToSearchedChat = true,
+					});
+				});
+			}
 			_swipeBackIconMirrored = true;
 			return Ui::Controls::DefaultSwipeBackHandlerFinishData([=] {
 				_swipeBackIconMirrored = false;
@@ -5180,6 +5190,9 @@ void Widget::inputMethodEvent(QInputMethodEvent *e) {
 }
 
 QVariant Widget::inputMethodQuery(Qt::InputMethodQuery query) const {
+	if (Tele::Mobile::Enabled()) {
+		return Window::AbstractSectionWidget::inputMethodQuery(query);
+	}
 	return _search->rawTextEdit()->inputMethodQuery(query);
 }
 

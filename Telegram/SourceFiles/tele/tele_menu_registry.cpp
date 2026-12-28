@@ -2,6 +2,8 @@
 
 #include "base/platform/base_platform_info.h"
 #include "lang/lang_keys.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_texts.h"
 #include "tele/tele_lowercase.h"
 #include "tele/tele_mtp_inspector.h"
 #include "tele/tele_options.h"
@@ -359,6 +361,20 @@ constexpr auto kFieldText = uint32(1 << 0);
 	};
 }
 
+void AddSelectText(MenuInfo &menu) {
+	menu.items.push_back({ .key = u"select_text"_q, .phrases = {
+		P([](int) { return Mobile::SelectTextText(); }, st::menuIconSelect),
+	}, .contexts = kMessage });
+	for (const auto layout : {
+		&menu.defaults,
+		&menu.upstream,
+		&menu.minimal,
+		&menu.power,
+	}) {
+		layout->replace(u",select,"_q, u",select_text,select,"_q);
+	}
+}
+
 [[nodiscard]] MenuInfo MessageMenu() {
 	auto result = MenuInfo{
 		.kind = MenuKind::Message,
@@ -508,7 +524,11 @@ constexpr auto kFieldText = uint32(1 << 0);
 				st::menuIconUnfave),
 		}, .contexts = kMedia },
 		{ .key = u"show_in_folder"_q, .phrases = {
-			P([](int) { return tr::lng_context_show_in_folder(tr::now); },
+			P([](int) {
+				return ::Platform::IsIOS()
+					? Mobile::ShowInFolderText()
+					: tr::lng_context_show_in_folder(tr::now);
+			},
 				st::menuIconShowInFolder),
 			P([](int) { return tr::lng_context_show_in_finder(tr::now); },
 				st::menuIconShowInFolder),
@@ -880,6 +900,9 @@ constexpr auto kFieldText = uint32(1 << 0);
 		"view_as_tl,mtp_inspector,|,"
 		"info.packs,info.restriction,info.read,info.forwarded,info.edited,"
 		"info.author,info.id"_q;
+	if (Mobile::Enabled()) {
+		AddSelectText(result);
+	}
 	return result;
 }
 

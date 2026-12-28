@@ -5,10 +5,13 @@
 #include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "main/main_session.h"
+#include "media/clip/media_clip_reader.h"
 #include "mtproto/mtp_instance.h"
 #include "tele/tele_tl_runtime.h"
+#include "ui/chat/attach/attach_prepare.h"
 
 #include <QtCore/QBuffer>
+#include <QtCore/QFile>
 #include <QtGui/QImage>
 
 namespace Tele::Demo {
@@ -20,6 +23,7 @@ constexpr auto kUserIdBase = uint64(6000000100);
 constexpr auto kChatIdBase = uint64(4000000100);
 constexpr auto kChannelIdBase = uint64(1900000100);
 constexpr auto kPhotoIdBase = uint64(7000000000000000100);
+constexpr auto kMediaIdBase = uint64(7100000000000000100);
 constexpr auto kFirstMessageId = 100;
 constexpr auto kForever = 0x7FFFFFFF;
 constexpr auto kTypingRepeat = crl::time(4000);
@@ -71,6 +75,7 @@ struct Responder::Peer {
 	ScenarioPeer source;
 	PeerId id = 0;
 	uint64 photoId = 0;
+	uint64 storyMediaId = 0;
 	QByteArray small;
 	QByteArray big;
 };
@@ -85,8 +90,23 @@ struct Responder::Message {
 	MsgId replyTo = 0;
 	std::vector<ScenarioReaction> reactions;
 	QString label;
+	uint64 mediaId = 0;
 	int views = -1;
 	bool out = false;
+};
+
+struct Responder::Media {
+	enum class Type : uchar {
+		Photo,
+		Sticker,
+		Voice,
+		Video,
+	};
+	uint64 id = 0;
+	Type type = Type::Photo;
+	QByteArray bytes;
+	QSize size;
+	int duration = 0;
 };
 
 struct Responder::Chat {
@@ -583,6 +603,9 @@ MTPMessage Responder::messageMTP(
 	if (message.editDate) {
 		flags |= Flag::f_edit_date;
 	}
+	if (message.mediaId) {
+		flags |= Flag::f_media;
+	}
 	using ReplyFlag = MTPDmessageReplyHeader::Flag;
 	return MTP_message(
 		MTP_flags(flags),
@@ -611,7 +634,7 @@ MTPMessage Responder::messageMTP(
 			MTPVector<MTPRichText>()),
 		MTP_int(message.date),
 		MTP_string(message.text),
-		MTPMessageMedia(),
+		mediaMTP(message.mediaId),
 		MTPReplyMarkup(),
 		message.entities,
 		MTP_int(std::max(message.views, 1)),
@@ -676,11 +699,140 @@ void Responder::start(not_null<Main::Session*> session) {
 	runEvents();
 }
 
+uint64 Responder::addMedia(const ScenarioMessage &message) {
+	if (message.media.isEmpty()) {
+		return 0;
+	}
+	auto file = QFile(message.media);
+	if (!file.open(QIODevice::ReadOnly)) {
+		LOG(("Tele Demo: can't read media %1").arg(message.media));
+		return 0;
+	}
+	using Type = Media::Type;
+	auto media = std::make_unique<Media>();
+	media->id = kMediaIdBase + _media.size();
+	media->type = message.media.endsWith(u".ogg"_q)
+		? Type::Voice
+		: message.media.endsWith(u".webp"_q)
+		? Type::Sticker
+		: message.media.endsWith(u".mp4"_q)
+		? Type::Video
+		: Type::Photo;
+	media->bytes = file.readAll();
+	media->duration = std::max(message.duration, 1);
+	if (media->type == Type::Video) {
+		using Info = Ui::PreparedFileInformation::Video;
+		const auto read = ::Media::Clip::PrepareForSending(
+			message.media,
+			media->bytes);
+		if (const auto video = std::get_if<Info>(&read.media)) {
+			media->size = video->thumbnail.size();
+			media->duration = std::max(int(video->duration / 1000), 1);
+		}
+	} else if (media->type != Type::Voice) {
+		media->size = QImage::fromData(media->bytes).size();
+	}
+	_media.push_back(std::move(media));
+	return _media.back()->id;
+}
+
+MTPMessageMedia Responder::mediaMTP(uint64 id) const {
+	using Type = Media::Type;
+	const auto i = ranges::find(_media, id, [](const auto &media) {
+		return media->id;
+	});
+	if (i == end(_media)) {
+		return MTPMessageMedia();
+	}
+	const auto &media = **i;
+	if (media.type == Type::Photo) {
+		return MTP_messageMediaPhoto(
+			MTP_flags(MTPDmessageMediaPhoto::Flag::f_photo),
+			MTP_photo(
+				MTP_flags(0),
+				MTP_long(id),
+				MTP_long(kAccessHash),
+				MTP_bytes(),
+				MTP_int(_started),
+				MTP_vector<MTPPhotoSize>(1, MTP_photoSize(
+					MTP_string("x"),
+					MTP_int(media.size.width()),
+					MTP_int(media.size.height()),
+					MTP_int(int(media.bytes.size())))),
+				MTPVector<MTPVideoSize>(),
+				MTP_int(_mainDc)),
+			MTPint(),
+			MTPDocument());
+	}
+	const auto voice = (media.type == Type::Voice);
+	const auto video = (media.type == Type::Video);
+	auto attributes = QVector<MTPDocumentAttribute>();
+	if (voice) {
+		using Flag = MTPDdocumentAttributeAudio::Flag;
+		auto waveform = QByteArray(63, char(0));
+		for (auto i = 0; i != 63; ++i) {
+			waveform[i] = char((i * 73 + i * i * 11) & 0xFF);
+		}
+		attributes.push_back(MTP_documentAttributeAudio(
+			MTP_flags(Flag::f_voice | Flag::f_waveform),
+			MTP_int(media.duration),
+			MTPstring(),
+			MTPstring(),
+			MTP_bytes(waveform)));
+	} else if (video) {
+		using Flag = MTPDdocumentAttributeVideo::Flag;
+		attributes.push_back(MTP_documentAttributeVideo(
+			MTP_flags(Flag::f_supports_streaming),
+			MTP_double(media.duration),
+			MTP_int(media.size.width()),
+			MTP_int(media.size.height()),
+			MTPint(),
+			MTPdouble(),
+			MTPstring()));
+	} else {
+		attributes.push_back(MTP_documentAttributeImageSize(
+			MTP_int(media.size.width()),
+			MTP_int(media.size.height())));
+		attributes.push_back(MTP_documentAttributeSticker(
+			MTP_flags(0),
+			MTP_string(QString::fromUtf8("\xF0\x9F\x99\x82")),
+			MTP_inputStickerSetEmpty(),
+			MTPMaskCoords()));
+	}
+	using Flag = MTPDmessageMediaDocument::Flag;
+	return MTP_messageMediaDocument(
+		MTP_flags(Flag::f_document | (voice ? Flag::f_voice : Flag())),
+		MTP_document(
+			MTP_flags(0),
+			MTP_long(id),
+			MTP_long(kAccessHash),
+			MTP_bytes(),
+			MTP_int(_started),
+			MTP_string(voice
+				? "audio/ogg"
+				: video
+				? "video/mp4"
+				: "image/webp"),
+			MTP_long(media.bytes.size()),
+			MTPVector<MTPPhotoSize>(),
+			MTPVector<MTPVideoSize>(),
+			MTP_int(_mainDc),
+			MTP_vector<MTPDocumentAttribute>(std::move(attributes))),
+		MTPVector<MTPDocument>(),
+		MTPPhoto(),
+		MTPint(),
+		MTPint());
+}
+
 void Responder::buildMessages() {
+	_media.clear();
 	_chats.clear();
 	_labels.clear();
 	const auto now = _started;
 	const auto self = _peers.front()->id;
+	for (const auto &peer : _peers) {
+		peer->storyMediaId = addMedia({ .media = peer->source.story });
+	}
 	struct Pending {
 		Chat *chat = nullptr;
 		Message *message = nullptr;
@@ -723,6 +875,7 @@ void Responder::buildMessages() {
 			previous = message.date;
 			message.editDate = item.edited ? message.date + 60 : 0;
 			message.reactions = item.reactions;
+			message.mediaId = addMedia(item);
 			message.label = item.label;
 			message.views = (item.views >= 0)
 				? item.views
@@ -1078,7 +1231,13 @@ std::optional<mtpBuffer> Responder::answer(
 		const auto location = reader.read<MTPInputFileLocation>();
 		const auto offset = reader.read<MTPlong>().v;
 		const auto limit = reader.integer();
-		if (location.type() != mtpc_inputPeerPhotoFileLocation) {
+		if (location.type() == mtpc_inputPhotoFileLocation) {
+			const auto &data = location.c_inputPhotoFileLocation();
+			return file(data.vid().v, true, offset, limit);
+		} else if (location.type() == mtpc_inputDocumentFileLocation) {
+			const auto &data = location.c_inputDocumentFileLocation();
+			return file(data.vid().v, true, offset, limit);
+		} else if (location.type() != mtpc_inputPeerPhotoFileLocation) {
 			return Error(u"FILE_ID_INVALID"_q);
 		}
 		const auto &data = location.c_inputPeerPhotoFileLocation();
@@ -1469,9 +1628,34 @@ mtpBuffer Responder::fullUser(PeerId id) {
 	using Flag = MTPDuserFull::Flag;
 	const auto &about = found->source.about;
 	const auto owner = chat(id);
+	auto flags = about.isEmpty() ? MTPDuserFull::Flags() : Flag::f_about;
+	auto stories = MTPPeerStories();
+	if (found->storyMediaId) {
+		flags |= Flag::f_stories;
+		stories = MTP_peerStories(
+			MTP_flags(0),
+			peerToMTP(id),
+			MTPint(),
+			MTP_vector<MTPStoryItem>(1, MTP_storyItem(
+				MTP_flags(MTPDstoryItem::Flag::f_public),
+				MTP_int(1),
+				MTP_int(_started - 3600),
+				MTPPeer(),
+				MTPStoryFwdHeader(),
+				MTP_int(_started + 82800),
+				MTPstring(),
+				MTPVector<MTPMessageEntity>(),
+				mediaMTP(found->storyMediaId),
+				MTPVector<MTPMediaArea>(),
+				MTPVector<MTPPrivacyRule>(),
+				MTPStoryViews(),
+				MTPReaction(),
+				MTPVector<MTPint>(),
+				MTPDocument())));
+	}
 	return Serialize(MTPusers_UserFull(MTP_users_userFull(
 		MTP_userFull(
-			MTP_flags(about.isEmpty() ? Flag() : Flag::f_about),
+			MTP_flags(flags),
 			MTP_long(peerToUser(id).bare),
 			MTP_string(about),
 			MTP_peerSettings(
@@ -1502,7 +1686,7 @@ mtpBuffer Responder::fullUser(PeerId id) {
 			MTPChatAdminRights(),
 			MTPChatAdminRights(),
 			MTPWallPaper(),
-			MTPPeerStories(),
+			stories,
 			MTPBusinessWorkHours(),
 			MTPBusinessLocation(),
 			MTPBusinessGreetingMessage(),
@@ -1652,11 +1836,7 @@ mtpBuffer Responder::file(
 		bool big,
 		int64 offset,
 		int limit) {
-	for (const auto &peer : _peers) {
-		if (peer->photoId != photoId) {
-			continue;
-		}
-		const auto &bytes = big ? peer->big : peer->small;
+	const auto part = [&](const QByteArray &bytes) {
 		const auto from = std::clamp(offset, int64(0), int64(bytes.size()));
 		const auto size = std::clamp(
 			int64(limit),
@@ -1666,6 +1846,16 @@ mtpBuffer Responder::file(
 			MTP_storage_fileJpeg(),
 			MTP_int(_started),
 			MTP_bytes(bytes.mid(from, size)))));
+	};
+	for (const auto &peer : _peers) {
+		if (peer->photoId == photoId) {
+			return part(big ? peer->big : peer->small);
+		}
+	}
+	for (const auto &media : _media) {
+		if (media->id == photoId) {
+			return part(media->bytes);
+		}
 	}
 	return Error(u"FILE_ID_INVALID"_q);
 }

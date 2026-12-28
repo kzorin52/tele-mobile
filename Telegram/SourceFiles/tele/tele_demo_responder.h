@@ -45,6 +45,7 @@ private:
 	struct Peer;
 	struct Message;
 	struct Chat;
+	struct Media;
 	class Reader;
 
 	[[nodiscard]] Peer *peer(PeerId id);
@@ -62,6 +63,8 @@ private:
 	[[nodiscard]] MTPMessage messageMTP(
 		const Chat &chat,
 		const Message &message) const;
+	[[nodiscard]] uint64 addMedia(const ScenarioMessage &message);
+	[[nodiscard]] MTPMessageMedia mediaMTP(uint64 id) const;
 	[[nodiscard]] MTPMessageReactions reactionsMTP(
 		const Message &message) const;
 	[[nodiscard]] MTPDialog dialogMTP(const Chat &chat) const;
@@ -126,6 +129,7 @@ private:
 	Scenario _scenario;
 	std::vector<std::unique_ptr<Peer>> _peers;
 	std::vector<std::unique_ptr<Chat>> _chats;
+	std::vector<std::unique_ptr<Media>> _media;
 	Main::Session *_session = nullptr;
 	int _mainDc = 2;
 	int _pts = 100;

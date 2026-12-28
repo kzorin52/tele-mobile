@@ -98,6 +98,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_texts.h"
+#include "tele/mobile/touch_input.h"
 #include "tele/tele_avatar_shape.h"
 #include "tele/tele_chats_selection.h"
 #include "tele/tele_communities.h"
@@ -4293,7 +4296,9 @@ void InnerWidget::fillSearchResultMenu(
 		} else {
 			const auto filepath = document->filepath(true);
 			if (!filepath.isEmpty()) {
-				menu->addAction((Platform::IsMac()
+				menu->addAction((Platform::IsIOS()
+					? Tele::Mobile::ShowInFolderText()
+					: Platform::IsMac()
 					? tr::lng_context_show_in_finder(tr::now)
 					: tr::lng_context_show_in_folder(tr::now)),
 					base::fn_delayed(
@@ -4507,7 +4512,7 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 		if (_menuRow.key) {
 			updateDialogRow(base::take(_menuRow));
 		}
-		if (!fromMouse) {
+		if (!fromMouse || Tele::Mobile::Enabled()) {
 			return;
 		}
 		const auto globalPosition = QCursor::pos();
@@ -4525,6 +4530,15 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 	if (_menu->empty()) {
 		_menu = nullptr;
 	} else {
+		if (Tele::Mobile::Enabled()
+			&& fromMouse
+			&& _state == WidgetState::Default
+			&& countPinnedIndex(_selected) >= 0) {
+			Tele::Mobile::ForwardHeldTouch(this, [=](
+					not_null<QTouchEvent*> e) {
+				processTouchEvent(e);
+			});
+		}
 		_menu->popup(e->globalPos());
 		e->accept();
 	}
@@ -4624,6 +4638,7 @@ void InnerWidget::parentGeometryChanged() {
 }
 
 bool InnerWidget::processTouchEvent(not_null<QTouchEvent*> e) {
+	const auto phone = Tele::Mobile::Enabled();
 	const auto point = e->touchPoints().empty()
 		? std::optional<QPoint>()
 		: e->touchPoints().front().screenPos().toPoint();
@@ -4632,8 +4647,12 @@ bool InnerWidget::processTouchEvent(not_null<QTouchEvent*> e) {
 		if (!point) {
 			return false;
 		}
-		selectByMouse(*point);
-		if (isUserpicPressOnWide() && scheduleChatPreview(*point)) {
+		if (!phone) {
+			selectByMouse(*point);
+		}
+		if (!phone
+			&& isUserpicPressOnWide()
+			&& scheduleChatPreview(*point)) {
 			_chatPreviewTouchGlobal = point;
 		} else if (!_dragging) {
 			_touchDragStartGlobal = point;
@@ -4699,6 +4718,9 @@ void InnerWidget::dragPinnedFromTouch() {
 	const auto now = mapFromGlobal(_touchDragNowGlobal.value_or(global));
 	startReorderPinned(now);
 	updateReorderPinned(now);
+	if (Tele::Mobile::Enabled() && _dragging && _menu) {
+		_menu->hideMenu();
+	}
 }
 
 bool InnerWidget::hasChatTypeFilter() const {

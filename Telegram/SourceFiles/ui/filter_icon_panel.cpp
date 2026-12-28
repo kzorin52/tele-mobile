@@ -15,6 +15,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 #include "ui/filter_icons.h"
 #include "ui/painter.h"
+#include "ui/ui_phone_mode.h"
+#include "ui/ui_touch_input.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_chat_helpers.h"
@@ -75,6 +77,12 @@ FilterIconPanel::FilterIconPanel(QWidget *parent)
 , _innerBg(st::emojiPanRadius, st::dialogsBg)
 , _shadow(st::emojiPanAnimation.shadow) {
 	setup();
+	if (Ui::PhoneMode()) {
+		Ui::CloseByOutsideTap(this, [=] {
+			hideAnimated();
+			return true;
+		});
+	}
 }
 
 FilterIconPanel::~FilterIconPanel() {
@@ -287,11 +295,17 @@ void FilterIconPanel::paintEvent(QPaintEvent *e) {
 }
 
 void FilterIconPanel::enterEventHook(QEnterEvent *e) {
+	if (Ui::PhoneMode()) {
+		return RpWidget::enterEventHook(e);
+	}
 	Core::App().registerLeaveSubscription(this);
 	showAnimated();
 }
 
 void FilterIconPanel::leaveEventHook(QEvent *e) {
+	if (Ui::PhoneMode()) {
+		return RpWidget::leaveEventHook(e);
+	}
 	Core::App().unregisterLeaveSubscription(this);
 	if (_a_show.animating() || _a_opacity.animating()) {
 		hideAnimated();
@@ -460,7 +474,9 @@ void FilterIconPanel::showStarted() {
 }
 
 bool FilterIconPanel::eventFilter(QObject *obj, QEvent *e) {
-	if (e->type() == QEvent::Enter) {
+	if (Ui::PhoneMode()) {
+		return false;
+	} else if (e->type() == QEvent::Enter) {
 		otherEnter();
 	} else if (e->type() == QEvent::Leave) {
 		otherLeave();

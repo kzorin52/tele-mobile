@@ -134,6 +134,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_texts.h"
+#include "tele/mobile/touch_input.h"
+#include "tele/mobile/touch_text.h"
 #include "tele/tele_sticker_zip.h"
 #include "tele/scripting/tele_script_local.h"
 #include "tele/tele_ton_links.h"
@@ -480,6 +484,7 @@ HistoryInner::HistoryInner(
 	Assert(_theme != nullptr);
 
 	setAttribute(Qt::WA_AcceptTouchEvents);
+	setupTouchText();
 
 	refreshAboutView();
 
@@ -593,7 +598,7 @@ HistoryInner::HistoryInner(
 
 	Core::App().settings().cornerReactionValue(
 	) | rpl::on_next([=](bool value) {
-		_useCornerReaction = value;
+		_useCornerReaction = value && !Tele::Mobile::Enabled();
 		if (!value) {
 			_reactionsManager->updateButton({});
 		}
@@ -601,7 +606,7 @@ HistoryInner::HistoryInner(
 
 	Core::App().settings().cornerReplyValue(
 	) | rpl::on_next([=](bool value) {
-		_useCornerReply = value;
+		_useCornerReply = value && !Tele::Mobile::Enabled();
 		if (!value) {
 			_replyButtonManager->updateButton({});
 		}
@@ -1393,6 +1398,9 @@ void HistoryInner::clearTextSelection() {
 		_selectedTextItem = nullptr;
 		_selectedTextSelection = MessageSelection();
 		_selectedText = TextForMimeData();
+		if (_touchText) {
+			_touchText->refresh();
+		}
 	}
 	_widgetSelection->clear();
 }
@@ -1419,6 +1427,9 @@ void HistoryInner::setTextSelection(
 		? view->selectedText(selection)
 		: TextForMimeData();
 	repaintItem(view);
+	if (_touchText) {
+		_touchText->refresh();
+	}
 	if (!_wasSelectedText && !_selectedText.empty()) {
 		_wasSelectedText = true;
 		setFocus();
@@ -2122,13 +2133,16 @@ void HistoryInner::onTouchScrollTimer() {
 	auto nowTime = crl::now();
 	if (_touchScrollState == Ui::TouchScrollState::Acceleration
 		&& _touchWaitingAcceleration
-		&& (nowTime - _touchAccelerationTime) > 40) {
+		&& (nowTime - _touchAccelerationTime) > Ui::TouchCatchDelay()) {
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		touchResetSpeed();
 	} else if (_touchScrollState == Ui::TouchScrollState::Auto
 		|| _touchScrollState == Ui::TouchScrollState::Acceleration) {
 		int32 elapsed = int32(nowTime - _touchTime);
 		QPoint delta = _touchSpeed * elapsed / 1000;
+		if (!Ui::TouchFlingStep(_touchSpeed, &elapsed, &delta)) {
+			return;
+		}
 		const auto consumedHorizontal = consumeScrollAction(
 			delta,
 			Qt::NoScrollPhase);
@@ -2154,7 +2168,7 @@ void HistoryInner::onTouchScrollTimer() {
 				return;
 			}
 		} else {
-			_touchTime = nowTime;
+			_touchTime += elapsed;
 		}
 		touchDeaccelerate(elapsed);
 	}
@@ -2176,6 +2190,10 @@ void HistoryInner::touchResetSpeed() {
 }
 
 void HistoryInner::touchDeaccelerate(int32 elapsed) {
+	if (Tele::Mobile::Enabled()) {
+		_touchSpeed = Ui::TouchDecelerated(_touchSpeed, elapsed);
+		return;
+	}
 	int32 x = _touchSpeed.x();
 	int32 y = _touchSpeed.y();
 	_touchSpeed.setX((x == 0)
@@ -2190,15 +2208,33 @@ void HistoryInner::touchDeaccelerate(int32 elapsed) {
 		: std::min(0, y + elapsed));
 }
 
+bool HistoryInner::startTouchSeek() {
+	const auto delta = _touchPos - _touchStart;
+	if (!Tele::Mobile::Enabled()
+		|| std::abs(delta.x()) <= std::abs(delta.y())) {
+		return false;
+	}
+	mouseActionUpdate(_touchStart);
+	const auto link = ClickHandler::getActive();
+	if (!dynamic_cast<VoiceSeekClickHandler*>(link.get())) {
+		return false;
+	}
+	_touchSeek = true;
+	mouseActionStart(_touchStart, Qt::LeftButton, true);
+	mouseActionUpdate(_touchPos);
+	return true;
+}
+
 void HistoryInner::touchEvent(QTouchEvent *e) {
 	const auto bridge = Tgw::TouchBridge();
 	if (e->type() == QEvent::TouchCancel) { // cancel
 		if (!_touchInProgress) {
+			_touchMaybeSelecting = false;
 			return;
 		}
 		_touchInProgress = false;
 		_touchSelectTimer.cancel();
-		_touchScroll = _touchSelect = false;
+		_touchScroll = _touchSelect = _touchSeek = false;
 		_horizontalScrollLocked = false;
 		_touchScrollState = Ui::TouchScrollState::Manual;
 		_touchScrollTimer.cancel();
@@ -2244,7 +2280,7 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 				_touchSelectTimer.callOnce(QApplication::startDragTime());
 			}
 		}
-		_touchSelect = false;
+		_touchSelect = _touchSeek = false;
 		_touchStart = _touchPrevPos = _touchPos;
 	} break;
 
@@ -2255,12 +2291,15 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		const auto widget = _widgetTouch->update(_touchPos);
 		if (widget == false) {
 			return;
-		} else if (_touchSelect) {
+		} else if (_touchSelect || _touchSeek) {
 			mouseActionUpdate(_touchPos);
 		} else if (!_touchScroll
 			&& widget.value_or((_touchPos - _touchStart).manhattanLength()
 				>= QApplication::startDragDistance())) {
 			_touchSelectTimer.cancel();
+			if (startTouchSeek()) {
+				return;
+			}
 			_touchMaybeSelecting = false;
 			_touchScroll = true;
 			_touchElastic.start(_touchPos - _touchStart);
@@ -2281,6 +2320,7 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 
 	case QEvent::TouchEnd: {
 		if (!_touchInProgress) {
+			_touchMaybeSelecting = false;
 			return;
 		}
 		_touchInProgress = false;
@@ -2289,7 +2329,9 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 		auto weak = base::make_weak(this);
 		const auto widget = _widgetTouch->end(_touchPos);
 		_touchScroll = widget.value_or(_touchScroll);
-		if (_touchSelect) {
+		if (base::take(_touchSeek)) {
+			mouseActionFinish(_touchPos, Qt::LeftButton, true);
+		} else if (_touchSelect) {
 			if (notMoved || _touchMaybeSelecting.current()) {
 				mouseActionFinish(_touchPos, Qt::RightButton, true);
 				auto contextMenu = QContextMenuEvent(
@@ -2307,7 +2349,10 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 			if (_touchScrollState == Ui::TouchScrollState::Manual) {
 				_touchScrollState = Ui::TouchScrollState::Auto;
 				_touchPrevPosValid = false;
-				_touchScrollTimer.callEach(15);
+				_touchSpeed = Ui::TouchReleaseSpeed(
+					_touchSpeed,
+					_touchSpeedTime);
+				_touchScrollTimer.start();
 				_touchTime = crl::now();
 			} else if (_touchScrollState == Ui::TouchScrollState::Auto) {
 				_touchScrollState = Ui::TouchScrollState::Manual;
@@ -2322,7 +2367,12 @@ void HistoryInner::touchEvent(QTouchEvent *e) {
 			}
 		} else if (notMoved && !widget) { // One short tap is like left mouse click.
 			mouseActionStart(_touchPos, Qt::LeftButton, true);
+			const auto dismiss = Tele::Mobile::Enabled()
+				&& !ClickHandler::getPressed();
 			mouseActionFinish(_touchPos, Qt::LeftButton, true);
+			if (dismiss) {
+				Tele::Mobile::DismissInput();
+			}
 		}
 		if (weak) {
 			_touchSelectTimer.cancel();
@@ -3386,7 +3436,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}
 		}
 		if (!document->filepath(true).isEmpty()) {
-			_menu->addAction(Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
+			_menu->addAction(Platform::IsIOS() ? Tele::Mobile::ShowInFolderText() : Platform::IsMac() ? tr::lng_context_show_in_finder(tr::now) : tr::lng_context_show_in_folder(tr::now), [=] {
 				showContextInFolder(document);
 			}, &st::menuIconShowInFolder);
 		}
@@ -3454,6 +3504,17 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	const auto addSelectMessageAction = [&](not_null<HistoryItem*> item) {
 		if (item->canBeSelected() && !hasSelectRestriction()) {
 			const auto itemId = item->fullId();
+			const auto view = viewByItem(item);
+			if (_touchText
+				&& view
+				&& !hasSelectedItems()
+				&& !hasSelectedText()
+				&& !hasCopyRestriction(item)) {
+				_touchText->addAction(_menu.get(), view, [=] {
+					const auto item = session->data().message(itemId);
+					return item ? viewByItem(item) : nullptr;
+				}, _mousePosition);
+			}
 			_menu->addAction(tr::lng_context_select_msg(tr::now), [=] {
 				if (const auto item = session->data().message(itemId)) {
 					if ([[maybe_unused]] const auto view = viewByItem(item)) {
@@ -5732,8 +5793,66 @@ std::vector<not_null<HistoryItem*>> HistoryInner::getSelectedEphemeral() const {
 	return result;
 }
 
+void HistoryInner::setupTouchText() {
+	_touchText = Tele::Mobile::TextSelector::Create({
+		.list = this,
+		.view = [=] { return viewByItem(_selectedTextItem); },
+		.selection = [=]() -> const MessageSelection& {
+			return _selectedTextSelection;
+		},
+		.origin = [=](not_null<const Element*> view) {
+			return -mapPointToItem(QPoint(), view.get());
+		},
+		.visible = [=] {
+			return std::pair(_visibleAreaTop, _visibleAreaBottom);
+		},
+		.set = [=](not_null<Element*> view, MessageSelection selection) {
+			setTextSelection(view, selection);
+			_wasSelectedText = false;
+			_widget->updateTopBarSelection();
+		},
+		.start = [=](not_null<Element*> view, const TextState &anchor) {
+			_mouseActive = true;
+			_pressWasInactive = false;
+			_mouseAction = MouseAction::Selecting;
+			_mouseSelectType = TextSelectType::Letters;
+			_mouseActionItem = view->data();
+			_mouseTextAnchor = anchor;
+		},
+		.update = [=](QPoint global) {
+			const auto bridge = Tgw::TouchBridge();
+			mouseActionUpdate(global);
+		},
+		.finish = [=](QPoint global) {
+			const auto bridge = Tgw::TouchBridge();
+			mouseActionFinish(global, Qt::LeftButton, true);
+		},
+		.canCopy = [=] { return !hasCopyRestrictionForSelected(); },
+		.copy = [=] {
+			copySelectedText();
+			clearSelected(true);
+		},
+		.menu = [=](QPoint global) {
+			_mouseActive = true;
+			Tele::Mobile::ShowHoldMenu(this, global, [=](
+					not_null<QContextMenuEvent*> e) {
+				showContextMenu(e, true);
+			});
+		},
+	});
+}
+
 void HistoryInner::onTouchSelect() {
 	const auto bridge = Tgw::TouchBridge();
+	if (Tele::Mobile::Enabled()) {
+		_touchInProgress = false;
+		_mouseActive = true;
+		Tele::Mobile::ShowHoldMenu(this, _touchPos, [=](
+				not_null<QContextMenuEvent*> e) {
+			showContextMenu(e, true);
+		});
+		return;
+	}
 	_touchSelect = true;
 	_touchMaybeSelecting = true;
 	mouseActionStart(_touchPos, Qt::LeftButton, true);

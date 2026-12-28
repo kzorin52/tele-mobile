@@ -9,6 +9,7 @@ endif()
 
 find_program(QSB_EXECUTABLE qsb
     HINTS
+        "${QT_HOST_PATH}/bin"
         "${QT_DIR}/../../../libexec"
         "${QT_DIR}/../../../bin"
         "${QT_DIR}/../../qt6/libexec"

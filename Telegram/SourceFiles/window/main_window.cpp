@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_updates.h"
 #include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/crc32hash.h"
 #include "base/options.h"
 #include "core/application.h"
@@ -47,6 +48,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_saved_windows.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+#include "tele/mobile/mobile_mode.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/tele_app_icons.h"
 #include "tele/tele_demo.h"
 #include "tele/tele_options.h"
@@ -83,7 +86,8 @@ using Core::WindowPosition;
 
 [[nodiscard]] bool NativeFrameEnabled() {
 	return Ui::Platform::NativeWindowFrameSupported()
-		&& Core::App().settings().nativeWindowFrame();
+		&& (Core::App().settings().nativeWindowFrame()
+			|| Tele::Mobile::Enabled());
 }
 
 [[nodiscard]] QPoint ChildSkip() {
@@ -103,6 +107,7 @@ base::options::toggle OptionNewWindowsSizeAsFirst({
 	.id = kOptionNewWindowsSizeAsFirst,
 	.name = "Adjust size of new chat windows",
 	.description = "Open new windows with a size of the main window.",
+	.scope = [] { return !Platform::IsIOS(); },
 });
 
 base::options::toggle OptionDisableTouchbar({
@@ -518,6 +523,8 @@ Window::SessionController *MainWindow::sessionController() const {
 bool MainWindow::hideNoQuit() {
 	if (Core::Quitting()) {
 		return false;
+	} else if (Platform::IsIOS() && isPrimary()) {
+		return true;
 	}
 	const auto workMode = Core::App().settings().workMode();
 	using Mode = Core::Settings::WorkMode;
@@ -574,7 +581,11 @@ void MainWindow::updateIsActive() {
 }
 
 bool MainWindow::computeIsActive() const {
-	return isActiveWindow() && isVisible() && !(windowState() & Qt::WindowMinimized);
+	return isActiveWindow()
+		&& isVisible()
+		&& !(windowState() & Qt::WindowMinimized)
+		&& (!Platform::IsIOS()
+			|| QGuiApplication::applicationState() == Qt::ApplicationActive);
 }
 
 QRect MainWindow::desktopRect() const {
@@ -796,6 +807,9 @@ QString MainWindow::nativeTitleSuffix() const {
 }
 
 void MainWindow::updateMinimumSize() {
+	if constexpr (Platform::IsIOS()) {
+		return;
+	}
 	setMinimumSize(QSize(computeMinWidth(), computeMinHeight()));
 }
 
@@ -887,6 +901,10 @@ QRect MainWindow::countInitialGeometry(WindowPosition position) {
 
 void MainWindow::firstShow() {
 	updateMinimumSize();
+	if constexpr (Platform::IsIOS()) {
+		show();
+		return;
+	}
 	const auto position = initialPosition();
 	_ownPosition.maximized = position.maximized ? 1 : 0;
 	if (initGeometryFromSystem()) {
@@ -896,7 +914,8 @@ void MainWindow::firstShow() {
 		rememberOwnBodyMargins(inner);
 		return;
 	}
-	const auto geometry = countInitialGeometry(position);
+	const auto geometry = Tele::Mobile::InitialGeometry(
+		countInitialGeometry(position));
 	DEBUG_LOG(("Window Pos: Setting first %1, %2, %3, %4"
 		).arg(geometry.x()
 		).arg(geometry.y()
@@ -1061,7 +1080,7 @@ QRect MainWindow::computeDesktopRect() const {
 }
 
 void MainWindow::savePosition(Qt::WindowState state) {
-	if (!isVisible() || !positionInited()) {
+	if (Platform::IsIOS() || !isVisible() || !positionInited()) {
 		return;
 	}
 
@@ -1232,6 +1251,9 @@ WindowPosition MainWindow::countPositionForSave() {
 }
 
 void MainWindow::applySavedPosition(const Core::WindowPosition &position) {
+	if constexpr (Platform::IsIOS()) {
+		return;
+	}
 	const auto geometry = countInitialGeometry(
 		Core::AdjustToScale(position, u"Window"_q));
 	const auto handle = windowHandle();

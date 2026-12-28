@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "ui/ui_touch_input.h"
 #include "base/timer.h"
 #include "data/data_report.h"
 #include "history/view/history_view_cursor_state.h"
@@ -98,6 +99,10 @@ class VideoUserpic;
 namespace Tele {
 class ScrollLayer;
 } // namespace Tele
+
+namespace Tele::Mobile {
+class TextSelector;
+} // namespace Tele::Mobile
 
 class HistoryInner;
 class HistoryMainElementDelegate;
@@ -347,6 +352,7 @@ private:
 		-> const std::vector<HistoryView::MessageSubItem> &;
 
 	void onTouchSelect();
+	void setupTouchText();
 	void onTouchScrollTimer();
 	void markReadMetricsStale();
 	void refreshReadMetricsScreen();
@@ -438,6 +444,7 @@ private:
 		Qt::MouseButton button,
 		bool fromTouch = false);
 	void mouseActionUpdate();
+	[[nodiscard]] bool startTouchSeek();
 	void mouseActionUpdate(const QPoint &screenPos);
 	void mouseActionFinish(
 		const QPoint &screenPos,
@@ -718,11 +725,13 @@ private:
 	// scroll by touch support (at least Windows Surface tablets)
 	bool _touchScroll = false;
 	bool _touchSelect = false;
+	bool _touchSeek = false;
 	bool _touchInProgress = false;
 	QPoint _touchStart, _touchPrevPos, _touchPos;
 	rpl::variable<bool> _touchMaybeSelecting;
 	base::Timer _touchSelectTimer;
 	std::unique_ptr<Tgw::WidgetTouch> _widgetTouch;
+	std::unique_ptr<Tele::Mobile::TextSelector> _touchText;
 	std::unique_ptr<Tgw::WidgetSelection> _widgetSelection;
 
 	Ui::DraggingScrollManager _selectScroll;
@@ -736,7 +745,7 @@ private:
 	crl::time _touchSpeedTime = 0;
 	crl::time _touchAccelerationTime = 0;
 	crl::time _touchTime = 0;
-	base::Timer _touchScrollTimer;
+	Ui::TouchFlingTimer _touchScrollTimer;
 	HistoryView::TouchScroll _touchElastic;
 	Ui::MiddleClickAutoscroll _middleClickAutoscroll;
 

@@ -1,6 +1,7 @@
 #include "tele/tele_options.h"
 
 #include "base/options.h"
+#include "base/platform/base_platform_info.h"
 #include "tele/tele_title_template.h"
 
 namespace Tele {
@@ -2901,7 +2902,7 @@ rpl::producer<QString> RichMessageLengthValue() {
 }
 
 bool TonSitesInBrowser() {
-	return TonSitesInBrowserOption.value();
+	return Platform::IsIOS() || TonSitesInBrowserOption.value();
 }
 
 namespace {
@@ -3069,11 +3070,11 @@ rpl::producer<> MoneyIncomingChanges() {
 }
 
 bool NoMoney() {
-	return NoMoneyOption.value();
+	return Platform::IsIOS() || NoMoneyOption.value();
 }
 
 bool NoWidgets() {
-	return NoWidgetsOption.value();
+	return Platform::IsIOS() || NoWidgetsOption.value();
 }
 
 bool NoNews() {
@@ -3691,7 +3692,7 @@ bool CopyEmojiId() {
 }
 
 bool CopyFilePath() {
-	return CopyFilePathOption.value();
+	return CopyFilePathOption.value() && !Platform::IsIOS();
 }
 
 bool RestrictMenu() {
@@ -4182,7 +4183,7 @@ bool AudioVoice() {
 }
 
 bool DownloadsPerChat() {
-	return DownloadsPerChatOption.value();
+	return DownloadsPerChatOption.value() && !Platform::IsIOS();
 }
 
 QString DownloadsMaxAge() {

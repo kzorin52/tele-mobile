@@ -38,6 +38,8 @@ struct Result {
 #include "platform/win/text_recognition_win.h"
 #elif defined Q_OS_MACOS // Q_OS_WINRT || Q_OS_WIN
 #include "platform/mac/text_recognition_mac.h"
-#else // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#elif defined Q_OS_IOS // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#include "platform/ios/text_recognition_ios.h"
+#else // Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS
 #include "platform/linux/text_recognition_linux.h"
-#endif // else for Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS
+#endif // else for Q_OS_WINRT || Q_OS_WIN || Q_OS_MACOS || Q_OS_IOS

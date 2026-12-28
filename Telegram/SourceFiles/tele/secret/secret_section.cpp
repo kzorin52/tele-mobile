@@ -35,6 +35,7 @@
 #include "mainwindow.h"
 #include "menu/menu_send_details.h"
 #include "storage/storage_media_prepare.h"
+#include "tele/mobile/mobile_shell.h"
 #include "tele/secret/secret_chats.h"
 #include "tele/secret/secret_manager.h"
 #include "tele/secret/secret_viewer.h"
@@ -1251,6 +1252,12 @@ void SecretWidget::checkActivation() {
 
 void SecretWidget::doSetInnerFocus() {
 	if (!_topBar->searchSetFocus()) {
+		if (Mobile::SkipAutoFocus(
+				_composeControls->isEditingMessage()
+					|| _composeControls->focused())) {
+			_inner->setFocus();
+			return;
+		}
 		_composeControls->focus();
 	}
 }

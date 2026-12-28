@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_send_progress.h"
 #include "base/event_filter.h"
+#include "base/platform/base_platform_info.h"
+#include "base/platform/base_platform_haptic.h"
 #include "base/qt_signal_producer.h"
 #include "base/random.h"
 #include "base/timer.h"
@@ -45,6 +47,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
 #include "tele/tele_options.h"
+#include "tele/mobile/mobile_record_permission.h"
+#include "tele/mobile/touch_voice.h"
 #include "ui/controls/round_video_recorder.h"
 #include "ui/controls/send_button.h"
 #include "ui/effects/animation_value.h"
@@ -56,6 +60,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_image.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
+#include "ui/ui_phone_mode.h"
 #include "ui/ui_utility.h"
 #include "webrtc/webrtc_video_track.h"
 
@@ -64,6 +69,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_history_view_voice_record_bar.h"
 #include "styles/style_layers.h"
 #include "styles/style_media_player.h"
+
+#ifdef Q_OS_IOS
+#include "platform/ios/audio_session_ios.h"
+#endif // Q_OS_IOS
 
 #include <tgcalls/VideoCaptureInterface.h>
 
@@ -2486,14 +2495,18 @@ VoiceRecordBar::VoiceRecordBar(
 , _level(std::make_unique<VoiceRecordButton>(_outerContainer, _st))
 , _cancel(std::make_unique<CancelButton>(this, _st, descriptor.recorderHeight))
 , _startTimer([=] {
-	FocusComposer(parentWidget(), _outerContainer);
+	if (Ui::PhoneMode()) {
+		base::Platform::Haptic();
+	} else {
+		FocusComposer(parentWidget(), _outerContainer);
+	}
 	startRecording();
 })
 , _message(
 	st::historyRecordTextStyle,
 	(!descriptor.customCancelText.isEmpty()
 		? descriptor.customCancelText
-		: tr::lng_record_cancel(tr::now)),
+		: Tele::Mobile::VoiceCancelText(tr::lng_record_cancel(tr::now))),
 	TextParseOptions{ TextParseMultiline, 0, 0, Qt::LayoutDirectionAuto })
 , _lockFromBottom(descriptor.lockFromBottom)
 , _cancelFont(st::historyRecordFont) {
@@ -2766,6 +2779,10 @@ void VoiceRecordBar::init() {
 
 	_lock->locks(
 	) | rpl::on_next([=] {
+		if (Ui::PhoneMode()) {
+			setSlide(0);
+			base::Platform::Haptic();
+		}
 		if (_hasTTLFilter && _hasTTLFilter()) {
 			if (!_ttlButton) {
 				_ttlButton = std::make_unique<TTLButton>(
@@ -2849,6 +2866,8 @@ void VoiceRecordBar::init() {
 void VoiceRecordBar::prepareOnSendPress() {
 	_recordingTipRequire = crl::now();
 	_recordingTipRefused = false;
+	_slideCancelled = false;
+	_slide = 0;
 	_recordingVideo = (_send->type() == Ui::SendButton::Type::Round);
 	_fullRecord = false;
 	_ttlButton = nullptr;
@@ -2956,6 +2975,9 @@ bool VoiceRecordBar::startRefused() {
 			Data::ShowSendErrorToast(_show, peer, error);
 			return true;
 		}
+	}
+	if (Tele::Mobile::MicrophoneRefused(_show)) {
+		return true;
 	}
 	if (_startRecordingFilter && _startRecordingFilter()) {
 		return true;
@@ -3127,7 +3149,18 @@ void VoiceRecordBar::startRecording() {
 			recordUpdated(update.level, update.samples);
 		}, [=] {
 			stop(false);
+			if (Platform::IsIOS()) {
+				_errors.fire(Error::AudioInit);
+			}
 		}, _recordingLifetime);
+#ifdef Q_OS_IOS
+		Platform::AudioSession::RecordingInterruptions(
+		) | rpl::on_next([=] {
+			_fullRecord = true;
+			stopRecording(StopType::Listen);
+			_lockShowing = false;
+		}, _recordingLifetime);
+#endif // Q_OS_IOS
 		if (_videoRecorder) {
 			_videoRecorder->updated(
 			) | rpl::on_next_error([=](const Update &update) {
@@ -3213,6 +3246,12 @@ void VoiceRecordBar::startRecording() {
 			_inField = inField
 				? inField
 				: _level->inCircle(_level->mapFromGlobal(globalPos));
+			if (Ui::PhoneMode()) {
+				if (cancelledBySlide(globalPos)) {
+					return;
+				}
+				_inField = true;
+			}
 
 			if (_showLockAnimation.animating() || !hasDuration()) {
 				return;
@@ -3222,6 +3261,9 @@ void VoiceRecordBar::startRecording() {
 				state->cursorProgress = inputProgress;
 			}
 		} else if (type == QEvent::MouseButtonRelease) {
+			if (_slideCancelled) {
+				return;
+			}
 			checkTipRequired();
 			stop(_inField.current());
 		}
@@ -3703,6 +3745,28 @@ void VoiceRecordBar::drawRedCircle(QPainter &p) {
 	p.setOpacity(opacity);
 }
 
+void VoiceRecordBar::setSlide(int slide) {
+	if (_slide != slide) {
+		_slide = slide;
+		update(rect());
+	}
+}
+
+bool VoiceRecordBar::cancelledBySlide(QPoint globalPosition) {
+	if (_slideCancelled) {
+		return true;
+	}
+	setSlide(Tele::Mobile::VoiceSlide(_send.get(), globalPosition));
+	if (_slide < Tele::Mobile::VoiceSlideLimit()) {
+		return false;
+	}
+	_slideCancelled = true;
+	_inField = false;
+	base::Platform::Haptic();
+	stop(false);
+	return true;
+}
+
 void VoiceRecordBar::drawMessage(QPainter &p, float64 recordActive) {
 	p.setPen(anim::pen(_st.cancel, _st.cancelActive, 1. - recordActive));
 
@@ -3710,7 +3774,9 @@ void VoiceRecordBar::drawMessage(QPainter &p, float64 recordActive) {
 	p.setOpacity(opacity * (1. - _lock->lockToStopProgress()));
 
 	_message.draw(p, {
-		.position = _messageRect.topLeft(),
+		.position = _messageRect.topLeft() - QPoint(
+			style::RightToLeft() ? -_slide : _slide,
+			0),
 		.outerWidth = _messageRect.width(),
 		.availableWidth = _messageRect.width(),
 		.align = style::al_center,
