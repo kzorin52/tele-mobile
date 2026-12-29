@@ -32,6 +32,7 @@ if (NOT TDESKTOP_CARGO)
 endif()
 
 set(widget_helper_rust_out ${CMAKE_BINARY_DIR}/widget_helper_rust)
+set(widget_helper_rust_extra)
 if (DESKTOP_APP_IOS)
     include(${CMAKE_CURRENT_LIST_DIR}/lib_widget_helper_ios.cmake)
 elseif (WIN32)

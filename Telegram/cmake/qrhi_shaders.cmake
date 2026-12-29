@@ -7,9 +7,13 @@ if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
     return()
 endif()
 
+set(_qsb_host_hints)
+if (DEFINED QT_HOST_PATH)
+    set(_qsb_host_hints "${QT_HOST_PATH}/bin")
+endif()
 find_program(QSB_EXECUTABLE qsb
     HINTS
-        "${QT_HOST_PATH}/bin"
+        ${_qsb_host_hints}
         "${QT_DIR}/../../../libexec"
         "${QT_DIR}/../../../bin"
         "${QT_DIR}/../../qt6/libexec"
