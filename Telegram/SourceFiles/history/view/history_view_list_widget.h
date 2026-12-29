@@ -331,6 +331,7 @@ public:
 	struct ScrollTopState {
 		Data::MessagePosition item;
 		int shift = 0;
+		float64 remainder = 0.;
 	};
 
 	explicit ListMemento(
@@ -687,6 +688,19 @@ protected:
 	bool eventHook(QEvent *e) override; // calls touchEvent when necessary
 	void touchEvent(QTouchEvent *e);
 	void paintEvent(QPaintEvent *e) override;
+	[[nodiscard]] int forumThreadBarsSkip() const;
+	[[nodiscard]] int scrolledPixels() const;
+	[[nodiscard]] bool userpicStuck(int userpicTop) const;
+	[[nodiscard]] bool dateStuck(int dateTop) const;
+	[[nodiscard]] bool dateFloatsInPlace(
+		not_null<const Element*> view,
+		int itemtop,
+		int dateTop) const;
+	[[nodiscard]] bool threadBarStuck(int barTop) const;
+	[[nodiscard]] bool threadBarInPlace(
+		not_null<const Element*> view,
+		int itemtop,
+		int barTop) const;
 	[[nodiscard]] bool userpicInPlace(
 		not_null<const Element*> view,
 		int userpicTop) const;

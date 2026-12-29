@@ -2790,6 +2790,7 @@ void Widget::switchToChatsFilter(FilterId id) {
 }
 
 QPixmap Widget::grabForChatsFilterSlide() {
+	_scroll->showRemainder(0.);
 	const auto hidden = _scrollToTop->isHidden();
 	if (!hidden) {
 		_scrollToTop->hide();

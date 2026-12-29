@@ -544,14 +544,7 @@ void ListWidget::enumerateForumThreadBars(Method method) {
 		return;
 	}
 
-	const auto skip = (_scrollDateOpacity.animating() || _scrollDateShown)
-		? int(base::SafeRound(
-			(_scrollDateOpacity.value(_scrollDateShown ? 1. : 0.)
-				* (st::msgServicePadding.bottom()
-					+ st::msgServiceFont->height
-					+ st::msgServicePadding.top()
-					+ st::msgServiceMargin.top()))))
-		: 0;
+	const auto skip = forumThreadBarsSkip();
 
 	// Find and remember the bottom of an single-day messages pack
 	// -1 means we didn't find a same-day with previous message yet.
@@ -3102,7 +3095,8 @@ Api::ReadMetricTag ListWidget::elementReadMetricTag(
 
 void ListWidget::saveState(not_null<ListMemento*> memento) {
 	memento->setAroundPosition(_aroundPosition);
-	const auto state = countScrollState();
+	auto state = countScrollState();
+	state.remainder = _scrollLayer ? _scrollLayer->remainder() : 0.;
 	memento->setIdsLimit(state.item ? _idsLimit : 0);
 	memento->setScrollTopState(state);
 }
@@ -3115,6 +3109,9 @@ void ListWidget::restoreState(not_null<ListMemento*> memento) {
 		_idsLimit = limit;
 	}
 	_scrollTopState = memento->scrollTopState();
+	if (_scrollLayer) {
+		_scrollLayer->restoreRemainder(_scrollTopState.remainder);
+	}
 	refreshViewer();
 }
 
@@ -3735,6 +3732,17 @@ std::optional<int> ListWidget::prepareAhead(int y, bool down) {
 		: ((top < y) ? std::make_optional(top) : std::nullopt);
 }
 
+int ListWidget::forumThreadBarsSkip() const {
+	return (_scrollDateOpacity.animating() || _scrollDateShown)
+		? int(base::SafeRound(
+			(_scrollDateOpacity.value(_scrollDateShown ? 1. : 0.)
+				* (st::msgServicePadding.bottom()
+					+ st::msgServiceFont->height
+					+ st::msgServicePadding.top()
+					+ st::msgServiceMargin.top()))))
+		: 0;
+}
+
 std::vector<Ui::ScrollLayerFloating> ListWidget::floatingParts() {
 	auto result = std::vector<Ui::ScrollLayerFloating>();
 	if (_items.empty()) {
@@ -3745,12 +3753,14 @@ std::vector<Ui::ScrollLayerFloating> ListWidget::floatingParts() {
 			not_null<Element*> view,
 			QRect rect,
 			int state,
-			bool moves) {
+			bool moves,
+			bool stuck) {
 		result.push_back({
 			.key = (uint64(reinterpret_cast<uintptr_t>(view.get())) << 2) | kind,
 			.rect = rect,
 			.state = state,
 			.moves = moves,
+			.stuck = stuck,
 		});
 	};
 	if (_context != Context::ShortcutMessages) {
@@ -3760,7 +3770,7 @@ std::vector<Ui::ScrollLayerFloating> ListWidget::floatingParts() {
 				userpicTop,
 				st::msgPhotoSize,
 				st::msgPhotoSize,
-			}, 0, !userpicInPlace(view, userpicTop));
+			}, 0, !userpicInPlace(view, userpicTop), userpicStuck(userpicTop));
 			return true;
 		});
 	}
@@ -3770,26 +3780,34 @@ std::vector<Ui::ScrollLayerFloating> ListWidget::floatingParts() {
 	if (!HidesDates(_context)) {
 		const auto shown = _scrollDateShown || _scrollDateOpacity.animating();
 		enumerateDates([&](not_null<Element*> view, int itemtop, int dateTop) {
-			const auto inPlace = view->displayDate()
-				&& (dateTop == itemtop + st::msgServiceMargin.top());
+			const auto inPlace = dateFloatsInPlace(view, itemtop, dateTop);
 			if (view->displayDate() || shown) {
 				const auto near = view->displayDate()
 					&& (dateTop < itemtop + st::msgServiceMargin.top() + barHeight);
-				add(2, view, { 0, dateTop, width(), barHeight }, near, !inPlace);
+				add(
+					2,
+					view,
+					{ 0, dateTop, width(), barHeight },
+					near,
+					!inPlace,
+					dateStuck(dateTop));
 			}
 			return true;
 		});
 	}
 	enumerateForumThreadBars([&](not_null<Element*> view, int itemtop, int barTop) {
-		const auto inPlace = view->displayForumThreadBar()
-			&& (barTop == itemtop
-				+ view->displayedDateHeight()
-				+ st::msgServiceMargin.top());
+		const auto inPlace = threadBarInPlace(view, itemtop, barTop);
 		const auto near = view->displayForumThreadBar()
 			&& (barTop < itemtop
 				+ view->displayedDateHeight()
 				+ 2 * st::msgServiceMargin.top());
-		add(3, view, { 0, barTop, width(), barHeight }, near, !inPlace);
+		add(
+			3,
+			view,
+			{ 0, barTop, width(), barHeight },
+			near,
+			!inPlace,
+			threadBarStuck(barTop));
 		return true;
 	});
 	const auto covered = [&](const Ui::ScrollLayerFloating &entry) {
@@ -3814,7 +3832,55 @@ bool ListWidget::userpicInPlace(
 		not_null<const Element*> view,
 		int userpicTop) const {
 	return (userpicTop + st::msgPhotoSize)
-		== (itemTop(view) + view->height() - view->marginBottom());
+		== (itemTop(view) + view->height() - view->marginBottom())
+		&& (scrolledPixels() >= 0 || !userpicStuck(userpicTop));
+}
+
+int ListWidget::scrolledPixels() const {
+	const auto pixels = (_scrollLayer && _scrollLayer->active())
+		? _scrollLayer->remainderPixels()
+		: 0;
+	const auto pastEdge = (pixels > 0)
+		? (y() > 0)
+		: (y() + height() < parentWidget()->height());
+	return pastEdge ? 0 : pixels;
+}
+
+bool ListWidget::userpicStuck(int userpicTop) const {
+	return (userpicTop
+		+ st::msgPhotoSize
+		+ st::historyPaddingBottom
+		+ st::msgMargin.bottom()) == _visibleBottom;
+}
+
+bool ListWidget::dateStuck(int dateTop) const {
+	return (dateTop == _visibleTop + st::msgServiceMargin.top());
+}
+
+bool ListWidget::dateFloatsInPlace(
+		not_null<const Element*> view,
+		int itemtop,
+		int dateTop) const {
+	return view->displayDate()
+		&& (dateTop == itemtop + st::msgServiceMargin.top())
+		&& (scrolledPixels() <= 0 || !dateStuck(dateTop));
+}
+
+bool ListWidget::threadBarStuck(int barTop) const {
+	return (barTop == _visibleTop
+		+ forumThreadBarsSkip()
+		+ st::msgServiceMargin.top());
+}
+
+bool ListWidget::threadBarInPlace(
+		not_null<const Element*> view,
+		int itemtop,
+		int barTop) const {
+	return view->displayForumThreadBar()
+		&& (barTop == itemtop
+			+ view->displayedDateHeight()
+			+ st::msgServiceMargin.top())
+		&& (scrolledPixels() <= 0 || !threadBarStuck(barTop));
 }
 
 bool ListWidget::skipFloating(bool inPlace) const {
@@ -4257,8 +4323,7 @@ void ListWidget::paintDates(
 
 		// paint the date if it intersects the painted rect
 		if (dateTop < clip.top() + clip.height()
-			&& !skipFloating(displayDate
-				&& (dateTop == itemtop + st::msgServiceMargin.top()))) {
+			&& !skipFloating(dateFloatsInPlace(view, itemtop, dateTop))) {
 			auto opacity = (dateInPlace/* || noFloatingDate*/) ? 1. : scrollDateOpacity;
 			if (opacity > 0.) {
 				p.setOpacity(opacity);
@@ -4306,10 +4371,7 @@ void ListWidget::paintForumThreadBars(
 
 		// paint the bar if it intersects the painted rect
 		if (barTop < clip.top() + clip.height()
-			&& !skipFloating(displayBar
-				&& (barTop == itemtop
-					+ view->displayedDateHeight()
-					+ st::msgServiceMargin.top()))) {
+			&& !skipFloating(threadBarInPlace(view, itemtop, barTop))) {
 			const auto barY = barTop - st::msgServiceMargin.top();
 			const auto width = view->width();
 			if (const auto bar = view->Get<ForumThreadBar>()) {

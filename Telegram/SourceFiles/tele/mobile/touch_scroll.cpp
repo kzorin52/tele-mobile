@@ -20,6 +20,16 @@ TouchScroll::TouchScroll(Args &&args)
 	.motion = [=](Qt::Orientation axis, Ui::TouchMotion motion) {
 		this->motion(axis, motion);
 	},
+	.remainder = [=](Qt::Orientation axis) {
+		const auto scroll = (axis == Qt::Vertical) ? _args.scroll() : nullptr;
+		return scroll ? scroll->remainder() : 0.;
+	},
+	.showRemainder = [=](Qt::Orientation axis, float64 remainder) {
+		const auto scroll = (axis == Qt::Vertical) ? _args.scroll() : nullptr;
+		if (scroll) {
+			scroll->showRemainder(remainder);
+		}
+	},
 }) {
 }
 
