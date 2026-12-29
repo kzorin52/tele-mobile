@@ -25,7 +25,7 @@ struct ChatPaintContext;
 
 struct MessageSendingReveal {
 	crl::time duration = 0;
-	Fn<int(int height, int lift, float64 progress)> height;
+	Fn<float64(int height, int lift, float64 progress)> height;
 };
 
 class MessageSendingAnimationController final {
@@ -39,6 +39,7 @@ public:
 		rpl::producer<> revealChanges;
 		Fn<HistoryView::Element*()> view;
 		Fn<Ui::ChatPaintContext()> paintContext;
+		Fn<float64()> remainder;
 	};
 	struct SendingInfoTo {
 		rpl::producer<std::optional<QPoint>> globalEndTopLeft;
@@ -46,6 +47,7 @@ public:
 		Fn<std::optional<QPoint>()> currentGlobalTopLeft;
 		Fn<HistoryView::Element*()> view;
 		Fn<Ui::ChatPaintContext()> paintContext;
+		Fn<float64()> remainder;
 	};
 
 	void appendSending(MessageSendingAnimationFrom from);

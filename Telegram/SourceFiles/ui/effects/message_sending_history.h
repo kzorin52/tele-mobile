@@ -19,11 +19,12 @@ namespace Ui {
 
 struct ItemRevealAnimation {
 	Animations::Simple animation;
-	Fn<int(int height, int lift, float64 progress)> compute;
+	Fn<float64(int height, int lift, float64 progress)> compute;
 	int height = 0;
 	int lift = 0;
 
 	[[nodiscard]] int current() const;
+	[[nodiscard]] float64 exact() const;
 };
 
 struct ItemRevealLift {
@@ -41,7 +42,7 @@ struct ItemRevealLift {
 [[nodiscard]] int StartItemReveal(
 	ItemRevealAnimation &reveal,
 	int height,
-	Fn<int(int height, int lift, float64 progress)> compute,
+	Fn<float64(int height, int lift, float64 progress)> compute,
 	ItemRevealLift *pending = nullptr,
 	const HistoryItem *item = nullptr);
 [[nodiscard]] bool LiftItemReveal(

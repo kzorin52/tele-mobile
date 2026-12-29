@@ -125,7 +125,9 @@ private:
 		QRect rect,
 		Fn<void(QPainter&)> method,
 		bool transparent = false,
-		float opacity = 1.f);
+		float opacity = 1.f,
+		float64 shift = 0.);
+	[[nodiscard]] float64 pageShiftRest() const;
 
 	[[nodiscard]] Ui::GL::Rect transformRect(const QRect &raster) const;
 	[[nodiscard]] Ui::GL::Rect transformRect(const QRectF &raster) const;

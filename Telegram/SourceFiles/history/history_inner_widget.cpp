@@ -1963,9 +1963,10 @@ void HistoryInner::paintChatOverlay(
 				p.translate(shift, 0);
 				update(
 					QRect(
-						st::historyPhotoLeft + std::min(shift, 0),
+						st::historyPhotoLeft
+							+ int(std::floor(std::min(shift, 0.))),
 						userpicTop,
-						st::msgPhotoSize + std::abs(shift),
+						st::msgPhotoSize + int(std::ceil(std::abs(shift))),
 						st::msgPhotoSize));
 			}
 			if (const auto from = item->displayFrom()) {

@@ -690,6 +690,7 @@ protected:
 	void paintEvent(QPaintEvent *e) override;
 	[[nodiscard]] int forumThreadBarsSkip() const;
 	[[nodiscard]] int scrolledPixels() const;
+	void showRests();
 	[[nodiscard]] bool userpicStuck(int userpicTop) const;
 	[[nodiscard]] bool dateStuck(int dateTop) const;
 	[[nodiscard]] bool dateFloatsInPlace(
@@ -1138,6 +1139,7 @@ private:
 	SendingLanding _sendingLanding;
 	base::Timer _sendingLandingTimer;
 	int _itemsRevealHeight = 0;
+	float64 _itemsRevealRest = 0.;
 	rpl::event_stream<> _itemsRevealHeightChanges;
 	base::flat_set<not_null<const HistoryItem*>> _animatedStickersPlayed;
 	base::flat_map<not_null<PeerData*>, Ui::PeerUserpicView> _userpics;
@@ -1173,6 +1175,7 @@ private:
 	ScrollTopState _scrollTopState;
 	Tgw::ScrollFlight _scrollToFlight;
 	Ui::Animations::Simple _scrollToAnimation;
+	float64 _scrollToRest = 0.;
 	bool _scrollToBottomAnimation = false;
 	Fn<bool()> _overrideInitialScroll;
 	std::optional<KeptPosition> _kept;

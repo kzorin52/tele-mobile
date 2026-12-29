@@ -190,6 +190,7 @@ public:
 		uint32 count,
 		Fn<uint32()> inputs,
 		Fn<std::optional<int>()> end);
+	void carryRest(float64 rest, Fn<void(float64)> show);
 	void animate(
 		not_null<Ui::Animations::Simple*> animation,
 		Fn<void()> callback,
@@ -215,17 +216,25 @@ private:
 
 	[[nodiscard]] bool takenOver() const;
 	[[nodiscard]] bool continueFrom(int start);
-	[[nodiscard]] int place(float64 progress) const;
+	[[nodiscard]] float64 passed(float64 progress) const;
+	void put(
+		int reference,
+		int base,
+		float64 offset,
+		const Fn<void(int)> &apply);
 
 	Fn<uint32()> _consumed;
 	Fn<uint32()> _inputs;
 	Fn<std::optional<int>()> _end;
 	Fn<void()> _callback;
+	Fn<void(float64)> _showRest;
 	Ui::Animations::Simple *_animation = nullptr;
 	float64 _animationFrom = 0.;
 	float64 _animationTo = 0.;
 	float64 _progress = 0.;
 	float64 _anchorProgress = 0.;
+	float64 _rest = 0.;
+	float64 _shownRest = 0.;
 	int _from = 0;
 	int _to = 0;
 	int _placed = 0;

@@ -33,6 +33,9 @@ void ScrollFlight::start(
 	_consumed = std::move(consumed);
 	_inputs = std::move(inputs);
 	_end = std::move(end);
+	_showRest = nullptr;
+	_rest = 0.;
+	_shownRest = 0.;
 	_progress = 0.;
 	_anchorProgress = 0.;
 	_from = from;
@@ -47,6 +50,12 @@ void ScrollFlight::start(
 	++_generation;
 	_state = State::Inactive;
 	_pending = false;
+}
+
+void ScrollFlight::carryRest(float64 rest, Fn<void(float64)> show) {
+	_rest = rest;
+	_shownRest = rest;
+	_showRest = std::move(show);
 }
 
 void ScrollFlight::animate(
@@ -75,14 +84,14 @@ void ScrollFlight::frame(
 	const auto count = _consumed ? _consumed() : _seen;
 	if (_state == State::Inactive) {
 		if (count == _seen) {
-			_placed = int(base::SafeRound(value));
 			_progress = finished ? 1. : Progress(value, _from, _to);
-			apply(reference + _placed);
+			put(reference, 0, value + _rest * (1. - _progress), apply);
 			return;
 		}
 		_state = State::Riding;
 		_anchor = _placed;
 		_anchorProgress = _progress;
+		_rest = _shownRest;
 	}
 	if (count != _seen) {
 		const auto carried = (scrollTop - reference) - _placed;
@@ -108,10 +117,14 @@ void ScrollFlight::frame(
 		if (_desired == _placed) {
 			_state = State::Completed;
 			_animation->stop();
+			if (_showRest) {
+				_showRest(0.);
+			}
 			return;
 		}
 		_anchor = _placed;
 		_anchorProgress = _progress;
+		_rest = _shownRest;
 		_target = _desired;
 		_travel = _desired - _placed;
 	}
@@ -127,20 +140,19 @@ void ScrollFlight::frame(
 		} else if (!finished && (need >= 0) && (need <= 2. * remaining)) {
 			_anchor = _placed;
 			_anchorProgress = _progress;
+			_rest = _shownRest;
 			_target = _desired;
 		} else if (finished || (need < 0)) {
 			const auto start = (need < 0) ? _placed : _target;
 			if (continueFrom(start)) {
-				_placed = start;
-				apply(reference + start);
+				put(reference, start, _rest, apply);
 			}
 			return;
 		}
 	}
-	_placed = place(progress);
 	_progress = progress;
 	const auto generation = _generation;
-	apply(reference + _placed);
+	put(reference, _anchor, passed(progress), apply);
 	if (!finished || (_generation != generation)) {
 		return;
 	}
@@ -165,6 +177,7 @@ bool ScrollFlight::continueFrom(int start) {
 	}
 	_anchor = start;
 	_anchorProgress = 0.;
+	_rest = (start == _placed) ? _shownRest : 0.;
 	_target = _desired;
 	_travel = _desired - start;
 	_progress = 0.;
@@ -179,14 +192,30 @@ bool ScrollFlight::continueFrom(int start) {
 	return true;
 }
 
-int ScrollFlight::place(float64 progress) const {
+float64 ScrollFlight::passed(float64 progress) const {
 	const auto fraction = (_anchorProgress >= 1.)
 		? 1.
 		: std::clamp(
 			(progress - _anchorProgress) / (1. - _anchorProgress),
 			0.,
 			1.);
-	return _anchor + int(base::SafeRound((_target - _anchor) * fraction));
+	return _rest + (_target - _anchor - _rest) * fraction;
+}
+
+void ScrollFlight::put(
+		int reference,
+		int base,
+		float64 offset,
+		const Fn<void(int)> &apply) {
+	const auto whole = int(base::SafeRound(offset));
+	const auto rest = _showRest ? (offset - whole) : 0.;
+	const auto generation = _generation;
+	_placed = base + whole;
+	_shownRest = rest;
+	apply(reference + _placed);
+	if (_showRest && _generation == generation) {
+		_showRest(rest);
+	}
 }
 
 } // namespace Tgw

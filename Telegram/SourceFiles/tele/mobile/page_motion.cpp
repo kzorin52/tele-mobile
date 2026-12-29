@@ -173,9 +173,9 @@ public:
 
 private:
 	struct Parts {
-		Fn<void(bool over, QRect to, QPoint from)> page;
-		Fn<void(QRect to, QColor color)> dim;
-		Fn<void(QRect to, float64 opacity)> shadow;
+		Fn<void(bool over, QRectF to, QPointF from)> page;
+		Fn<void(QRectF to, QColor color)> dim;
+		Fn<void(QRectF to, float64 opacity)> shadow;
 	};
 
 	void paintEvent(QPaintEvent *e) override;
@@ -613,29 +613,29 @@ void Motion::markShown() {
 std::vector<Ui::Rhi::LayerQuad> Motion::quads() const {
 	auto result = std::vector<Ui::Rhi::LayerQuad>();
 	enumerate({
-		.page = [&](bool over, QRect to, QPoint from) {
+		.page = [&](bool over, QRectF to, QPointF from) {
 			result.push_back({
 				.texture = over ? kOverTexture : kUnderTexture,
-				.to = QRectF(to),
-				.from = QRectF(QRect(from, to.size())),
+				.to = to,
+				.from = QRectF(from, to.size()),
 				.blend = false,
 			});
 		},
-		.dim = [&](QRect to, QColor color) {
+		.dim = [&](QRectF to, QColor color) {
 			result.push_back({
-				.to = QRectF(to),
+				.to = to,
 				.from = QRectF(0., 0., 1., 1.),
 				.color = color,
 			});
 		},
-		.shadow = [&](QRect to, float64 opacity) {
+		.shadow = [&](QRectF to, float64 opacity) {
 			const auto size = st::slideShadow.size()
 				* style::DevicePixelRatio();
 			auto color = QColor(255, 255, 255);
 			color.setAlphaF(opacity);
 			result.push_back({
 				.texture = kShadowTexture,
-				.to = QRectF(to),
+				.to = to,
 				.from = QRectF(QRect(QPoint(), size)),
 				.color = color,
 			});
@@ -646,15 +646,17 @@ std::vector<Ui::Rhi::LayerQuad> Motion::quads() const {
 
 void Motion::enumerate(const Parts &parts) const {
 	const auto ratio = style::DevicePixelRatio();
-	const auto full = size() * ratio;
+	const auto full = QSizeF(size() * ratio);
 	const auto progress = _state.value;
+	const auto place = [&](float64 position) {
+		return _layer ? position : base::SafeRound(position);
+	};
 	if (_kind == MotionKind::Menu) {
-		const auto hidden = int(base::SafeRound(
-			_overSize.width() * progress));
+		const auto hidden = place(_overSize.width() * progress);
 		const auto shown = _overSize.width() - hidden;
-		const auto rest = QRect(
+		const auto rest = QRectF(
 			shown,
-			0,
+			0.,
 			full.width() - shown,
 			full.height());
 		parts.page(false, rest, rest.topLeft());
@@ -663,37 +665,39 @@ void Motion::enumerate(const Parts &parts) const {
 		parts.dim(rest, dim);
 		parts.page(
 			true,
-			QRect(0, 0, shown, _overSize.height()),
-			QPoint(hidden, 0));
+			QRectF(0., 0., shown, _overSize.height()),
+			QPointF(hidden, 0.));
 		return;
 	}
-	const auto left = int(base::SafeRound(full.width() * progress));
+	const auto left = place(full.width() * progress);
 	if (_kind == MotionKind::Layer) {
-		parts.page(false, QRect(QPoint(), full), QPoint());
+		parts.page(false, QRectF(QPointF(), full), QPointF());
 		auto dim = st::layerBg->c;
 		dim.setAlphaF(dim.alphaF() * (1. - progress));
-		parts.dim(QRect(QPoint(), full), dim);
+		parts.dim(QRectF(QPointF(), full), dim);
 		parts.page(
 			true,
-			QRect(_position * ratio + QPoint(left, 0), _overSize),
-			QPoint());
+			QRectF(
+				QPointF(_position * ratio) + QPointF(left, 0.),
+				QSizeF(_overSize)),
+			QPointF());
 		return;
 	}
 	const auto flat = (_kind == MotionKind::Tabs);
 	if (left > 0) {
-		const auto offset = int(base::SafeRound(
-			full.width() * (1. - progress) * (flat ? 1. : kParallax)));
-		const auto to = QRect(0, 0, left, full.height());
-		parts.page(false, to, QPoint(offset, 0));
+		const auto offset = place(
+			full.width() * (1. - progress) * (flat ? 1. : kParallax));
+		const auto to = QRectF(0., 0., left, full.height());
+		parts.page(false, to, QPointF(offset, 0.));
 		if (!flat) {
 			parts.dim(
 				to,
 				QColor(0, 0, 0, int(255 * kDim * (1. - progress))));
 			const auto shadow = st::slideShadow.width();
 			parts.shadow(
-				QRect(
-					(left / ratio - shadow) * ratio,
-					0,
+				QRectF(
+					left - shadow * ratio,
+					0.,
 					shadow * ratio,
 					full.height()),
 				1. - progress);
@@ -702,8 +706,8 @@ void Motion::enumerate(const Parts &parts) const {
 	if (left < full.width()) {
 		parts.page(
 			true,
-			QRect(left, 0, full.width() - left, full.height()),
-			QPoint());
+			QRectF(left, 0., full.width() - left, full.height()),
+			QPointF());
 	}
 }
 
@@ -720,20 +724,20 @@ void Motion::paintEvent(QPaintEvent *e) {
 	}
 	p.scale(1. / ratio, 1. / ratio);
 	enumerate({
-		.page = [&](bool over, QRect to, QPoint from) {
+		.page = [&](bool over, QRectF to, QPointF from) {
 			const auto &image = over ? _over : _under;
-			p.drawImage(to.topLeft(), image, QRect(from, to.size()));
+			p.drawImage(to.topLeft(), image, QRectF(from, to.size()));
 		},
-		.dim = [&](QRect to, QColor color) {
+		.dim = [&](QRectF to, QColor color) {
 			p.fillRect(to, color);
 		},
-		.shadow = [&](QRect to, float64 opacity) {
+		.shadow = [&](QRectF to, float64 opacity) {
 			p.save();
 			p.scale(ratio, ratio);
 			p.setOpacity(opacity);
 			st::slideShadow.fill(
 				p,
-				QRect(to.topLeft() / ratio, to.size() / ratio));
+				QRectF(to.topLeft() / ratio, to.size() / ratio).toRect());
 			p.restore();
 		},
 	});

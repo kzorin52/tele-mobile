@@ -2981,16 +2981,19 @@ void Widget::scrollToDefault(bool verytop) {
 	startScrollUpButtonAnimation(false);
 
 	const auto scroll = [=] {
-		const auto animated
-			= int(base::SafeRound(_scrollToAnimation.value(scrollTo)));
+		const auto value = _scrollToAnimation.value(scrollTo);
+		const auto animated = int(base::SafeRound(value));
 		const auto animatedDelta = animated - scrollTo;
 		const auto realDelta = _scroll->scrollTop() - scrollTo;
 		if (base::OppositeSigns(realDelta, animatedDelta)) {
 			// We scrolled manually to the other side of target 'scrollTo'.
 			_scrollToAnimation.stop();
-		} else if (std::abs(realDelta) > std::abs(animatedDelta)) {
+		} else if (std::abs(realDelta) >= std::abs(animatedDelta)) {
 			// We scroll by animation only if it gets us closer to target.
-			_scroll->scrollToY(animated);
+			if (realDelta != animatedDelta) {
+				_scroll->scrollToY(animated);
+			}
+			_scroll->showRemainder(value - animated);
 		}
 	};
 

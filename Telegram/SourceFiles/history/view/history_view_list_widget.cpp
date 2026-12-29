@@ -1353,10 +1353,21 @@ void ListWidget::scrollTo(
 	const auto inputs = [=] {
 		return Tgw::ListScroll::Inputs(this);
 	};
+	const auto carryRest = [=] {
+		if (_scrollLayer && _scrollLayer->active()) {
+			_scrollToFlight.carryRest(
+				_scrollLayer->remainder() - _itemsRevealRest,
+				[=](float64 rest) {
+					_scrollToRest = rest;
+					showRests();
+				});
+		}
+	};
 	if (delta > 0 && scrollTop == height() - (_visibleBottom - _visibleTop)) {
 		// Animated scroll to bottom.
 		_scrollToBottomAnimation = true;
 		_scrollToFlight.start(-delta, 0, consumed, consumed(), inputs, nullptr);
+		carryRest();
 		_scrollToFlight.animate(
 			&_scrollToAnimation,
 			[=] { scrollToAnimationCallback(FullMsgId(), 0); },
@@ -1389,6 +1400,7 @@ void ListWidget::scrollTo(
 		count,
 		inputs,
 		std::move(placement));
+	carryRest();
 	_scrollToFlight.animate(
 		&_scrollToAnimation,
 		[=] { scrollToAnimationCallback(attachToId, relativeFinish); },
@@ -3405,6 +3417,12 @@ auto ListWidget::startMessageSendingAnimation(
 		.revealChanges = _itemsRevealHeightChanges.events(),
 		.view = [=] { return viewForItem(item); },
 		.paintContext = [=] { return preparePaintContext({}); },
+		.remainder = (_scrollLayer && _scrollLayer->active())
+			? Fn<float64()>([=] {
+				return _scrollLayer->remainderPixels()
+					/ float64(style::DevicePixelRatio());
+			})
+			: nullptr,
 	}, textFlightOnly);
 }
 
@@ -3419,20 +3437,26 @@ void ListWidget::showPremiumStickerTooltip(
 
 void ListWidget::revealItemsCallback() {
 	auto revealHeight = _itemRevealLift.revealHeight();
+	auto exactHeight = float64(revealHeight);
 	for (auto i = begin(_itemRevealAnimations)
 		; i != end(_itemRevealAnimations);) {
 		if (!i->second.animation.animating()) {
 			i = _itemRevealAnimations.erase(i);
 		} else {
 			revealHeight += i->second.current();
+			exactHeight += i->second.exact();
 			++i;
 		}
 	}
+	const auto wasRest = std::exchange(
+		_itemsRevealRest,
+		std::clamp(revealHeight - exactHeight, -0.5, 0.5));
 	if (_itemsRevealHeight != revealHeight) {
 		updateVisibleTopItem();
 		if (_visibleTopItem) {
 			// We're not at the bottom.
 			revealHeight = 0;
+			_itemsRevealRest = 0.;
 			_itemRevealAnimations.clear();
 			_itemRevealLift = {};
 		}
@@ -3452,11 +3476,23 @@ void ListWidget::revealItemsCallback() {
 		update();
 		restoreScrollPosition();
 		updateVisibleTopItem();
+		if (_itemsRevealRest || wasRest) {
+			showRests();
+		}
 
 		if (!_itemsRevealHeight) {
 			mouseActionUpdate(QCursor::pos());
 		}
 		_itemsRevealHeightChanges.fire({});
+	} else if (_itemsRevealRest != wasRest) {
+		showRests();
+	}
+}
+
+void ListWidget::showRests() {
+	if (_scrollLayer) {
+		_scrollLayer->showRemainder(_itemsRevealRest
+			+ (_scrollToAnimation.animating() ? _scrollToRest : 0.));
 	}
 }
 
@@ -4196,9 +4232,10 @@ void ListWidget::paintUserpics(
 				p.translate(shift, 0);
 				update(
 					QRect(
-						st::historyPhotoLeft + std::min(shift, 0),
+						st::historyPhotoLeft
+							+ int(std::floor(std::min(shift, 0.))),
 						userpicTop,
-						st::msgPhotoSize + std::abs(shift),
+						st::msgPhotoSize + int(std::ceil(std::abs(shift))),
 						st::msgPhotoSize));
 			}
 			if (const auto from = view->displayFrom()) {

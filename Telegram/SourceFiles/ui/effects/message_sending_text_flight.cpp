@@ -152,14 +152,14 @@ void ApplyTopFade(QImage &image, not_null<InputField*> field) {
 	return Premium::CubicBezier(0.25, 0.1, 0.25, 1., progress);
 }
 
-[[nodiscard]] int RevealHeight(
+[[nodiscard]] float64 RevealHeight(
 		int height,
 		int lift,
 		int lead,
 		float64 progress) {
 	const auto rise = RiseProgress(progress);
 	if (lift <= 0) {
-		return anim::interpolate(height, 0, rise);
+		return anim::interpolateToF(height, 0, rise);
 	}
 	// WHY: the morph box's top closes its lead over the bubble on the fade,
 	// not on the rise, so that part of the lifted reveal follows the fade
@@ -167,8 +167,8 @@ void ApplyTopFade(QImage &image, not_null<InputField*> field) {
 	const auto start = height - lift;
 	const auto follow = std::clamp(lead, 0, std::max(start, 0));
 	const auto fade = std::min(progress * kDuration / kFadeDuration, 1.);
-	return anim::interpolate(start - follow, 0, rise)
-		+ anim::interpolate(follow, 0, fade);
+	return anim::interpolateToF(start - follow, 0, rise)
+		+ anim::interpolateToF(follow, 0, fade);
 }
 
 [[nodiscard]] QImage TransparentImage(QSize size) {
@@ -741,10 +741,27 @@ void MessageSendingTextFlight::refresh() {
 	const auto slide = std::min(elapsed / kSlideDuration, 1.);
 	const auto x = 1. - anim::easeOutQuint(1., slide);
 	const auto y = 1. - RiseProgress(_progress);
-	_position = target + QPoint(
-		int(base::SafeRound(_residual->x() * x)),
-		int(base::SafeRound(_residual->y() * y)));
-	setGeometry(QRect(_position + _bounds.topLeft(), _bounds.size()));
+	const auto left = _residual->x() * x;
+	const auto top = _residual->y() * y;
+	if (_toInfo.remainder) {
+		const auto ratio = style::DevicePixelRatio();
+		const auto pixels = QPointF(
+			base::SafeRound(left * ratio),
+			base::SafeRound((top - _toInfo.remainder()) * ratio));
+		const auto whole = QPoint(
+			int(std::floor(pixels.x() / ratio)),
+			int(std::floor(pixels.y() / ratio)));
+		_position = target + whole;
+		_shift = pixels / ratio - QPointF(whole);
+	} else {
+		_position = target + QPoint(
+			int(base::SafeRound(left)),
+			int(base::SafeRound(top)));
+	}
+	const auto more = QSize(_shift.x() ? 1 : 0, _shift.y() ? 1 : 0);
+	setGeometry(QRect(
+		_position + _bounds.topLeft(),
+		_bounds.size() + more));
 	update();
 	if (_progress == 1. && target == *_target) {
 		finish();
@@ -803,7 +820,7 @@ ChatPaintContext MessageSendingTextFlight::prepareContext(
 
 void MessageSendingTextFlight::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
-	p.translate(-_bounds.topLeft());
+	p.translate(_shift - QPointF(_bounds.topLeft()));
 
 	const auto elapsed = _progress * kDuration;
 	const auto mix = std::min(elapsed / kFadeDuration, 1.);

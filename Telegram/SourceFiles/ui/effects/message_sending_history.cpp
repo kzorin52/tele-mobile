@@ -15,18 +15,28 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 namespace {
 
-[[nodiscard]] int RevealHeightAt(
+[[nodiscard]] float64 ExactRevealHeightAt(
 		const ItemRevealAnimation &reveal,
 		float64 progress) {
 	return reveal.compute
 		? reveal.compute(reveal.height, reveal.lift, progress)
-		: anim::interpolate(reveal.height, 0, progress);
+		: anim::interpolateToF(reveal.height, 0, progress);
+}
+
+[[nodiscard]] int RevealHeightAt(
+		const ItemRevealAnimation &reveal,
+		float64 progress) {
+	return int(base::SafeRound(ExactRevealHeightAt(reveal, progress)));
 }
 
 } // namespace
 
 int ItemRevealAnimation::current() const {
 	return RevealHeightAt(*this, animation.value(1.));
+}
+
+float64 ItemRevealAnimation::exact() const {
+	return ExactRevealHeightAt(*this, animation.value(1.));
 }
 
 int ItemRevealLift::revealHeight() const {
@@ -45,7 +55,7 @@ bool TooWideForTextSending(
 int StartItemReveal(
 		ItemRevealAnimation &reveal,
 		int height,
-		Fn<int(int height, int lift, float64 progress)> compute,
+		Fn<float64(int height, int lift, float64 progress)> compute,
 		ItemRevealLift *pending,
 		const HistoryItem *item) {
 	reveal.compute = std::move(compute);

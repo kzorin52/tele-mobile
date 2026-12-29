@@ -828,11 +828,17 @@ void OverlayWidget::RendererRhi::drawTexturedQuad(
 	});
 }
 
+float64 OverlayWidget::RendererRhi::pageShiftRest() const {
+	const auto shift = _owner->_phonePageShift;
+	return shift - base::SafeRound(shift);
+}
+
 void OverlayWidget::RendererRhi::paintUsingRaster(
 		QRect rect,
 		Fn<void(QPainter&)> method,
 		bool transparent,
-		float opacity) {
+		float opacity,
+		float64 shift) {
 	if (!_initialized) {
 		return;
 	}
@@ -858,7 +864,7 @@ void OverlayWidget::RendererRhi::paintUsingRaster(
 			QRhiTextureUploadEntry(0, 0,
 				QRhiTextureSubresourceUploadDescription(raster))));
 
-	const auto rRect = transformRect(rect);
+	const auto rRect = transformRect(QRectF(rect).translated(shift, 0.));
 	const float coords[] = {
 		rRect.left(), rRect.bottom(),
 		0.f, 0.f,
@@ -1648,7 +1654,7 @@ void OverlayWidget::RendererRhi::paintRadialLoading(
 		const auto newInner = QRect(QPoint(), inner.size());
 		_owner->paintRadialLoadingContent(p, newInner, radial, radialOpacity);
 	};
-	paintUsingRaster(inner, paintContent, true);
+	paintUsingRaster(inner, paintContent, true, 1.f, pageShiftRest());
 }
 
 void OverlayWidget::RendererRhi::paintThemePreview(QRect outer) {
@@ -1672,7 +1678,7 @@ void OverlayWidget::RendererRhi::paintDocumentBubble(
 		const auto newIcon = icon.translated(-outer.topLeft());
 		_owner->paintDocumentBubbleContent(p, newOuter, newIcon, newOuter);
 	};
-	paintUsingRaster(outer, paintContent, true);
+	paintUsingRaster(outer, paintContent, true, 1.f, pageShiftRest());
 }
 
 void OverlayWidget::RendererRhi::paintSaveMsg(QRect outer) {

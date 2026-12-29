@@ -784,7 +784,9 @@ void Service::draw(QPainter &p, PaintContext context) const {
 	if (gestureShift) {
 		p.translate(-gestureShift, 0);
 		if (context.reactionInfo && context.reactionInfo->effectPaint) {
-			context.reactionInfo->effectOffset += QPoint(gestureShift, 0);
+			context.reactionInfo->effectOffset += QPoint(
+				int(base::SafeRound(gestureShift)),
+				0);
 		}
 		const auto blockWidth = std::max(
 			onlyMedia ? 0 : std::min(maxWidth(), block.width()),

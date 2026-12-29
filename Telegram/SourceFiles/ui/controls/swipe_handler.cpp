@@ -169,13 +169,15 @@ void SetupSwipeHandler(SwipeHandlerArgs &&args) {
 		const auto band = state->finishByTopData.rubberBand
 			? -ReplyBand(ratio * state->threshold, state->threshold)
 			: 0.;
-		const auto translation = state->finishByTopData.rubberBand
-			? int(base::SafeRound(band))
-			: (int(base::SafeRound(thresholdShift))
-				+ int(base::SafeRound(damped)));
 		const auto exactTranslation = state->finishByTopData.rubberBand
 			? band
 			: (thresholdShift + DampedOverswipe(overswipeShift));
+		const auto pixels = style::DevicePixelRatio();
+		const auto translation = Ui::PhoneMode()
+			? (base::SafeRound(exactTranslation * pixels) / pixels)
+			: state->finishByTopData.rubberBand
+			? base::SafeRound(band)
+			: (base::SafeRound(thresholdShift) + base::SafeRound(damped));
 		state->data.msgBareId = state->finishByTopData.msgBareId;
 		state->data.translation = translation
 			* state->directionInt;

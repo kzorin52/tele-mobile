@@ -92,6 +92,7 @@ private:
 	std::optional<Morph> _morph;
 	const QPoint _start;
 	QPoint _position;
+	QPointF _shift;
 	std::optional<QPoint> _target;
 	std::optional<QPoint> _residual;
 	int _bandTop = 0;

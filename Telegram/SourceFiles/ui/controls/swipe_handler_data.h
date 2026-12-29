@@ -20,9 +20,9 @@ struct SwipeContextData final {
 		return !empty();
 	}
 
-	[[nodiscard]] int visualTranslationFor(int64 bareId) const {
+	[[nodiscard]] float64 visualTranslationFor(int64 bareId) const {
 		if (!translation || (msgBareId != bareId)) {
-			return 0;
+			return 0.;
 		}
 		return inverted ? translation : -translation;
 	}
@@ -31,7 +31,7 @@ struct SwipeContextData final {
 	float64 reachRatio = 0.;
 	float64 exactTranslation = 0.;
 	int64 msgBareId = 0;
-	int translation = 0;
+	float64 translation = 0.;
 	int cursorTop = 0;
 	bool inverted = false;
 };

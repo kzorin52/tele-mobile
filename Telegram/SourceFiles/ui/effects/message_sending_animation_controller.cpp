@@ -442,6 +442,7 @@ void Content::createBubble() {
 		.currentGlobalTopLeft = [=] { return globalTopLeft(true); },
 		.view = std::move(target.view),
 		.paintContext = std::move(target.paintContext),
+		.remainder = std::move(target.remainder),
 	};
 }
 

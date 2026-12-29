@@ -202,7 +202,12 @@ template <typename Scroll>
 	}
 	const auto from = std::min(scroll->scrollTop(), 3 * scroll->height());
 	animation.start(crl::guard(scroll, [=, &animation] {
-		scroll->scrollToY(qRound(animation.value(0.)));
+		const auto value = animation.value(0.);
+		const auto whole = qRound(value);
+		scroll->scrollToY(whole);
+		if constexpr (std::is_same_v<Scroll, Ui::ElasticScroll>) {
+			scroll->showRemainder(value - whole);
+		}
 	}), from, 0., kToTopDuration, anim::easeOutQuint);
 	return true;
 }
