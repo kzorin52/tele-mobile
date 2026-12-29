@@ -74,8 +74,7 @@ SingleMediaPreview *SingleMediaPreview::Create(
 	result->setModifyAllowed(
 		file.canEditVideo() || file.hasAudioEditScene());
 	result->setCanShowHighQualityBadge(file.canUseHighQualityPhoto());
-	result->setCanShowAnimatedBadge((file.hasAnimatedEditScene()
-			&& !file.hasAudioEditScene())
+	result->setCanShowAnimatedBadge(file.hasSilentAnimatedEdit()
 		|| Tele::SendsAsGif(file, false));
 	result->setVideoQuality(file.videoQuality());
 	return result;

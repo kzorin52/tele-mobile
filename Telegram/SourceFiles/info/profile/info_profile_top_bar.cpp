@@ -103,6 +103,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/color_contrast.h"
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
+#include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/top_background_gradient.h"
 #include "ui/ui_utility.h"
@@ -630,8 +631,10 @@ TopBar::TopBar(
 			_gifPausedChecker,
 			[=] { update(); });
 	} else if (!_savedMessages) {
-		updateVideoUserpic();
-		Tele::StaticUserpicsChatsChanges(
+		rpl::merge(
+			PowerSaving::OnValue(
+				PowerSaving::kChatUserpics) | rpl::to_empty,
+			Tele::StaticUserpicsChatsChanges()
 		) | rpl::on_next([=] {
 			updateVideoUserpic();
 			update();

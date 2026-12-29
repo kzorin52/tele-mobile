@@ -140,6 +140,10 @@ void CollectAnchors(
 	const RichPage &page,
 	const std::vector<SelectableSegment> &segments,
 	MarkdownArticleSelection selection,
-	const MarkdownArticleSelectionEndpoints *endpoints = nullptr);
+	const MarkdownArticleSelectionEndpoints *endpoints = nullptr,
+	Fn<std::optional<MarkdownArticleLeafPoint>(
+		const PreparedEditLeafSource &source,
+		MarkdownArticleSelectionPosition position,
+		MarkdownArticleTextEdge edge)> pointForDisplay = nullptr);
 
 } // namespace Iv::Markdown

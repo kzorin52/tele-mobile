@@ -14,6 +14,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Dialogs {
 
+bool MatchesNameWords(not_null<Entry*> entry, const QStringList &words) {
+	const auto &names = entry->chatListNameWords();
+	return ranges::all_of(words, [&](const QString &word) {
+		return ranges::any_of(names, [&](const QString &name) {
+			return name.startsWith(word);
+		});
+	});
+}
+
 IndexedList::IndexedList(SortMode sortMode, FilterId filterId)
 : _sortMode(sortMode)
 , _filterId(filterId)

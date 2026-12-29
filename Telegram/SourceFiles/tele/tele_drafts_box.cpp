@@ -294,7 +294,11 @@ bool SendDraft(
 					: tr::lng_attach_failed(tr::now)));
 			return false;
 		}
-		session->api().sendRichMessage(page, *serialized.value, action);
+		session->api().sendRichMessage(
+			page,
+			Iv::FlattenRichPageSummary(page),
+			*serialized.value,
+			action);
 		sent();
 		return true;
 	} else if (!files) {

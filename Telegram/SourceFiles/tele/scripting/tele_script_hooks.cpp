@@ -3068,7 +3068,11 @@ bool Host::interceptSendRich(
 			const auto page = full ? full : item->richPage();
 			item->destroy();
 			if (page) {
-				session->api().sendRichMessage(page, richMessage, copy);
+				session->api().sendRichMessage(
+					page,
+					summary,
+					richMessage,
+					copy);
 			}
 		},
 		.dropped = [=] {

@@ -721,6 +721,8 @@ ListWidget::ListWidget(
 		}, lifetime());
 	}
 
+	Dialogs::Ui::SubscribeToVideoUserpicsPowerSaving(this, &_videoUserpics);
+
 	_session->data().viewRepaintRequest(
 	) | rpl::on_next([this](Data::RequestViewRepaint data) {
 		if (data.view->delegate() != this) {
@@ -4019,12 +4021,18 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		? clip.united(
 			QRect(0, _visibleTop, width(), _visibleBottom - _visibleTop))
 		: clip;
-	auto from = std::lower_bound(begin(_items), end(_items), range.top() - collapseGapTotal, [this](auto &elem, int top) {
-		return this->itemTop(elem) + elem->height() <= top;
-	});
-	auto to = std::lower_bound(begin(_items), end(_items), range.top() + range.height(), [this](auto &elem, int bottom) {
-		return this->itemTop(elem) < bottom;
-	});
+	const auto from = std::lower_bound(
+		begin(_items),
+		end(_items),
+		range.top() - collapseGapTotal,
+		[&](const auto &elem, int top) {
+			return itemTop(elem) + elem->height() <= top;
+		});
+	const auto to = std::lower_bound(
+		begin(_items),
+		end(_items),
+		range.top() + range.height(),
+		[&](const auto &elem, int bottom) { return itemTop(elem) < bottom; });
 
 	auto context = preparePaintContext(clip);
 	context.highlightPathCache = &_highlightPathCache;
@@ -4412,7 +4420,13 @@ void ListWidget::paintForumThreadBars(
 			const auto barY = barTop - st::msgServiceMargin.top();
 			const auto width = view->width();
 			if (const auto bar = view->Get<ForumThreadBar>()) {
-				bar->paint(p, context.st, barY, width, _isChatWide, !barInPlace);
+				bar->paint(
+					p,
+					context.st,
+					barY,
+					width,
+					_isChatWide,
+					!barInPlace);
 			} else {
 				_forumThreadBarWidth = ForumThreadBar::PaintForGetWidth(
 					p,
@@ -6837,7 +6851,7 @@ std::unique_ptr<QMimeData> ListWidget::prepareDrag() {
 		return true;
 	};
 	const auto forwardSelection = uponSelected
-		&& !_delegate->listAllowsDragForward()
+		&& (_selected.size() == 1 || !_delegate->listAllowsDragForward())
 		&& !_selected.empty()
 		&& canForwardAll();
 	if (auto mimeData = TextUtilities::MimeDataFromText(selectedText)) {
@@ -7905,21 +7919,34 @@ QAccessible::Role ListWidget::accessibilityChildSubItemRole() const {
 	return QAccessible::Cell;
 }
 
-QString ListWidget::accessibilityChildSubItemName(
-		int row,
-		int column) const {
+auto ListWidget::accessibilitySubItemAt(int row, int column) const
+-> std::optional<HistoryView::MessageSubItem> {
 	const auto barIndex = accessibilityUnreadBarIndex();
 	if (barIndex >= 0 && row == barIndex) {
-		return {};
+		return std::nullopt;
 	}
 	const auto &active = computeActiveColumns(row);
 	if (column < 0 || column >= int(active.size())) {
-		return {};
+		return std::nullopt;
 	}
-	return HistoryView::MessageSubItemLabel(active[column]);
+	return active[column];
 }
 
-QString ListWidget::accessibilityChildSubItemValue(
+QString ListWidget::accessibilityChildSubItemDescription(
+		int row,
+		int column) const {
+	const auto item = accessibilitySubItemAt(row, column);
+	return item ? HistoryView::MessageSubItemLabel(*item) : QString();
+}
+
+QString ListWidget::accessibilityChildSubItemIdentifier(
+		int row,
+		int column) const {
+	const auto item = accessibilitySubItemAt(row, column);
+	return item ? HistoryView::MessageSubItemIdentifier(*item) : QString();
+}
+
+QString ListWidget::accessibilityChildSubItemName(
 		int row,
 		int column) const {
 	const auto barIndex = accessibilityUnreadBarIndex();

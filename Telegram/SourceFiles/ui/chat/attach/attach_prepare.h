@@ -47,9 +47,12 @@ struct PreparedFileInformation {
 		bool supportsStreaming = false;
 		bool hasAudio = false;
 		bool silentVideo = false;
+		bool thumbnailPending = false;
 		crl::time duration = -1;
-		// Always the raw frame at |modifications.cover|, never modified.
+		// Raw frame, never modified.
 		QImage thumbnail;
+		// Where |thumbnail| starts in the file, zero for its first frame.
+		crl::time thumbnailTime = 0;
 		Editor::VideoModifications modifications;
 	};
 
@@ -100,6 +103,7 @@ struct PreparedFile {
 	[[nodiscard]] bool canUseHighQualityPhoto() const;
 	[[nodiscard]] bool hasAnimatedEditScene() const;
 	[[nodiscard]] bool hasAudioEditScene() const;
+	[[nodiscard]] bool hasSilentAnimatedEdit() const;
 	[[nodiscard]] bool sendsVideoAsGif() const;
 
 	[[nodiscard]] bool canEditVideo() const;
@@ -174,6 +178,9 @@ struct PreparedList {
 	std::vector<PreparedFile> files;
 	std::deque<PreparedFile> filesToProcess;
 	std::optional<bool> overrideSendImagesAsPhotos;
+	std::optional<bool> overrideGroupFiles;
+	uint64 price = 0;
+	bool invertCaption = false;
 };
 
 struct PreparedGroup {

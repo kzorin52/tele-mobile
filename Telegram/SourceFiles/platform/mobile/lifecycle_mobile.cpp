@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/qt_signal_producer.h"
 #include "base/timer.h"
 #include "calls/calls_instance.h"
+#include "chat_helpers/stickers_emoji_image_loader.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/sandbox.h"
@@ -140,7 +141,7 @@ void ReleaseMemory() {
 	Ui::ScrollLayer::ReleaseMemory();
 	QPixmapCache::clear();
 	Lottie::ReleaseLoopFrames();
-	Core::App().clearEmojiSourceImages();
+	Core::App().emojiImages().clear();
 	ReleaseSystemMemory();
 }
 

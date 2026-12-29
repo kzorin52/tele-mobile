@@ -445,7 +445,11 @@ void SendMedia(
 			AddSkipped(skipped, u"rich messages"_q);
 			return false;
 		}
-		api->sendRichMessage(page, *serialized.value, action);
+		api->sendRichMessage(
+			page,
+			item->originalText(),
+			*serialized.value,
+			action);
 		return true;
 	}
 	case Kind::Media:

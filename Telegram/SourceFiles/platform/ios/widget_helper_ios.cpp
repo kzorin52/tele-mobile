@@ -29,7 +29,10 @@ Launched Launch(const QStringList &arguments) {
 	}
 	const auto sandbox = std::make_shared<Sandbox>(
 		std::move(channel.child),
-		std::to_string(AppVersion));
+		std::to_string(AppVersion),
+		(arguments.contains(QString::fromLatin1(kHighlightArgument))
+			? Sandbox::Serving::Highlighting
+			: Sandbox::Serving::Widgets));
 	const auto error = sandbox->start();
 	if (!error.empty()) {
 		return { .error = QString::fromStdString(error) };

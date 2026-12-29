@@ -419,8 +419,8 @@ void ScheduledWidget::setupComposeControls() {
 	}, lifetime());
 
 	_composeControls->sendRequests(
-	) | rpl::on_next([=] {
-		send();
+	) | rpl::on_next([=](Api::SendOptions options) {
+		sendScheduled({ .skipAiRewrite = options.skipAiRewrite });
 	}, lifetime());
 
 	_composeControls->sendVoiceRequests(
@@ -474,7 +474,6 @@ void ScheduledWidget::setupComposeControls() {
 		controller()->hideLayer(anim::type::normal);
 		const auto document = data.document;
 		const auto callback = crl::guard(this, [=](Api::SendOptions options) {
-			options.fromStickerSet = data.options.fromStickerSet;
 			auto messageToSend = Api::MessageToSend(
 				prepareSendAction(options));
 			messageToSend.textWithTags = data.caption;
@@ -482,10 +481,14 @@ void ScheduledWidget::setupComposeControls() {
 		});
 		if (data.options.scheduled) {
 			callback(data.options);
-			return;
+		} else {
+			controller()->show(PrepareScheduleBox(
+				this,
+				_show,
+				sendMenuDetails(),
+				callback,
+				data.options));
 		}
-		controller()->show(
-			PrepareScheduleBox(this, _show, sendMenuDetails(), callback));
 	}, lifetime());
 
 	_composeControls->photoChosen(
@@ -687,6 +690,18 @@ void ScheduledWidget::sendingFilesConfirmed(
 	if (showSendingFilesError(*bundle)) {
 		return;
 	}
+	if (!options.scheduled) {
+		const auto callback = [=](Api::SendOptions chosen) {
+			sendingFilesConfirmed(bundle, chosen);
+		};
+		controller()->show(PrepareScheduleBox(
+			this,
+			_show,
+			sendMenuDetails(),
+			callback,
+			options));
+		return;
+	}
 	const auto compress = bundle->way.sendImagesAsPhotos();
 	const auto type = compress ? SendMediaType::Photo : SendMediaType::File;
 	auto action = prepareSendAction(options);
@@ -780,6 +795,9 @@ Api::SendAction ScheduledWidget::prepareSendAction(
 
 bool ScheduledWidget::showSendMessageError(
 		const TextWithTags &textWithTags) const {
+	if (_composeControls->showEphemeralScheduleError(textWithTags.text)) {
+		return true;
+	}
 	const auto error = GetErrorForSending(
 		_history->peer,
 		{
@@ -799,7 +817,7 @@ bool ScheduledWidget::showSendMessageError(
 	return true;
 }
 
-void ScheduledWidget::send() {
+void ScheduledWidget::sendScheduled(Api::SendOptions initialOptions) {
 	const auto textWithTags = _composeControls->getTextWithAppliedMarkdown();
 	if (textWithTags.text.isEmpty() && !_composeControls->readyToForward()) {
 		return;
@@ -807,8 +825,12 @@ void ScheduledWidget::send() {
 		return;
 	}
 	const auto callback = [=](Api::SendOptions options) { send(options); };
-	controller()->show(
-		PrepareScheduleBox(this, _show, sendMenuDetails(), callback));
+	controller()->show(PrepareScheduleBox(
+		this,
+		_show,
+		sendMenuDetails(),
+		callback,
+		initialOptions));
 }
 
 void ScheduledWidget::send(Api::SendOptions options) {
@@ -872,7 +894,7 @@ void ScheduledWidget::sendVoice(
 		data.video,
 		data.videoSource,
 		prepareSendAction(options));
-	_composeControls->clearListenState();
+	_composeControls->clearListenState(data.preview);
 }
 
 void ScheduledWidget::edit(
@@ -1693,6 +1715,13 @@ Window::SectionActionResult ScheduledWidget::sendBotCommand(
 void ScheduledWidget::listSendBotCommand(
 		const QString &command,
 		const FullMsgId &context) {
+	const auto wrapped = Bot::WrapCommandInChat(
+		_history->peer,
+		command,
+		context);
+	if (_composeControls->showEphemeralScheduleError(wrapped)) {
+		return;
+	}
 	const auto callback = [=](Api::SendOptions options) {
 		const auto text = Bot::WrapCommandInChat(
 			_history->peer,

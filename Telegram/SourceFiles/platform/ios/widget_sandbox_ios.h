@@ -18,9 +18,15 @@ namespace Platform::WidgetHelper {
 
 class Sandbox final : public std::enable_shared_from_this<Sandbox> {
 public:
+	enum class Serving {
+		Widgets,
+		Highlighting,
+	};
+
 	Sandbox(
 		std::unique_ptr<twidget::SandboxRemoteStream> stream,
-		std::string build);
+		std::string build,
+		Serving serving);
 	Sandbox(const Sandbox &other) = delete;
 	Sandbox &operator=(const Sandbox &other) = delete;
 	~Sandbox();
@@ -43,6 +49,7 @@ private:
 
 	const std::unique_ptr<twidget::SandboxRemoteStream> _stream;
 	const std::string _build;
+	const Serving _serving = Serving::Widgets;
 	_malloc_zone_t *_zone = nullptr;
 	std::atomic<size_t> _bytes = 0;
 	std::atomic<size_t> _peak = 0;

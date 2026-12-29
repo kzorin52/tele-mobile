@@ -42,4 +42,12 @@ Integration &Integration::Instance() {
 	return *GlobalInstance;
 };
 
+void Integration::requestConnectionCheck() {
+	_connectionCheckRequests.fire({});
+}
+
+rpl::producer<> Integration::connectionCheckRequests() const {
+	return _connectionCheckRequests.events();
+}
+
 } // namespace Platform

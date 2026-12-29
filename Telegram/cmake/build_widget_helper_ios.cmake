@@ -49,6 +49,7 @@ endfunction()
 file(MAKE_DIRECTORY "${source}/${sandbox}/crates")
 link_source(twidget)
 link_source(nova-safe)
+link_source(libprisma)
 file(GLOB parts RELATIVE "${HELPER_THIRD_PARTY}"
     "${HELPER_THIRD_PARTY}/${sandbox}/*"
     "${HELPER_THIRD_PARTY}/${sandbox}/crates/*")

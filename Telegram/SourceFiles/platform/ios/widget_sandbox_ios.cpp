@@ -522,9 +522,11 @@ struct Sandbox::Hooks {
 
 Sandbox::Sandbox(
 	std::unique_ptr<twidget::SandboxRemoteStream> stream,
-	std::string build)
+	std::string build,
+	Serving serving)
 : _stream(std::move(stream))
-, _build(std::move(build)) {
+, _build(std::move(build))
+, _serving(serving) {
 }
 
 Sandbox::~Sandbox() = default;
@@ -573,14 +575,23 @@ void Sandbox::serve() {
 		.time_zone_offset = Hooks::TimeZoneOffset,
 		.random = Hooks::RandomBytes,
 	};
+	const auto guarded = tw_helper_lockdown{
+		.context = this,
+		.lockdown = [](void*, size_t *size) noexcept -> const uint8_t* {
+			*size = 0;
+			return nullptr;
+		},
+	};
+	const auto highlighting = (_serving == Serving::Highlighting);
 	auto size = size_t();
 	const auto reason = tw_helper_serve(
 		&stream,
 		&platform,
 		reinterpret_cast<const uint8_t*>(_build.data()),
 		_build.size(),
-		nullptr,
+		highlighting ? &guarded : nullptr,
 		false,
+		highlighting,
 		&size);
 	Hooks::Outside([&](Thread *) {
 		const auto lock = std::lock_guard(_mutex);

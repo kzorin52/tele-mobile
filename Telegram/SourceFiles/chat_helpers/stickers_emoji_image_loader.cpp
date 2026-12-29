@@ -16,12 +16,24 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Stickers {
 namespace {
 
+constexpr auto kClearTimeout = 10 * crl::time(1000);
+
 [[nodiscard]] bool EnsureLoaded(
 		const std::shared_ptr<Ui::Emoji::UniversalImages> &images,
 		EmojiPtr emoji) {
 	return Platform::IsMobile()
 		? images->ensureLoadedOnly(emoji->sprite())
 		: images->ensureLoaded();
+}
+
+[[nodiscard]] auto PrepareSourceImages(bool large)
+-> std::shared_ptr<Ui::Emoji::UniversalImages> {
+	const auto &images = Ui::Emoji::SourceImages();
+	if (large && !Platform::IsMobile()) {
+		return images;
+	}
+	Ui::Emoji::ClearSourceImages(images);
+	return std::make_shared<Ui::Emoji::UniversalImages>(images->id());
 }
 
 } // namespace
@@ -42,6 +54,9 @@ void EmojiImageLoader::init(
 }
 
 QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
+	if (!_images) {
+		return {};
+	}
 	const auto loaded = EnsureLoaded(_images, emoji);
 	const auto factor = style::DevicePixelRatio();
 	const auto side = st::largeEmojiSize + 2 * st::largeEmojiOutline;
@@ -101,7 +116,7 @@ QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
 }
 
 QImage EmojiImageLoader::prepareWithoutOutline(EmojiPtr emoji) const {
-	if (!EnsureLoaded(_images, emoji)) {
+	if (!_images || !EnsureLoaded(_images, emoji)) {
 		return QImage();
 	}
 	const auto factor = style::DevicePixelRatio();
@@ -120,10 +135,81 @@ void EmojiImageLoader::switchTo(std::shared_ptr<UniversalImages> images) {
 	_images = std::move(images);
 }
 
+void EmojiImageLoader::finish() {
+	_images = nullptr;
+}
+
 auto EmojiImageLoader::releaseImages() -> std::shared_ptr<UniversalImages> {
 	return std::exchange(
 		_images,
 		std::make_shared<UniversalImages>(_images->id()));
+}
+
+void EmojiImages::start(bool large, rpl::producer<bool> changes) {
+	if (_state != State::Active) {
+		return;
+	}
+	_large = large;
+	_loader.with([
+		source = PrepareSourceImages(large),
+		large
+	](EmojiImageLoader &loader) mutable {
+		loader.init(std::move(source), large);
+	});
+
+	_clearTimer.setCallback([=] { clear(); });
+	std::move(changes) | rpl::on_next([=](bool enabled) {
+		_large = enabled;
+		if (enabled) {
+			_clearTimer.cancel();
+		} else {
+			_clearTimer.callOnce(kClearTimeout);
+		}
+	}, _lifetime);
+
+	Ui::Emoji::Updated(
+	) | rpl::on_next([=] {
+		_loader.with([
+			source = PrepareSourceImages(_large)
+		](EmojiImageLoader &loader) mutable {
+			loader.switchTo(std::move(source));
+		});
+	}, _lifetime);
+}
+
+void EmojiImages::clear() {
+	if (_state != State::Active) {
+		return;
+	}
+	_loader.with([](EmojiImageLoader &loader) {
+		crl::on_main([images = loader.releaseImages()] {
+			Ui::Emoji::ClearSourceImages(images);
+		});
+	});
+}
+
+auto EmojiImages::loader() const
+-> crl::weak_on_queue<const EmojiImageLoader> {
+	return (_state == State::Active)
+		? _loader.weak()
+		: crl::weak_on_queue<const EmojiImageLoader>();
+}
+
+bool EmojiImages::preventExit(Fn<void()> retry) {
+	if (_state == State::Active) {
+		_state = State::Closing;
+		_lifetime.destroy();
+		_clearTimer.cancel();
+		const auto done = crl::guard(this, [=] {
+			_state = State::Closed;
+			retry();
+		});
+		_loader.with([=](EmojiImageLoader &loader) {
+			loader.finish();
+			crl::on_main(done);
+		});
+	}
+	return _state != State::Closed;
 }
 
 } // namespace Stickers

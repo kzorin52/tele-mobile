@@ -95,7 +95,6 @@ public:
 		StateRequest request) const override;
 
 	bool voiceProgressAnimationCallback(crl::time now);
-	[[nodiscard]] bool repaintVoicePlayback() const;
 
 	void clickHandlerActiveChanged(const ClickHandlerPtr &p, bool active) override;
 	void clickHandlerPressedChanged(const ClickHandlerPtr &p, bool pressed) override;
@@ -116,6 +115,8 @@ protected:
 	bool dataLoaded() const override;
 
 private:
+	struct TranscribeHighlight;
+
 	enum class LayoutMode {
 		Full,
 		Grouped,
@@ -154,7 +155,17 @@ private:
 	void setStatusSize(int64 newSize, TimeId realDuration = 0) const;
 	bool updateStatusText(
 		std::optional<int> *voicePositionMs = nullptr) const; // returns showPause
-	[[nodiscard]] TextSelection transcribeHighlight(int positionMs) const;
+	void paintTranscribed(
+		QPainter &p,
+		const PaintContext &context,
+		QPoint position,
+		int availableWidth,
+		std::optional<int> positionMs,
+		TextSelection selection) const;
+	[[nodiscard]] bool validateTranscribeHighlight(
+		std::optional<int> positionMs,
+		int availableWidth,
+		float64 ratio) const;
 	[[nodiscard]] int thumbedLinkMaxWidth() const;
 
 	[[nodiscard]] bool downloadInCorner() const;
@@ -194,6 +205,7 @@ private:
 	mutable TooltipFilename _tooltipFilename;
 
 	TtlPaintCallback _drawTtl;
+	mutable std::unique_ptr<TranscribeHighlight> _transcribeHighlight;
 
 	mutable float64 _voiceHoverProgress = -1;
 

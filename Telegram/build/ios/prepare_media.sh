@@ -6,7 +6,7 @@ source "$root/Telegram/build/ios/env.sh"
 patches="$root/Telegram/ThirdParty/patches"
 recipes="$root/Telegram/build/prepare/prepare.py"
 
-stages=(dav1d openh264 libvpx libavif libjxl regex ffmpeg libheif)
+stages=(dav1d openh264 libvpx libavif libjxl ffmpeg libheif)
 
 if [ $# -eq 0 ]; then
 	set -- iphoneos iphonesimulator
@@ -24,8 +24,7 @@ revision() {
 		libavif) echo refs/tags/v1.4.2 ;;
 		libjxl) echo refs/tags/v0.13.0 ;;
 		brotli) echo refs/tags/v1.2.1 ;;
-		regex) echo refs/tags/boost-1.92.0 ;;
-		ffmpeg) echo b591b1fc0f69af869a2462963b96ef8aeeb456b6 ;;
+		ffmpeg) echo ffe6cbcbb34c2e352d18ca16b998e4887354a418 ;;
 		libheif) echo refs/tags/v1.23.7 ;;
 	esac
 }
@@ -37,7 +36,6 @@ repository() {
 		libvpx) echo https://github.com/webmproject/libvpx.git ;;
 		libavif) echo https://github.com/AOMediaCodec/libavif.git ;;
 		libjxl) echo https://github.com/libjxl/libjxl.git ;;
-		regex) echo https://github.com/boostorg/regex.git ;;
 		ffmpeg) echo https://github.com/FFmpeg/FFmpeg.git ;;
 		libheif) echo https://github.com/strukturag/libheif.git ;;
 	esac
@@ -201,11 +199,6 @@ build_libjxl() {
 		-D JPEGXL_WARNINGS_AS_ERRORS=OFF
 }
 
-build_regex() {
-	mkdir -p "$TELE_IOS_LIBS/$TELE_SDK/regex"
-	rsync -a --delete "$TELE_IOS_SRC/regex/include" "$TELE_IOS_LIBS/$TELE_SDK/regex/"
-}
-
 ffmpeg_options() {
 	sed -n '/^    configureFFmpeg() {/,/^    }/p' "$recipes" \
 		| grep -oE -- '--(enable|disable)-[a-z0-9_=-]+'
@@ -268,7 +261,6 @@ stage_outputs() {
 			for name in jxl jxl_cms jxl_threads hwy brotlidec brotlienc brotlicommon; do
 				echo "local/lib/lib$name.a"
 			done ;;
-		regex) echo regex/include/boost/regex.hpp ;;
 		ffmpeg)
 			local name
 			for name in avfilter avformat avcodec swresample swscale avutil; do
