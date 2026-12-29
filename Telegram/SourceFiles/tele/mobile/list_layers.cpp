@@ -65,6 +65,23 @@ struct UnderKey {
 	return result;
 }
 
+[[nodiscard]] std::optional<Ui::ScrollLayerUnderKey> ShareUnder(
+		const UnderKey &key) {
+	if (!key.color && (key.shown < 1. || key.waiting || !key.now)) {
+		return std::nullopt;
+	}
+	const auto pack = [](int a, int b) {
+		return (uint64(uint32(a)) << 32) | uint32(b);
+	};
+	return Ui::ScrollLayerUnderKey{
+		pack(key.fill.width(), key.fill.height()),
+		pack(key.shift.x(), key.shift.y()),
+		key.color,
+		uint64(key.now),
+		uint64(key.prepared),
+	};
+}
+
 void RepaintAtMidnight(
 		not_null<Ui::ScrollLayer*> layer,
 		rpl::lifetime &lifetime) {
@@ -118,6 +135,7 @@ void SetupChatLayer(ChatLayerArgs &&args) {
 					args.section,
 					clip.translated(shift));
 			},
+			.underShared = [=] { return ShareUnder(*key); },
 			.floating = [=] { return list->floatingParts(); },
 			.paintFloating = [=](QPainter &p, QRect clip) {
 				list->paintFloating(p, clip);

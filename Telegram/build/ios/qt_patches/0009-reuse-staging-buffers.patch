@@ -1,0 +1,118 @@
+diff --git a/src/gui/rhi/qrhimetal.mm b/src/gui/rhi/qrhimetal.mm
+--- a/src/gui/rhi/qrhimetal.mm
++++ b/src/gui/rhi/qrhimetal.mm
+@@ -291,6 +291,22 @@ struct QRhiMetalData
+     static const int TEXBUF_ALIGN = 256; // probably not accurate
+ 
+     QHash<QRhiShaderStage, QMetalShader> shaderCache;
++
++    struct FreeStagingBuffer {
++        id<MTLBuffer> buffer;
++        quint64 usedInFrame;
++    };
++    static constexpr NSUInteger MIN_REUSED_STAGING_SIZE = 64 * 1024;
++    static constexpr NSUInteger MAX_REUSED_STAGING_SIZE = 6 * 1024 * 1024;
++    static constexpr NSUInteger MAX_FREE_STAGING_BYTES = 16 * 1024 * 1024;
++    static constexpr quint64 STAGING_KEPT_FRAMES = 30;
++    QVarLengthArray<FreeStagingBuffer, 16> freeStagingBuffers;
++    NSUInteger freeStagingBytes = 0;
++    quint64 stagingFrame = 0;
++
++    id<MTLBuffer> takeStagingBuffer(NSUInteger size);
++    void returnStagingBuffer(id<MTLBuffer> buffer);
++    void releaseFreeStagingBuffers(quint64 keptFrames);
+ };
+ 
+ Q_DECLARE_TYPEINFO(QRhiMetalData::DeferredReleaseEntry, Q_RELOCATABLE_TYPE);
+@@ -695,9 +711,55 @@ bool QRhiMetal::create(QRhi::Flags flags)
+     return true;
+ }
+ 
++id<MTLBuffer> QRhiMetalData::takeStagingBuffer(NSUInteger size)
++{
++    if (size < MIN_REUSED_STAGING_SIZE || size > MAX_REUSED_STAGING_SIZE)
++        return [dev newBufferWithLength: size options: MTLResourceStorageModeShared];
++
++    qsizetype best = -1;
++    for (qsizetype i = 0; i < freeStagingBuffers.size(); ++i) {
++        const NSUInteger length = [freeStagingBuffers[i].buffer length];
++        if (length >= size && (best < 0 || length < [freeStagingBuffers[best].buffer length]))
++            best = i;
++    }
++    if (best >= 0) {
++        id<MTLBuffer> buffer = freeStagingBuffers[best].buffer;
++        freeStagingBytes -= [buffer length];
++        freeStagingBuffers.remove(best);
++        return buffer;
++    }
++    return [dev newBufferWithLength: aligned<NSUInteger>(size, MIN_REUSED_STAGING_SIZE)
++                            options: MTLResourceStorageModeShared];
++}
++
++void QRhiMetalData::returnStagingBuffer(id<MTLBuffer> buffer)
++{
++    const NSUInteger length = [buffer length];
++    if (length < MIN_REUSED_STAGING_SIZE || length > MAX_REUSED_STAGING_SIZE
++            || freeStagingBytes + length > MAX_FREE_STAGING_BYTES) {
++        [buffer release];
++        return;
++    }
++    freeStagingBytes += length;
++    freeStagingBuffers.append({ buffer, stagingFrame });
++}
++
++void QRhiMetalData::releaseFreeStagingBuffers(quint64 keptFrames)
++{
++    for (qsizetype i = freeStagingBuffers.size() - 1; i >= 0; --i) {
++        const FreeStagingBuffer &entry(freeStagingBuffers[i]);
++        if (stagingFrame - entry.usedInFrame >= keptFrames) {
++            freeStagingBytes -= [entry.buffer length];
++            [entry.buffer release];
++            freeStagingBuffers.remove(i);
++        }
++    }
++}
++
+ void QRhiMetal::destroy()
+ {
+     executeDeferredReleases(true);
++    d->releaseFreeStagingBuffers(0);
+     finishActiveReadbacks(true);
+ 
+     for (QMetalShader &s : d->shaderCache)
+@@ -1015,6 +1077,7 @@ void QRhiMetal::releaseCachedResources()
+         s.destroy();
+ 
+     d->shaderCache.clear();
++    d->releaseFreeStagingBuffers(0);
+ }
+ 
+ bool QRhiMetal::isDeviceLost() const
+@@ -2859,6 +2922,8 @@ QRhi::FrameOpResult QRhiMetal::beginFrame(QRhiSwapChain *swapChain, QRhi::BeginF
+     if (swapChainD->ds)
+         swapChainD->ds->lastActiveFrameSlot = currentFrameSlot;
+ 
++    ++d->stagingFrame;
++    d->releaseFreeStagingBuffers(QRhiMetalData::STAGING_KEPT_FRAMES);
+     executeDeferredReleases();
+     swapChainD->cbWrapper.resetState(swapChainD->d->lastGpuTime[currentFrameSlot]);
+     swapChainD->d->lastGpuTime[currentFrameSlot] = 0;
+@@ -3315,8 +3380,7 @@ void QRhiMetal::enqueueResourceUpdates(QRhiCommandBuffer *cb, QRhiResourceUpdate
+ 
+             ensureBlit();
+             Q_ASSERT(!utexD->d->stagingBuf[currentFrameSlot]);
+-            utexD->d->stagingBuf[currentFrameSlot] = [d->dev newBufferWithLength: NSUInteger(stagingSize)
+-                        options: MTLResourceStorageModeShared];
++            utexD->d->stagingBuf[currentFrameSlot] = d->takeStagingBuffer(NSUInteger(stagingSize));
+ 
+             void *mp = [utexD->d->stagingBuf[currentFrameSlot] contents];
+             qsizetype curOfs = 0;
+@@ -3750,7 +3814,7 @@ void QRhiMetal::executeDeferredReleases(bool forced)
+                 qrhimtl_releaseSampler(e);
+                 break;
+             case QRhiMetalData::DeferredReleaseEntry::StagingBuffer:
+-                [e.stagingBuffer.buffer release];
++                d->returnStagingBuffer(e.stagingBuffer.buffer);
+                 break;
+             case QRhiMetalData::DeferredReleaseEntry::GraphicsPipeline:
+                 [e.graphicsPipeline.pipelineState release];

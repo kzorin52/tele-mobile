@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_shapes.h"
 #include "ui/text/text.h"
 #include "ui/text/text_shaper.h"
+#include "ui/widgets/scroll_layer.h"
 #include "wallet/wallet_session.h"
 #include "wallet/wallet_vault.h"
 #include "window/window_controller.h"
@@ -136,6 +137,7 @@ void ReleaseMemory() {
 	Ui::Text::DefaultSpoilerCache()->reset();
 	Ui::Text::ClearShapedLines();
 	Ui::ClearCachedShapes();
+	Ui::ScrollLayer::ReleaseMemory();
 	QPixmapCache::clear();
 	Lottie::ReleaseLoopFrames();
 	Core::App().clearEmojiSourceImages();
@@ -259,6 +261,7 @@ void Lifecycle::enterBackground() {
 	SaveDrafts();
 	_unsent.keep();
 	SaveEverything();
+	Ui::ScrollLayer::ReleaseMemory();
 	_timer.callEach(kTickInterval);
 	LOG(("App Info: Entered background in %1 ms."
 		).arg(crl::now() - started));
