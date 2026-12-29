@@ -657,7 +657,7 @@ void MainWindow::handleStateChanged(Qt::WindowState state) {
 
 void MainWindow::handleActiveChanged(bool active) {
 	checkActivation();
-	if (active) {
+	if (active && isActiveWindow()) {
 		Core::App().windowActivated(&controller());
 	}
 	if (const auto controller = sessionController()) {
@@ -695,7 +695,8 @@ void MainWindow::activate() {
 	bool wasHidden = !isVisible();
 	setWindowState(windowState() & ~Qt::WindowMinimized);
 	setVisible(true);
-	if (!Tele::Demo::Active()) {
+	if (!Tele::Demo::Active()
+		&& !testAttribute(Qt::WA_DontShowOnScreen)) {
 		Platform::ActivateThisProcess();
 		raise();
 		activateWindow();

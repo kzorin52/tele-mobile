@@ -269,7 +269,8 @@ void OpenSendMoney(
 
 void OpenTonConnectLink(
 		not_null<Window::SessionController*> controller,
-		const TonConnectLink &link) {
+		const TonConnectLink &link,
+		std::shared_ptr<Ui::Show> show) {
 	if (Tele::RefuseMoney(controller)) {
 		return;
 	}
@@ -277,7 +278,11 @@ void OpenTonConnectLink(
 	if (link.kind == TonConnectLinkKind::OpenPending) {
 		tonConnect.requests().openPending(controller, link.clientId);
 	} else if (link.kind == TonConnectLinkKind::Connect) {
-		tonConnect.connect(controller, link);
+		const auto session = &controller->session();
+		tonConnect.connect(
+			controller,
+			link,
+			show ? Main::MakeSessionShow(std::move(show), session) : nullptr);
 	} else {
 		ShowWallet(&controller->session());
 	}

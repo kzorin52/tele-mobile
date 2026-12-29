@@ -221,7 +221,7 @@ struct FieldAutocompleteDescriptor {
 	Fn<void(FileChosen&&)> stickerChosen;
 	Fn<void(TextWithTags)> setText;
 	Fn<bool(QString)> sendComposedCommand;
-	Fn<void(QString)> sendBotCommand;
+	Fn<bool(QString)> sendBotCommand;
 	Fn<void(QString)> processShortcut;
 	Fn<bool(int)> moderateKeyActivateCallback;
 	Fn<MsgId()> topicRootId;

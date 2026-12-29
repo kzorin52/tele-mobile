@@ -1090,7 +1090,11 @@ void TransferGift(
 			const MTPUpdates *updates) {
 		if (result == Payments::CheckoutResult::Free) {
 			Assert(!skipPaymentForm);
-			TransferGift(window, to, gift, savedId, done, true);
+			if (const auto strong = weak.get()) {
+				TransferGift(strong, to, gift, savedId, done, true);
+			} else {
+				done(Payments::CheckoutResult::Cancelled);
+			}
 			return;
 		}
 		done(result);
@@ -1234,6 +1238,7 @@ void BuyResaleGift(
 			purchase.recipient->owner().notifyGiftUpdate({
 				.slug = purchase.slug,
 				.action = Data::GiftUpdate::Action::ResaleChange,
+				.offSale = true,
 			});
 			Ui::ShowResaleGiftBoughtToast(
 				show,
@@ -1608,6 +1613,7 @@ void ShowTransferToBox(
 			}
 			state->sent = true;
 			const auto weak = base::make_weak(box);
+			const auto weakController = base::make_weak(controller);
 			const auto done = [=](Payments::CheckoutResult result) {
 				if (result == Payments::CheckoutResult::Cancelled) {
 					closeParentBox();
@@ -1618,7 +1624,9 @@ void ShowTransferToBox(
 					state->sent = false;
 				} else {
 					if (savedId.isUser()) {
-						controller->showPeerHistory(peer);
+						if (const auto strong = weakController.get()) {
+							strong->showPeerHistory(peer);
+						}
 					}
 					closeParentBox();
 					if (const auto strong = weak.get()) {

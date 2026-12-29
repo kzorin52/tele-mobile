@@ -2745,7 +2745,7 @@ void PeerListContent::setContexted(Selected contexted) {
 }
 
 void PeerListContent::restoreSelection() {
-	if (_mouseSelection) {
+	if (_mouseSelection && !sectionsShown()) {
 		selectByMouse(QCursor::pos());
 	}
 }

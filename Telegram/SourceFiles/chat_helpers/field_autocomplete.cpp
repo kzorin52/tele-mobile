@@ -2198,7 +2198,9 @@ void InitFieldAutocomplete(
 			if (sendComposedCommand && sendComposedCommand(data.command)) {
 				return;
 			}
-			sendCommand(data.command);
+			if (!sendCommand(data.command)) {
+				return;
+			}
 			setText(
 				field->getTextWithTagsPart(field->textCursor().position()));
 		} else if (processShortcut) {

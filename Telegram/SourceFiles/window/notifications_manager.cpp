@@ -46,6 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tele/tele_ignored.h"
 #include "tele/tele_mute.h"
 #include "tele/tele_options.h"
+#include "storage/storage_account.h"
 #include "window/notifications_manager_default.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -208,6 +209,7 @@ void AppendToLocalDraft(
 			Data::WebPageDraft()));
 	} else {
 		existing->textWithTags = textWithTags;
+		existing->aiApplied = false;
 		existing->cursor = cursor;
 	}
 }
@@ -1545,6 +1547,7 @@ void Manager::notificationActivated(
 			AppendToLocalDraft(history, replyTo, draft);
 		};
 		if (typed && !shown) {
+			session->local().readDraftsWithCursors(history);
 			append();
 		}
 		const auto openSeparated = options.allowNewWindow

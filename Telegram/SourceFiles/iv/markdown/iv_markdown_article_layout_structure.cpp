@@ -2571,6 +2571,7 @@ int LayoutBlocks(
 			&& !next
 			&& TakesMessageSkipBlock(block);
 		blockContext.skipBlock = takesSkipBlock ? context.skipBlock : QSize();
+		blockContext.blockFollows = context.blockFollows || next;
 		if (HideEmptyQuoteAuthorBlock(block, blockContext)) {
 			blocks->push_back(HiddenQuoteAuthorBlock(block));
 			continue;
@@ -2919,6 +2920,8 @@ int LayoutBlocks(
 		if (previous && !anchorOnly) {
 			y += prepared.tight ? 0 : BlockSkip(child, st);
 		}
+		childContext.blockFollows = context.blockFollows
+			|| (!anchorOnly && NextVisibleBlock(prepared.children, i));
 		const auto childBottom = layoutChild(
 			i,
 			childActiveScrollOwner,
@@ -3884,6 +3887,7 @@ int LayoutBlocks(
 			&& !next
 			&& TakesMessageSkipBlock(preparedBlock);
 		blockContext.skipBlock = takesSkipBlock ? context.skipBlock : QSize();
+		blockContext.blockFollows = context.blockFollows || next;
 		if (HideEmptyQuoteAuthorBlock(preparedBlock, blockContext)) {
 			live = HiddenQuoteAuthorBlock(preparedBlock);
 			continue;

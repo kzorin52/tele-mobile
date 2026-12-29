@@ -1773,6 +1773,8 @@ void MusicAttachBox(
 
 		auto action = actionFactory();
 		ApplySendOptions(action.options, options);
+		action.options.groupEphemeralFileCommand
+			= options.groupEphemeralFileCommand;
 		action.clearDraft = false;
 		action.replyTo = replyTo;
 
