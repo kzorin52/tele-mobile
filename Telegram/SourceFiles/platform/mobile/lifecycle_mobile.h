@@ -21,6 +21,7 @@ public:
 	Fn<void()> expired);
 void WatchMemoryWarnings(Fn<void()> callback, rpl::lifetime &lifetime);
 void WatchDeviceLock(Fn<void(bool locked)> callback, rpl::lifetime &lifetime);
+void WatchNetwork(Fn<void()> changed, rpl::lifetime &lifetime);
 void WatchScreenshots(Fn<void()> callback, rpl::lifetime &lifetime);
 [[nodiscard]] rpl::producer<bool> ScreenRecordedValue();
 void ReleaseSystemMemory();

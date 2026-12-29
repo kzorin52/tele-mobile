@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio_capture.h"
 #include "media/player/media_player_instance.h"
 #include "mtproto/mtp_instance.h"
+#include "platform/platform_integration.h"
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "storage/storage_domain.h"
@@ -199,6 +200,11 @@ Lifecycle::Lifecycle()
 	WatchDeviceLock([](bool locked) {
 		EnterFromSystem([&] { Core::App().setScreenIsLocked(locked); });
 	}, _lifetime);
+	WatchNetwork([] {
+		EnterFromSystem([] {
+			Core::App().platformIntegration().requestConnectionCheck();
+		});
+	}, _lifetime);
 	Core::App().passcodeLockChanges(
 	) | rpl::filter(rpl::mappers::_1) | rpl::on_next([] {
 		CloseSystemViews();
@@ -287,6 +293,8 @@ void Lifecycle::leaveBackground() {
 	}
 	if (!alive) {
 		restoreConnections();
+	} else {
+		Core::App().platformIntegration().requestConnectionCheck();
 	}
 	Core::App().checkAutoLock();
 }

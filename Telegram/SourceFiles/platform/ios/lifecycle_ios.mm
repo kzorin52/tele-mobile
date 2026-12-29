@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtWidgets/QWidget>
 
 #include <UIKit/UIKit.h>
+#include <Network/Network.h>
 #include <malloc/malloc.h>
 
 namespace Platform {
@@ -101,6 +102,26 @@ void WatchDeviceLock(Fn<void(bool locked)> callback, rpl::lifetime &lifetime) {
 	Observe(UIApplicationProtectedDataDidBecomeAvailable, [=] {
 		callback(false);
 	}, lifetime);
+}
+
+void WatchNetwork(Fn<void()> changed, rpl::lifetime &lifetime) {
+	const auto monitor = nw_path_monitor_create();
+	if (!monitor) {
+		return;
+	}
+	__block auto known = false;
+	nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+		if (std::exchange(known, true)
+			&& nw_path_get_status(path) == nw_path_status_satisfied) {
+			changed();
+		}
+	});
+	nw_path_monitor_set_queue(monitor, dispatch_get_main_queue());
+	nw_path_monitor_start(monitor);
+	lifetime.add([=] {
+		nw_path_monitor_cancel(monitor);
+		nw_release(monitor);
+	});
 }
 
 void WatchScreenshots(Fn<void()> callback, rpl::lifetime &lifetime) {
