@@ -332,6 +332,9 @@ bool Input::filter(not_null<QWindow*> window, not_null<QEvent*> e) {
 	case QEvent::MouseMove:
 	case QEvent::MouseButtonDblClick: {
 		const auto event = static_cast<QMouseEvent*>(e.get());
+		if (event->type() == QEvent::MouseButtonRelease) {
+			ReleaseHold();
+		}
 		return (event->source() == Qt::MouseEventSynthesizedByQt)
 			&& (openedByTouch(window) || mouse(window, event));
 	} break;
