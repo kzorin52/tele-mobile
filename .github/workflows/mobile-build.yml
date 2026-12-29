@@ -12,14 +12,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mobile-build-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   linux-libraries:
     name: Linux libraries
     runs-on: ubuntu-latest
+    concurrency:
+      group: linux-libraries-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     timeout-minutes: 360
     permissions:
       contents: read
@@ -65,19 +64,27 @@ jobs:
 
       - name: Build the image
         if: steps.image.outputs.exists != 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: Telegram/build/docker/centos_env
-          push: true
-          provenance: false
-          tags: ${{ steps.image.outputs.image }}
-          cache-from: type=registry,ref=${{ steps.image.outputs.cache }}
-          cache-to: type=registry,ref=${{ steps.image.outputs.cache }},mode=max
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          CACHE: ${{ steps.image.outputs.cache }}
+        run: |
+          for attempt in 1 2 3; do
+            if docker buildx build --progress plain --push --provenance false --tag "$IMAGE" \
+              --cache-from "type=registry,ref=$CACHE" --cache-to "type=registry,ref=$CACHE,mode=max" \
+              Telegram/build/docker/centos_env; then
+              exit 0
+            fi
+            sleep $((attempt * 120))
+          done
+          exit 1
 
   linux:
     name: Linux
     needs: linux-libraries
     runs-on: ubuntu-latest
+    concurrency:
+      group: linux-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     timeout-minutes: 360
     permissions:
       contents: read
@@ -132,6 +139,9 @@ jobs:
   simulator:
     name: iPhone simulator
     runs-on: macos-latest
+    concurrency:
+      group: simulator-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     timeout-minutes: 360
     env:
       TELE_IOS_HEAVY_JOBS: 2
