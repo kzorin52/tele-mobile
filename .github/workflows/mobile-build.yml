@@ -1,0 +1,215 @@
+name: Mobile build
+
+on:
+  push:
+    branches: [mobile]
+    paths-ignore: ['docs/**', '**.md', '.github/**', '!.github/workflows/mobile-build.yml', 'Telegram/build/mobile/update.py']
+  pull_request:
+    branches: [mobile]
+    paths-ignore: ['docs/**', '**.md', '.github/**', '!.github/workflows/mobile-build.yml', 'Telegram/build/mobile/update.py']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux-libraries:
+    name: Linux libraries
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Pick the image
+        id: image
+        run: |
+          cd Telegram/build/docker/centos_env
+          hash=$(find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          name="ghcr.io/${GITHUB_REPOSITORY,,}-linux-env"
+          echo "image=$name:$hash" >> "$GITHUB_OUTPUT"
+          echo "cache=$name:buildcache" >> "$GITHUB_OUTPUT"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$name:$hash" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free disk space
+        if: steps.image.outputs.exists != 'true'
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          tool-cache: true
+
+      - name: Render the Dockerfile
+        if: steps.image.outputs.exists != 'true'
+        run: |
+          sudo apt-get install -y -qq python3-jinja2 > /dev/null
+          cd Telegram/build/docker/centos_env
+          DOCKERFILE=$(DEBUG= LTO= python3 gen_dockerfile.py)
+          echo "$DOCKERFILE" > Dockerfile
+
+      - name: Set up buildx
+        if: steps.image.outputs.exists != 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        if: steps.image.outputs.exists != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: Telegram/build/docker/centos_env
+          push: true
+          provenance: false
+          tags: ${{ steps.image.outputs.image }}
+          cache-from: type=registry,ref=${{ steps.image.outputs.cache }}
+          cache-to: type=registry,ref=${{ steps.image.outputs.cache }},mode=max
+
+  linux:
+    name: Linux
+    needs: linux-libraries
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.linux-libraries.outputs.image }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          tool-cache: true
+
+      - name: Pull the image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull --quiet "$IMAGE"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: linux-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: linux-ccache-
+
+      - name: Build
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          docker run --rm -u "$(id -u)" \
+            -v "$PWD:/usr/src/tdesktop" -v "$CCACHE_DIR:/var/cache/ccache" \
+            -e CONFIG=Debug -e CCACHE_MAXSIZE=2G -e CCACHE_SLOPPINESS=pch_defines,time_macros \
+            "$IMAGE" env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+            -D CMAKE_CONFIGURATION_TYPES=Debug \
+            -D CMAKE_C_FLAGS_DEBUG="-O0 -fpch-preprocess" \
+            -D CMAKE_CXX_FLAGS_DEBUG="-O0 -fpch-preprocess" \
+            -D TDESKTOP_API_TEST=ON \
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+
+      - name: Save ccache
+        if: always() && github.ref == 'refs/heads/mobile'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: linux-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+
+  simulator:
+    name: iPhone simulator
+    runs-on: macos-latest
+    timeout-minutes: 360
+    env:
+      TELE_IOS_HEAVY_JOBS: 2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          for tool in cmake ninja meson ccache; do
+            command -v "$tool" > /dev/null || brew install --quiet "$tool"
+          done
+          mkdir -p ~/tele-ios
+          printf 'TDESKTOP_API_ID=1\nTDESKTOP_API_HASH=check\n' > ~/tele-ios/api.env
+          cd Telegram/build
+          hash=$( { find ios ../ThirdParty/patches -type f ! -name build.sh ! -name sync.sh -print0 | sort -z | xargs -0 cat; xcodebuild -version; } | shasum -a 256 | cut -c1-16)
+          echo "LIBS=ios-libs-$hash" >> "$GITHUB_ENV"
+
+      - name: Restore libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/tele-ios/libs
+          key: ${{ env.LIBS }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ env.LIBS }}-
+            ios-libs-
+
+      - name: Look for finished libraries
+        run: |
+          if [ "$(cat ~/tele-ios/libs/ready 2> /dev/null)" = "$LIBS" ]; then
+            echo "READY=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Prepare libraries
+        id: prepare
+        if: env.READY != 'true'
+        timeout-minutes: 300
+        run: |
+          cd Telegram/build/ios
+          ./prepare_core.sh host iphonesimulator
+          ./prepare_media.sh iphonesimulator
+          ./prepare_rust.sh iphonesimulator
+          ./prepare_qt.sh host iphonesimulator
+          ./prepare_webrtc.sh iphonesimulator
+          echo "$LIBS" > ~/tele-ios/libs/ready
+
+      - name: Save libraries
+        if: always() && steps.prepare.outcome != 'skipped' && github.ref == 'refs/heads/mobile'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/tele-ios/libs
+          key: ${{ env.LIBS }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Show library logs
+        if: failure() && steps.prepare.outcome == 'failure'
+        run: |
+          ls -t ~/tele-ios/logs/* | head -3 | xargs tail -n 60
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/tele-ios/ccache
+          key: ios-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ios-ccache-
+
+      - name: Build
+        id: build
+        run: |
+          sed -i '' 's/^export CCACHE_MAXSIZE=.*/export CCACHE_MAXSIZE=2G/' Telegram/build/ios/env.sh
+          Telegram/build/ios/build.sh iphonesimulator
+
+      - name: Save ccache
+        if: always() && steps.build.outcome != 'skipped' && github.ref == 'refs/heads/mobile'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/tele-ios/ccache
+          key: ios-ccache-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,0 +1,36 @@
+name: Mobile update
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  trial:
+    name: Trial merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Try the newest tdesktop
+        run: |
+          python3 Telegram/build/mobile/update.py trial | tee trial.txt
+          cat trial.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(sed -n '1s/^.* -> \(v[0-9.]*\): .*/\1/p' trial.txt)
+          [ -n "$tag" ] || exit 0
+          title="tdesktop $tag is out"
+          if [ -z "$(gh issue list --state all --limit 200 --json title --jq '.[].title' | grep -xF "$title")" ]; then
+            gh issue create --title "$title" --body-file trial.txt
+          fi
